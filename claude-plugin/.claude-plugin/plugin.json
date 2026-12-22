@@ -3,5 +3,5 @@
   "version": "2.0.0",
   "description": "Run agents of Mistral, Claude and Gemini in parallel, from Claude Code or Antigravity",
   "author": { "name": "nomfpv" },
-  "repository": "https://github.com/nomfpv/nominal-maki"
+  "repository": "https://github.com/nomfpv/nominal"
 }

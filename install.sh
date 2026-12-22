@@ -57,7 +57,7 @@ $(rustup_help)"
   tmp="$(mktemp -d)"
   file='nominal-linux-x86_64.tar.gz'
   for f in "$file" sha256sums.txt; do
-    curl -fL --proto '=https' --progress-bar -o "$tmp/$f" "https://github.com/nomfpv/nominal-maki/releases/latest/download/$f" ||
+    curl -fL --proto '=https' --progress-bar -o "$tmp/$f" "https://github.com/nomfpv/nominal/releases/latest/download/$f" ||
       die 'The download failed. Are you online?'
   done
   (cd "$tmp" && grep -E " \*?$file\$" sha256sums.txt | sha256sum -c - >/dev/null) ||

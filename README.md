@@ -20,12 +20,12 @@
 
 ## Get it running
 
-Download it from the [newest release](https://github.com/nomfpv/nominal-maki/releases/latest):
+Download it from the [newest release](https://github.com/nomfpv/nominal/releases/latest):
 
 | | |
 |---|---|
-| **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal-maki/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
-| **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal-maki/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
+| **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
+| **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
 
 The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway".
 
@@ -47,8 +47,8 @@ Windows is where it is used every day. The Linux version is new and not tested m
 ```powershell
 winget install Git.Git Rustlang.Rustup
 # open a new terminal, then:
-git clone https://github.com/nomfpv/nominal-maki
-cd nominal-maki
+git clone https://github.com/nomfpv/nominal
+cd nominal
 .\Setup.cmd
 ```
 
@@ -61,8 +61,8 @@ If the build says "link.exe not found", see [INSTALL.md](INSTALL.md#installing).
 # CachyOS / Arch: sudo pacman -S --needed base-devel git curl tar konsole libnotify
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # open a new terminal, then:
-git clone https://github.com/nomfpv/nominal-maki
-cd nominal-maki
+git clone https://github.com/nomfpv/nominal
+cd nominal
 ./install.sh
 ```
 

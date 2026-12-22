@@ -20,7 +20,7 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 ## Installing
 
 Run `Setup.cmd` (Windows) or `./install.sh` (Linux) in the folder of the unpacked
-[release](https://github.com/nomfpv/nominal-maki/releases/latest) or of the cloned repository. Running it again is safe.
+[release](https://github.com/nomfpv/nominal/releases/latest) or of the cloned repository. Running it again is safe.
 
 The installer:
 

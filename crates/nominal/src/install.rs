@@ -349,7 +349,7 @@ pub fn update() -> Result<u8> {
 
 /// For those who installed from a release and have no repository
 fn update_from_release() -> Result<u8> {
-    const FROM: &str = "https://github.com/nomfpv/nominal-maki/releases/latest/download";
+    const FROM: &str = "https://github.com/nomfpv/nominal/releases/latest/download";
     if !cfg!(target_arch = "x86_64") {
         return Err("there is no ready-made nominal for this kind of computer: clone the repository and run its installer".into());
     }

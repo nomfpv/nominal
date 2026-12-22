@@ -31,7 +31,7 @@ try {
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $file = 'nominal-windows-x86_64.zip'
     foreach ($f in $file, 'sha256sums.txt') {
-      & "$env:SystemRoot\System32\curl.exe" -fL --proto '=https' --progress-bar -o (Join-Path $tmp $f) "https://github.com/nomfpv/nominal-maki/releases/latest/download/$f"
+      & "$env:SystemRoot\System32\curl.exe" -fL --proto '=https' --progress-bar -o (Join-Path $tmp $f) "https://github.com/nomfpv/nominal/releases/latest/download/$f"
       if ($LASTEXITCODE) { throw 'The download failed. Are you online?' }
     }
     $line = Get-Content (Join-Path $tmp 'sha256sums.txt') | Where-Object { $_ -match "\s\*?$([regex]::Escape($file))$" }

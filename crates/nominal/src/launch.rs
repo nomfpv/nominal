@@ -60,6 +60,10 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     if cfg!(target_os = "linux") && std::env::var_os("HOPPER_LAUNCHER_PATH").is_none() && std::path::Path::new(hopper).exists() {
         cmd.env("HOPPER_LAUNCHER_PATH", hopper);
     }
+    // Whose console `_stop` presses Esc in
+    if cfg!(windows) {
+        cmd.env("NOMINAL_CONSOLE", std::process::id().to_string());
+    }
     if let Ok(me) = std::env::current_exe() {
         cmd.env("NOMINAL_BIN", me);
     }

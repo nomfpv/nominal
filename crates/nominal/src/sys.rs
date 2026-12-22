@@ -90,6 +90,56 @@ pub fn hand_over(cmd: &mut Command) -> Result<u8> {
     Ok(status.code().map_or(1, |c| c.clamp(0, 255) as u8))
 }
 
+/// Stops the answer in the chat of the launcher that started us: maki has no other way for a plugin to do it
+#[cfg(windows)]
+pub fn press_esc_twice() -> Result<u8> {
+    /// INPUT_RECORD with a KEY_EVENT_RECORD
+    #[repr(C)]
+    struct Key {
+        kind: u16,
+        pad: u16,
+        down: i32,
+        repeat: u16,
+        code: u16,
+        scan: u16,
+        char: u16,
+        state: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FreeConsole() -> i32;
+        fn AttachConsole(process: u32) -> i32;
+        fn WriteConsoleInputW(input: *mut std::ffi::c_void, keys: *const Key, count: u32, written: *mut u32) -> i32;
+    }
+    let process = env::var("NOMINAL_CONSOLE").ok().and_then(|p| p.parse().ok()).ok_or("only for nominal itself")?;
+    let esc = |down| Key { kind: 1, pad: 0, down, repeat: 1, code: 0x1b, scan: 1, char: 0x1b, state: 0 };
+    let keys = [esc(1), esc(0)];
+    // SAFETY: plain calls; `keys` and `written` outlive them, and the handle is open until the end of the function.
+    unsafe {
+        FreeConsole();
+        if AttachConsole(process) == 0 {
+            return Err(format!("no console: {}", std::io::Error::last_os_error()));
+        }
+        let input = std::fs::OpenOptions::new().read(true).write(true).open("CONIN$").map_err(|e| e.to_string())?;
+        let handle = std::os::windows::io::AsRawHandle::as_raw_handle(&input);
+        for press in 0..2 {
+            // Two at the same moment are read as one
+            std::thread::sleep(std::time::Duration::from_millis(press * 80));
+            let mut written = 0;
+            if WriteConsoleInputW(handle, keys.as_ptr(), 2, &mut written) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+    }
+    Ok(0)
+}
+
+/// Linux doesn't let programs type into a terminal any more
+#[cfg(not(windows))]
+pub fn press_esc_twice() -> Result<u8> {
+    Err("not possible on this system".into())
+}
+
 /// Starts a program that lives on without this one
 pub fn detach(cmd: &mut Command) -> Result<()> {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());

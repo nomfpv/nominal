@@ -109,6 +109,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "_bridge" => bridge::run(),
         "_ask" => ask::run(&sys::strings(rest())?),
         "_notify" => sys::notify(&sys::strings(rest())?),
+        "_stop" => sys::press_esc_twice(),
         "_pixels" => pixels(&sys::strings(rest())?),
         "_open" => sys::open(&sys::strings(rest())?),
         _ => {

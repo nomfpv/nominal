@@ -54,6 +54,8 @@ end, { desc = "Continue after an interruption" })
 local running = {} -- session -> tool id -> true, for bash calls of the main chat
 local busy = {} -- session -> true while a turn runs
 local waiting = {} -- session -> true while a sent message waits for that turn
+local queued = {} -- session -> texts sent while a turn runs; the turn may have taken some of them since
+local stopping = {} -- session -> what to do once its turn is stopped
 local function make_way(session, ms)
   maki.defer_fn(function()
     -- Only the tab in front can be moved
@@ -82,7 +84,7 @@ maki.api.create_autocmd({ "TurnStart", "TurnEnd", "TurnError", "SessionEnd" }, {
   callback = function(ev)
     local session = ev.data.session_id
     busy[session] = ev.event == "TurnStart" or nil
-    running[session], waiting[session] = nil, nil
+    running[session], waiting[session], queued[session] = nil, nil, nil
   end,
 })
 -- A cancelled turn may end without TurnEnd
@@ -90,7 +92,11 @@ maki.api.create_autocmd("SessionStatusChanged", {
   pattern = "*",
   callback = function(ev)
     if ev.data.status == "idle" then
-      busy[ev.data.session_id], running[ev.data.session_id], waiting[ev.data.session_id] = nil, nil, nil
+      local session = ev.data.session_id
+      busy[session], running[session], waiting[session], queued[session] = nil, nil, nil, nil
+      if stopping[session] then
+        stopping[session]()
+      end
     end
   end,
 })
@@ -98,6 +104,8 @@ maki.api.create_autocmd("SessionStatusChanged", {
 local function sent(st, ms)
   if busy[st.session_id] and util.trim(st.text) ~= "" and not st.text:find("^%s*/") then
     waiting[st.session_id] = true
+    queued[st.session_id] = queued[st.session_id] or {}
+    table.insert(queued[st.session_id], st.text)
     make_way(st.session_id, ms)
   end
 end
@@ -109,11 +117,70 @@ maki.keymap.set("i", "<CR>", function(ev)
   end
 end, { desc = "Send" })
 
--- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: don't wait for the running command at all
+-- The messages that still wait, oldest first
+local function still_queued(session)
+  local all = queued[session] or {}
+  local info = maki.session.read({ session = session })
+  local n = math.min(info and info.queue and info.queue.count or 0, #all)
+  return table.move(all, #all - n + 1, #all, 1, {})
+end
+
+-- Stops the answer and sends what is typed, and what still waited, as the next message. maki has no call for stopping, so
+-- the launcher presses Esc twice in its console. Returns false where that isn't possible.
+local function stop_and_send(session)
+  if util.env("NOMINAL_CONSOLE") == "" or stopping[session] then
+    return false
+  end
+  local before = still_queued(session)
+  local function send()
+    stopping[session] = nil
+    local st = maki.ui.input()
+    if not st or st.session_id ~= session then
+      return
+    end
+    if #before > 0 then -- stopping empties the queue
+      local text = table.concat(before, "\n\n") .. (util.trim(st.text) ~= "" and "\n\n" or "")
+      maki.ui.input_edit({ start = 0, stop = 0, text = text, version = st.version, session_id = session })
+      st = maki.ui.input()
+    end
+    local ok, err = maki.ui.input_submit({ version = st.version, session_id = session })
+    if not ok then
+      maki.ui.flash(tostring(err))
+    end
+  end
+  stopping[session] = function()
+    maki.defer_fn(send, 1)
+  end
+  local ok = util.helper("_stop")
+  if not ok then
+    stopping[session] = nil
+    return false
+  end
+  maki.defer_fn(function()
+    if stopping[session] then
+      stopping[session] = nil
+      maki.ui.flash("The answer could not be stopped. Press Esc twice, then Enter.")
+    end
+  end, 3000)
+  return true
+end
+
+-- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: don't wait. A running command goes to the background, an answer is stopped.
 local function send_now(ev)
   local st = ev.input
-  if not st or util.trim(st.text) == "" then
+  if not st then
     return
+  end
+  local session, empty = st.session_id, util.trim(st.text) == ""
+  if empty and #still_queued(session) == 0 then
+    return
+  end
+  if not st.text:find("^%s*/") and busy[session] and not (running[session] and next(running[session])) and stop_and_send(session) then
+    return
+  end
+  if empty then -- already sent, so only the command is in its way
+    waiting[session] = true
+    return make_way(session, 50)
   end
   local ok, err = maki.ui.input_submit({ version = st.version, session_id = st.session_id })
   if not ok then
@@ -121,9 +188,9 @@ local function send_now(ev)
   end
   sent(st, 50)
 end
-maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, the running command goes to the background" })
+maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, without waiting for the answer or command" })
 
--- Ctrl+X opens the tasks. With a message typed it first waits a moment for Ctrl+S.
+-- Ctrl+X opens the tasks. With a message typed or waiting it first waits a moment for Ctrl+S.
 local chord_timer
 local function tasks()
   chord_timer = nil
@@ -134,8 +201,8 @@ local function chord()
     if chord_timer then
       chord_timer:stop()
     end
-    if ev.input and util.trim(ev.input.text) ~= "" then
-      chord_timer = maki.defer_fn(tasks, 700)
+    if ev.input and (util.trim(ev.input.text) ~= "" or #still_queued(ev.input.session_id) > 0) then
+      chord_timer = maki.defer_fn(tasks, 1000)
     else
       tasks()
     end

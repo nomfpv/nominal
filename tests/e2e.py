@@ -727,6 +727,53 @@ def move_commands(check):
     check(m.wait("Nothing to pick") or "Files" in m.screen(), "Ctrl+S alone opens the file picker", m.screen())
 
 
+@test
+def force_send(check):
+    """Ctrl+X Ctrl+S while the model writes: the answer is stopped and the message goes out"""
+    if not WINDOWS:
+        return
+
+    def script(body):
+        text = last_user(body)
+        if "long" in text and "hurry" not in text:
+            return reply(chunks=["w%d " % i for i in range(80)], chunk_delay=0.25)
+        return reply("Got: " + " + ".join(text.split()))
+
+    for name, keys, enter in (
+        ("Ctrl+X Ctrl+S", [CTRL_X, CTRL_S], False),
+        ("Alt+S", [alt("s")], False),
+        ("Ctrl+X Ctrl+S after Enter", [CTRL_X, CTRL_S], True),
+    ):
+        m = check.maki(script, launcher=True)
+        m.ready()
+        m.send("long story")
+        check(m.wait("w3 "), "the model writes", m.screen())
+        m.type("hurry up")
+        if enter:
+            m.key(ENTER, 0.4)
+        for k in keys:
+            m.key(k, 0.2)
+        check(m.wait("Got: hurry + up", 5), name + " stops the answer and sends", m.screen())
+        check("w79" not in m.screen() and m.input_line() == "", name + ": nothing is left over", m.screen())
+        check("w3" in history_text(m.main_chats()[-1]["body"]), name + ": the model still knows what it wrote")
+
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("slowly")
+        check(m.wait("part3 ", 20), "a subscription writes", m.screen())
+        m.type("hurry up")
+        m.key(CTRL_X, 0.2)
+        m.key(CTRL_S, 0.2)
+        check(m.wait("Claude answers", 10), "the same with a subscription", m.screen())
+        check(cli_calls(box)[-1]["prompt"].strip().endswith("hurry up"), "it gets the message", cli_calls(box)[-1]["prompt"][-300:])
+    finally:
+        m.close()
+        box.remove()
+
+
 GOAL = {"goal": "Make it", "requirements": ["a"], "not_acceptable": ["b"], "done_when": ["c"]}
 
 

@@ -143,7 +143,7 @@ has the action "API keys".
 | `Tab` | switch between planning and building |
 | `Esc Esc` | stop the answer; when idle: go back to an earlier message |
 | `Alt+G`, `/go [remark]` | continue after a stop |
-| `Alt+S`, `Ctrl+X Ctrl+S` | send now: the running command moves to the background |
+| `Alt+S`, `Ctrl+X Ctrl+S` | send now: a running command moves to the background, an answer being written is stopped (on Linux it is not: press `Esc` twice first). Also for a message that already waits |
 | `Enter` while a command runs | sends, and the command moves to the background |
 | `Ctrl+B` | move the running command to the background |
 | `/bg <command>` | your own command in the background |

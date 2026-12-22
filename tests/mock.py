@@ -1,0 +1,156 @@
+"""A mock of the Mistral API on 127.0.0.1 for tests/e2e.py. Standard library only.
+
+Every request is recorded in Mock.requests. What a chat request gets back is decided by Mock.script, a function that
+takes the request body and returns a reply made with reply(), or None for the default answer.
+"""
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def reply(text="", reasoning="", tools=(), prompt_tokens=1000, completion_tokens=20, status=200, error="", delay=0.0,
+          chunk_delay=0.0, chunks=None):
+    """tools: (name, arguments dict) pairs. chunks: the text in pieces, chunk_delay seconds apart."""
+    return locals()
+
+
+BUDGET = {
+    "vibe_budget": {"initial_budget": 50, "usage_percentage": 23.4, "currency": "EUR", "reset_at": "2030-02-01T00:00:00Z"},
+    "api_budget": {"initial_budget": 20, "usage_percentage": 61.0, "currency": "EUR", "reset_at": "2030-02-01T00:00:00Z"},
+}
+
+
+class Mock:
+    def __init__(self, script=None):
+        self.script = script
+        self.requests = []  # {"method", "path", "headers", "body", "time"}
+        self.lock = threading.Lock()
+        mock = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def record(self, body):
+                with mock.lock:
+                    mock.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers),
+                                          "body": body, "time": time.time()})
+
+            def send_json(self, status, value):
+                data = json.dumps(value).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self.record(None)
+                if self.path.endswith("/billing/budget"):
+                    self.send_json(200, BUDGET)
+                elif self.path.endswith("/models?limit=1000"):  # Anthropic
+                    ids = ["claude-opus-5-6", "claude-sonnet-5-6"]
+                    self.send_json(200, {"data": [{"id": i, "display_name": i, "type": "model"} for i in ids], "has_more": False})
+                elif self.path.split("?")[0].endswith("/models"):
+                    self.send_json(200, {"object": "list", "data": [], "models": []})
+                else:
+                    self.send_json(404, {"message": "not found"})
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = json.loads(raw or b"{}")
+                self.record(body)
+                if not self.path.split("?")[0].endswith(("/chat/completions", "/messages")):
+                    return self.send_json(404, {"message": "not found"})
+                r = (mock.script and mock.script(body)) or reply("Mock answer.")
+                try:
+                    (self.answer_claude if "/messages" in self.path else self.answer)(body, r)
+                except OSError:
+                    pass  # maki hung up: the run was cancelled
+
+            def answer(self, body, r):
+                time.sleep(r["delay"])
+                if r["status"] != 200:
+                    return self.send_json(r["status"], {"error": {"message": r["error"] or "mock error"}})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+
+                def send(choices, **extra):
+                    event = {"id": "mock", "object": "chat.completion.chunk", "model": body.get("model"), "choices": choices}
+                    self.wfile.write(b"data: " + json.dumps(event | extra).encode() + b"\n\n")
+                    self.wfile.flush()
+
+                def delta(d, finish=None):
+                    send([{"index": 0, "delta": d, "finish_reason": finish}])
+
+                delta({"role": "assistant", "content": ""})
+                if r["reasoning"]:
+                    delta({"reasoning_content": r["reasoning"]})
+                for piece in r["chunks"] or ([r["text"]] if r["text"] else []):
+                    delta({"content": piece})
+                    time.sleep(r["chunk_delay"])
+                for i, (name, args) in enumerate(r["tools"]):
+                    delta({"tool_calls": [{"index": i, "id": "call%d_%d" % (len(mock.requests), i), "type": "function",
+                                           "function": {"name": name, "arguments": json.dumps(args)}}]})
+                delta({}, "tool_calls" if r["tools"] else "stop")
+                usage = {"prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"]}
+                usage["total_tokens"] = sum(usage.values())
+                send([], usage=usage)
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        def answer_claude(self, body, r):
+            """The same reply in the format of Anthropic's Messages API."""
+            time.sleep(r["delay"])
+            if r["status"] != 200:
+                return self.send_json(r["status"], {"type": "error", "error": {"type": "x", "message": r["error"]}})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+
+            def send(kind, **data):
+                self.wfile.write(("event: %s\ndata: %s\n\n" % (kind, json.dumps({"type": kind, **data}))).encode())
+                self.wfile.flush()
+
+            def block(index, start, deltas, pause=0.0):
+                send("content_block_start", index=index, content_block=start)
+                for d in deltas:
+                    send("content_block_delta", index=index, delta=d)
+                    time.sleep(pause)
+                send("content_block_stop", index=index)
+
+            send("message_start", message={"id": "m", "type": "message", "role": "assistant", "content": [],
+                                           "model": body.get("model"),
+                                           "usage": {"input_tokens": r["prompt_tokens"], "output_tokens": 1}})
+            n = 0
+            if r["reasoning"]:
+                block(n, {"type": "thinking", "thinking": ""},
+                      [{"type": "thinking_delta", "thinking": r["reasoning"]},
+                       {"type": "signature_delta", "signature": "mock-signature"}])
+                n += 1
+            pieces = r["chunks"] or ([r["text"]] if r["text"] else [])
+            if pieces:
+                block(n, {"type": "text", "text": ""}, [{"type": "text_delta", "text": p} for p in pieces], r["chunk_delay"])
+                n += 1
+            for i, (name, args) in enumerate(r["tools"]):
+                block(n + i, {"type": "tool_use", "id": "toolu_%d_%d" % (len(mock.requests), i), "name": name, "input": {}},
+                      [{"type": "input_json_delta", "partial_json": json.dumps(args)}])
+            send("message_delta", delta={"stop_reason": "tool_use" if r["tools"] else "end_turn"},
+                 usage={"output_tokens": r["completion_tokens"]})
+            send("message_stop")
+
+        Handler.answer_claude = answer_claude
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = "http://127.0.0.1:%d/v1" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def chats(self):
+        with self.lock:
+            return [r for r in self.requests if r["method"] == "POST" and r["body"] and "messages" in r["body"]]
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()

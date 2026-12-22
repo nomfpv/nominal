@@ -1,0 +1,12 @@
+{
+  "name": "nominal",
+  "owner": { "name": "nomfpv" },
+  "metadata": { "description": "Claude Code plugin for nominal" },
+  "plugins": [
+    {
+      "name": "nominal",
+      "source": "./claude-plugin",
+      "description": "Run several nominal subagents in parallel from Claude Code"
+    }
+  ]
+}

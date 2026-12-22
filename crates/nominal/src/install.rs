@@ -1,0 +1,353 @@
+//! `nominal install`: puts the programs, maki, the config and the desktop parts in place. Everything it needs except maki
+//! itself is inside this program. Running it again is safe: files the user may have changed are kept.
+
+use crate::{Result, launch, mcp, sys};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Pinned on purpose, so no update slips in unreviewed. New version: change this and the checksums from the release.
+const MAKI: &str = "0.8.1";
+const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")) {
+    Some(("x86_64-pc-windows-msvc.zip", "a8aca7c27955f17ef6a8716b66f8914fdad53faa684a35208cd88d830bee8d4b"))
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some(("x86_64-unknown-linux-musl.tar.gz", "f20e1b6889b2ee38d74d940a51826f067b7712b934c69ee4365dc411c8a07acd"))
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some(("aarch64-unknown-linux-musl.tar.gz", "7e38f39d828394066f6221df74ffe297340adcf38dfcc9b549042019b803c3bd"))
+} else {
+    None
+};
+
+macro_rules! files {
+    ($($name:literal),* $(,)?) => { &[$(($name, include_str!(concat!("../../../maki/", $name)))),*] };
+}
+/// nominal's part of maki's config folder. Always replaced; own additions go into lua/user.lua.
+const CONFIG: &[(&str, &str)] = files![
+    "init.lua",
+    "plugin.toml",
+    "themes/nominal.toml",
+    "lua/nominal/providers.lua",
+    "lua/nominal/budget.lua",
+    "lua/nominal/commands.lua",
+    "lua/nominal/goal.lua",
+    "lua/nominal/agents.lua",
+    "lua/nominal/live.lua",
+    "lua/nominal/view.lua",
+    "lua/nominal/changes.lua",
+    "lua/nominal/menu.lua",
+    "lua/nominal/guard.lua",
+    "lua/nominal/documents.lua",
+    "lua/nominal/start.lua",
+    "lua/nominal/side.lua",
+    "lua/nominal/motion.lua",
+    "lua/nominal/honest.lua",
+    "lua/nominal/util.lua",
+];
+const MARK: &str = "nominal: replaced by every install";
+
+/// Writes a file in one step, so a crash never leaves half of it
+pub fn write(file: &Path, data: &[u8]) -> Result<()> {
+    let err = |e: std::io::Error| format!("{}: {e}", file.display());
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(err)?;
+    }
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, data).map_err(err)?;
+    // Windows refuses for a moment while another program reads the file
+    for _ in 0..20 {
+        if fs::rename(&tmp, file).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    fs::rename(&tmp, file).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+/// Puts a program in place, also while an older one is running
+fn place(from: &Path, to: &Path) -> Result<()> {
+    if let (Ok(a), Ok(b)) = (from.canonicalize(), to.canonicalize())
+        && a == b
+    {
+        return Ok(());
+    }
+    let err = |e: std::io::Error| format!("{}: {e}", to.display());
+    let new = to.with_extension("new");
+    fs::copy(from, &new).map_err(err)?;
+    let old = to.with_extension(format!("old{}", std::process::id()));
+    if to.exists() {
+        fs::rename(to, &old).map_err(err)?;
+    }
+    if let Err(e) = fs::rename(&new, to) {
+        let _ = fs::rename(&old, to);
+        return Err(err(e));
+    }
+    let _ = fs::remove_file(&old); // still running: the next install removes it
+    Ok(())
+}
+
+fn step(s: &str) {
+    println!("\x1b[36m==>\x1b[0m {s}");
+}
+
+pub fn run(args: &[String]) -> Result<u8> {
+    let has = |f: &str| args.iter().any(|a| a == f);
+    let source = args.iter().position(|a| a == "--source").and_then(|i| args.get(i + 1));
+    let bin = sys::bin_dir()?;
+    fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+    for f in fs::read_dir(&bin).into_iter().flatten().flatten() {
+        if f.path().extension().is_some_and(|e| e.to_string_lossy().starts_with("old")) {
+            let _ = fs::remove_file(f.path());
+        }
+    }
+
+    step("Programs");
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = |n: &str| bin.join(format!("{n}{}", sys::EXE));
+    place(&me, &exe("nominal"))?;
+    let window = me.with_file_name(format!("nominal-setup{}", sys::EXE));
+    if window.is_file() {
+        place(&window, &exe("nominal-setup"))?;
+    }
+    if let Some(s) = source {
+        write(&bin.join("source"), s.as_bytes())?;
+    }
+
+    step(&format!("maki {MAKI}"));
+    maki(&bin)?;
+
+    step("Settings and plugins");
+    config()?;
+    let vibe = sys::home()?.join(".vibe").join("config.toml");
+    if !vibe.exists() {
+        write(&vibe, include_bytes!("../../../desktop/vibe-config.toml"))?;
+    }
+
+    if !has("--no-desktop") {
+        step("Terminal, commands and shortcuts");
+        desktop(&bin)?;
+    }
+    mcp::first_setup()?;
+    #[cfg(unix)]
+    if has("--no-desktop") {
+        // The desktop script does this otherwise. A server needs the command too.
+        let dir = sys::home()?.join(".local").join("bin");
+        let link = dir.join("nominal");
+        let _ = fs::create_dir_all(&dir);
+        if link.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            let _ = fs::remove_file(&link);
+        }
+        let _ = std::os::unix::fs::symlink(exe("nominal"), &link);
+    }
+    if cfg!(windows) && has("--no-desktop") {
+        println!("\nWithout the desktop part nothing was added to PATH. The program is {}", exe("nominal").display());
+    }
+    println!("\nDone. Open a new terminal and type: nominal\nInside, press F1 for the menu. All commands: nominal help");
+    Ok(0)
+}
+
+fn config() -> Result<()> {
+    let dir = sys::maki_config()?;
+    let init = dir.join("init.lua");
+    // Someone else's maki config: keep it
+    if fs::read_to_string(&init).is_ok_and(|t| !t.contains(MARK)) {
+        for f in ["init.lua", "plugin.toml"] {
+            let (from, to) = (dir.join(f), dir.join(format!("{f}.before-nominal")));
+            if from.exists() && !to.exists() {
+                fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+                println!("  your {f} is now {}", to.display());
+            }
+        }
+    }
+    for (name, text) in CONFIG {
+        write(&dir.join(name), text.as_bytes())?;
+    }
+    let own = dir.join("lua").join("user.lua");
+    if !own.exists() {
+        write(
+            &own,
+            b"-- Your own additions to nominal. Installs and updates never touch this file.\n-- The API: https://maki.sh/docs/lua-api/\n",
+        )?;
+    }
+    println!("  {}", dir.display());
+    Ok(())
+}
+
+fn sha256(file: &Path) -> Result<String> {
+    let err = |e: std::io::Error| format!("{}: {e}", file.display());
+    let (mut f, mut h, mut buf) = (fs::File::open(file).map_err(err)?, Sha256::new(), vec![0; 1 << 16]);
+    loop {
+        match f.read(&mut buf).map_err(err)? {
+            0 => return Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect()),
+            n => h.update(&buf[..n]),
+        }
+    }
+}
+
+fn must(cmd: &mut Command, what: &str) -> Result<()> {
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{what} failed ({s})")),
+        Err(e) => Err(format!("{what} failed: {e}")),
+    }
+}
+
+fn maki(bin: &Path) -> Result<()> {
+    let (target, stamp) = (bin.join(format!("maki{}", sys::EXE)), bin.join("maki.version"));
+    if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == MAKI) {
+        return Ok(());
+    }
+    let (file, sum) = MAKI_FILE.ok_or("there is no maki for this kind of computer")?;
+    // A new, empty folder: nothing but the archive and its contents
+    let tmp = bin.join(format!("download-{}", std::process::id()));
+    fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let archive = tmp.join(file);
+        if let Some(local) = std::env::var_os("NOMINAL_MAKI_ARCHIVE") {
+            fs::copy(&local, &archive).map_err(|e| format!("{}: {e}", PathBuf::from(&local).display()))?;
+        } else {
+            let url = format!("https://github.com/tontinton/maki/releases/download/v{MAKI}/maki-v{MAKI}-{file}");
+            must(
+                Command::new("curl").args(["-fL", "--proto", "=https", "--progress-bar", "-o"]).arg(&archive).arg(url),
+                "the download of maki",
+            )?;
+        }
+        if sha256(&archive)? != sum {
+            return Err("the maki download has the wrong checksum, so it was not installed".into());
+        }
+        // Windows has its own tar, which also reads zip. The one from Git Bash can't.
+        let tar = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)).map(|r| PathBuf::from(r).join("System32/tar.exe"));
+        must(Command::new(tar.unwrap_or("tar".into())).arg("-xf").arg(&archive).arg("-C").arg(tmp.join("x")), "unpacking maki")?;
+        let name = target.file_name().unwrap_or_default();
+        let found = find(&tmp.join("x"), name.as_ref()).ok_or("maki is not in its download")?;
+        #[cfg(unix)]
+        fs::set_permissions(&found, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+        place(&found, &target)?;
+        write(&stamp, MAKI.as_bytes())
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    result
+}
+
+fn find(dir: &Path, name: &Path) -> Option<PathBuf> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+        let p = e.path();
+        if p.is_dir() { find(&p, name) } else { (p.file_name() == Some(name.as_os_str())).then_some(p) }
+    })
+}
+
+/// The desktop part is a script per system: this is what the systems are good at, and it is easy to read
+fn desktop(bin: &Path) -> Result<()> {
+    let dir = bin.parent().unwrap_or(bin).join("desktop");
+    let put = |name: &str, text: &str| write(&dir.join(name), text.as_bytes());
+    let mut cmd;
+    write(&dir.join("nominal.png"), include_bytes!("../../../desktop/nominal.png"))?;
+    if cfg!(windows) {
+        write(&dir.join("nominal.ico"), include_bytes!("../../../desktop/nominal.ico"))?;
+        let esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+        put("nominal.json", &include_str!("../../../desktop/nominal.json").replace("{{BIN}}", &esc(bin)).replace("{{DIR}}", &esc(&dir)))?;
+        let _ = fs::remove_file(dir.join("glow.hlsl")); // the blurry glow of older versions
+        put("windows.ps1", include_str!("../../../desktop/windows.ps1"))?;
+        cmd = Command::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(dir.join("windows.ps1"));
+    } else {
+        put("Nominal.colorscheme", include_str!("../../../desktop/Nominal.colorscheme"))?;
+        put("Nominal.profile", &include_str!("../../../desktop/Nominal.profile").replace("{{BIN}}", &bin.to_string_lossy()))?;
+        put("linux.sh", include_str!("../../../desktop/linux.sh"))?;
+        cmd = Command::new("bash");
+        cmd.arg(dir.join("linux.sh"));
+    }
+    must(cmd.arg(bin).arg(&dir), "setting up the desktop")
+}
+
+pub fn update() -> Result<u8> {
+    let source = fs::read_to_string(sys::bin_dir()?.join("source"))
+        .map_err(|_| "I don't know where the nominal repo is. Run its installer once.")?;
+    let source = PathBuf::from(source.trim());
+    step(&format!("git pull in {}", source.display()));
+    must(Command::new("git").arg("-C").arg(&source).args(["pull", "--ff-only"]), "git pull")?;
+    if cfg!(windows) {
+        let mut c = Command::new("powershell.exe");
+        must(c.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(source.join("install.ps1")), "the installer")?;
+    } else {
+        must(Command::new("bash").arg(source.join("install.sh")), "the installer")?;
+    }
+    Ok(0)
+}
+
+pub fn doctor() -> Result<u8> {
+    let mut bad = 0;
+    let mut check = |ok: bool, name: &str, note: &str| {
+        println!("  {} {name:<22} {note}", if ok { "\x1b[32m✓\x1b[0m" } else { "\x1b[31m✗\x1b[0m" });
+        bad += !ok as u8;
+    };
+    let version = launch::maki(launch::Mode::Normal).and_then(|(mut c, _)| c.arg("--version").output().map_err(|e| e.to_string()));
+    let version = version.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    check(version == format!("maki {MAKI}"), "maki", if version.is_empty() { "doesn't start" } else { &version });
+    let dir = sys::maki_config()?;
+    let same = CONFIG.iter().all(|(n, t)| fs::read_to_string(dir.join(n)).is_ok_and(|x| x == *t));
+    check(same, "settings and plugins", if same { "" } else { "differ from this version, run: nominal install" });
+    let keys: Vec<&str> = nominal_keys::KEYS.iter().filter(|k| nominal_keys::get(k).is_some()).map(|k| k.id).collect();
+    check(!keys.is_empty(), "API keys", &if keys.is_empty() { "none, run: nominal setup".into() } else { keys.join(", ") });
+    check(sys::sibling("nominal-setup").is_ok(), "setup window", "");
+    check(sys::which("git").is_some(), "git", "");
+    check(
+        sys::which(if cfg!(windows) { "wt" } else { "konsole" }).is_some(),
+        if cfg!(windows) { "Windows Terminal" } else { "Konsole" },
+        "for nominal pop",
+    );
+    println!("\n  Optional:");
+    for (name, what) in [
+        ("claude", "your Claude subscription in /model and as a worker"),
+        ("agy", "your Antigravity subscription in /model and as a worker"),
+        ("rea", "reverse engineering (MCP)"),
+        ("rtk", "shorter command output for the model, saves tokens"),
+        ("yt-dlp", "reading YouTube videos"),
+    ] {
+        println!("  {} {name:<22} {what}", if sys::which(name).is_some() { "✓" } else { "-" });
+    }
+    Ok(bad.min(1))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn replaces_files_and_programs() {
+        let d = std::env::temp_dir().join(format!("nominal-inst-{}", std::process::id()));
+        let (a, b) = (d.join("a.exe"), d.join("b.exe"));
+        super::write(&a, b"new").unwrap();
+        super::write(&b, b"old").unwrap();
+        super::place(&a, &b).unwrap();
+        assert_eq!(std::fs::read(&b).unwrap(), b"new");
+        super::place(&b, &b).unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        assert_eq!(super::sha256(&b).unwrap(), "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A plugin file that isn't listed would be missing after an install
+    #[test]
+    fn config_is_complete() {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                if e.path().is_dir() { walk(&e.path(), out) } else { out.push(e.path()) }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../maki");
+        let mut found = Vec::new();
+        walk(&root, &mut found);
+        for f in found {
+            let name = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            assert!(super::CONFIG.iter().any(|c| c.0 == name), "{name} is not in CONFIG");
+        }
+    }
+
+    #[test]
+    fn config_carries_the_mark() {
+        assert!(super::CONFIG[0].1.contains(super::MARK));
+    }
+}

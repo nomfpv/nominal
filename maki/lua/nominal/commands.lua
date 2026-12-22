@@ -1,0 +1,258 @@
+-- /clear /effort /go /bg, sending right away, and what the model should know about nominal
+local util = require("nominal.util")
+local M = {}
+
+local function alias(name, target, description)
+  maki.api.register_command({
+    name = name,
+    description = description,
+    nargs = "*",
+    handler = function(opts)
+      local args = util.trim(opts.args)
+      local ok, err = maki.api.run_command(target .. (args ~= "" and " " .. args or ""))
+      if not ok then
+        maki.ui.flash(tostring(err))
+      end
+    end,
+  })
+end
+alias("/clear", "/new", "Start a new chat, like /new")
+alias("/effort", "/thinking", "Thinking level: /effort low|high|max|off, or pick from a list")
+alias("/resume", "/sessions", "Earlier chats, like /sessions")
+alias("/quit", "/exit", "Quit, like /exit")
+
+-- /go and Alt+G: continue after an interruption. maki keeps the unfinished answer in the conversation.
+local function go(extra)
+  local session = maki.session.current()
+  if util.status(session) ~= "idle" then
+    return maki.ui.flash("The model is still working. Press Esc twice to stop it first.")
+  end
+  if #(maki.session.messages({ last = 1 }) or {}) == 0 then
+    return maki.ui.flash("Nothing to continue yet. Just type your message.")
+  end
+  maki.api.exec_autocmds("User", { pattern = "NominalGo", data = { session_id = session } })
+  local text = "Continue exactly where you stopped. Don't start over, repeat what is done or comment on the interruption. "
+    .. "If a command was interrupted, check its state and run it again only if it is still needed."
+  if extra ~= "" then
+    text = text .. "\n\nThe user adds: " .. extra
+  end
+  maki.session.notify(text, { session = session, wake = true, display = "▸ continue " .. extra })
+end
+maki.api.register_command({
+  name = "/go",
+  description = "Continue after an interruption (Alt+G); /go <text> adds a remark",
+  nargs = "*",
+  handler = function(opts)
+    go(util.trim(opts.args))
+  end,
+})
+maki.keymap.set({ "n", "i" }, "<M-g>", function()
+  go("")
+end, { desc = "Continue after an interruption" })
+
+-- A message sent while a command blocks moves that command to the background, so the model can answer
+local running = {} -- session -> tool id -> true, for bash calls of the main chat
+local busy = {} -- session -> true while a turn runs
+local waiting = {} -- session -> true while a sent message waits for that turn
+local function make_way(session, ms)
+  maki.defer_fn(function()
+    -- Only the tab in front can be moved
+    if waiting[session] and running[session] and next(running[session]) and maki.session.current() == session then
+      waiting[session] = nil
+      maki.ui.action("background")
+    end
+  end, ms)
+end
+maki.api.create_autocmd({ "ToolStart", "ToolDone" }, {
+  callback = function(ev)
+    local d = ev.data
+    if d.tool ~= "bash" then
+      return
+    end
+    running[d.session_id] = running[d.session_id] or {}
+    running[d.session_id][d.tool_id] = ev.event == "ToolStart" or nil
+    if ev.event == "ToolDone" then
+      waiting[d.session_id] = nil -- the model gets the message now
+    elseif waiting[d.session_id] then
+      make_way(d.session_id, 1500) -- the model was still writing when it was sent
+    end
+  end,
+})
+maki.api.create_autocmd({ "TurnStart", "TurnEnd", "TurnError", "SessionEnd" }, {
+  callback = function(ev)
+    local session = ev.data.session_id
+    busy[session] = ev.event == "TurnStart" or nil
+    running[session], waiting[session] = nil, nil
+  end,
+})
+-- A cancelled turn may end without TurnEnd
+maki.api.create_autocmd("SessionStatusChanged", {
+  pattern = "*",
+  callback = function(ev)
+    if ev.data.status == "idle" then
+      busy[ev.data.session_id], running[ev.data.session_id], waiting[ev.data.session_id] = nil, nil, nil
+    end
+  end,
+})
+-- st: the input as it was sent. A message while the model is idle just starts a turn.
+local function sent(st, ms)
+  if busy[st.session_id] and util.trim(st.text) ~= "" and not st.text:find("^%s*/") then
+    waiting[st.session_id] = true
+    make_way(st.session_id, ms)
+  end
+end
+maki.keymap.set("i", "<CR>", function(ev)
+  local st = ev.input
+  ev.fallback()
+  if st then
+    sent(st, 1500)
+  end
+end, { desc = "Send" })
+
+-- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: don't wait for the running command at all
+local function send_now(ev)
+  local st = ev.input
+  if not st or util.trim(st.text) == "" then
+    return
+  end
+  local ok, err = maki.ui.input_submit({ version = st.version, session_id = st.session_id })
+  if not ok then
+    return maki.ui.flash(tostring(err))
+  end
+  sent(st, 50)
+end
+maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, the running command goes to the background" })
+
+-- Ctrl+X opens the tasks. With a message typed it first waits a moment for Ctrl+S.
+local chord_timer
+local function tasks()
+  chord_timer = nil
+  maki.api.run_command("/tasks")
+end
+local function chord()
+  maki.keymap.set("i", "<C-x>", function(ev)
+    if chord_timer then
+      chord_timer:stop()
+    end
+    if ev.input and util.trim(ev.input.text) ~= "" then
+      chord_timer = maki.defer_fn(tasks, 700)
+    else
+      tasks()
+    end
+  end, { desc = "Tasks; Ctrl+X Ctrl+S sends now" })
+  maki.keymap.set("i", "<C-s>", function(ev)
+    if chord_timer then
+      chord_timer:stop()
+      chord_timer = nil
+      send_now(ev)
+    else
+      maki.ui.action("file_picker")
+    end
+  end, { desc = "File picker" })
+end
+-- maki's own plugins load after this file and the last binding of a key wins, so bind once the chat is there
+local bound = false
+maki.api.create_autocmd("SessionFocusChanged", {
+  callback = function()
+    if not bound then
+      bound = true
+      chord()
+    end
+  end,
+})
+
+-- /bg <command>: your own command in the background, with its output in the live panel
+maki.api.register_command({
+  name = "/bg",
+  description = "/bg <command> runs it in the background, /bg lists what runs there",
+  nargs = "*",
+  handler = function(opts)
+    local command = util.trim(opts.args)
+    if command == "" then
+      return maki.api.run_command("/tasks")
+    end
+    local session = maki.session.current()
+    local dir = maki.session.data_dir({ session = session })
+    maki.fs.mkdir(dir, { parents = true })
+    local log = maki.fs.joinpath(dir, ("bg-%d-%d.log"):format(os.time(), math.random(1000, 9999)))
+    maki.fs.write(log, "")
+    local title = util.short(command, 70)
+    -- The shell writes the log itself: Git Bash on Windows can't write to a file maki opened. Valid in cmd.exe too.
+    local close = command:find("#") and "\n)" or ")" -- a comment must not swallow the bracket
+    local id, err = maki.fn.jobstart(('(%s%s >> "%s" 2>&1'):format(command, close, (log:gsub("\\", "/"))), {
+      scope = { session = session },
+      shared = true,
+      on_exit = function(_, code)
+        local result = code == 0 and "done" or ("exit code " .. code)
+        maki.ui.chat_item({
+          id = log,
+          session = session,
+          label = "bg",
+          title = title,
+          status = code == 0 and "done" or "failed",
+          detail = title .. "  " .. result,
+        })
+        require("nominal.live").finished(log, code)
+        -- For the model to know, without waking it up
+        maki.session.notify(
+          ("The user's own background command ended (%s).\nCommand: %s\nOutput: %s"):format(result, command, log),
+          { session = session }
+        )
+      end,
+    })
+    if not id then
+      return maki.ui.flash("Could not start it: " .. tostring(err))
+    end
+    maki.ui.chat_item({ id = log, session = session, label = "bg", title = title, status = "running" })
+    require("nominal.live").add(log, title, session)
+  end,
+})
+
+local MODELS = {
+  vibe = "- mistral-vibe/: deepseek-v4-1-flash-1017, mistral-5-flash, mistral-5-nano, zai-glm-5-3, zai-glm-5-3-flash, mistral-large-4, mistral-medium-3-5, mistral-small-2603, codestral-2508, ministral-14b-2512",
+  api = "- mistral-api/: deepseek-v4-1-flash-1017, mistral-5-flash, mistral-5-nano, zai-glm-5-3, zai-glm-5-3-flash, zai-glm-5-4, mistral-large-4, mistral-medium-3-5, mistral-small-2603, codestral-2508, ministral-14b-2512",
+  freepi = "- freepi/: deepseek-v4.1-flash",
+  google = "- google/: gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen, gemini-3.8-flash",
+  claude = "- anthropic/: claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5",
+  ["claude-sub"] = "- claude-sub/ (the user's Claude subscription): claude-opus-5-6, claude-sonnet-5-6, claude-haiku-5-5, claude-fable-5-2",
+  antigravity = "- antigravity/ (the user's Antigravity subscription): gemini-4-neon, gemini-4-carbon, gemini-helium, gemini-4-hydrogen; "
+    .. "all with `\"$NOMINAL_BIN\" agent models`",
+}
+
+function M.instructions(claude)
+  return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", claude and "CLAUDE.md" or "AGENTS.md")
+end
+
+function M.setup(keys)
+  -- The model can't find this out itself: its commands don't get the keys
+  local list = {}
+  for _, id in ipairs({ "vibe", "api", "freepi", "google", "claude", "claude-sub", "antigravity" }) do
+    if keys[id] then
+      list[#list + 1] = MODELS[id]
+    end
+  end
+  if #list > 0 then
+    maki.api.register_prompt_hint({
+      slot = "tool_usage",
+      content = "- Models the user can use here, by provider:\n  "
+        .. table.concat(list, "\n  ")
+        .. "\n  To ask another model or give it work, use the **task** tool with `model` = `<provider>/<id>` from this list. "
+        .. "Never run `nominal` or `maki` in bash for that. If a model fails, tell the user which one and why. "
+        .. "anthropic/ models are expensive: give them work only when the user asks for Claude and there is no claude-sub/.",
+    })
+  end
+
+  -- The user's own standing instructions: Claude has its file, all other models share one. Asked before every run, so a
+  -- switch in /model and a change in the file both work at once.
+  if not util.env("NOMINAL_NO_AGENTS_MD") then
+    maki.api.register_prompt_hint({
+      slot = "after_instructions",
+      prompt = "system",
+      content = function(ctx)
+        return maki.fs.read(M.instructions(util.is_claude(ctx and ctx.session_id))) or ""
+      end,
+    })
+  end
+end
+
+return M

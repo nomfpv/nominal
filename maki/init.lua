@@ -1,0 +1,81 @@
+-- nominal: replaced by every install. Put your own things into lua/user.lua, installs never touch that file.
+
+local util = require("nominal.util")
+local env = util.env
+
+-- Started as plain "maki", without the nominal launcher: there are no keys here, so only the looks apply
+local keys = {}
+for id in (env("NOMINAL_KEYS") or ""):gmatch("%S+") do
+  keys[id] = true
+end
+
+-- What /model offers, by stored key. New sessions start with the first one.
+local OFFERS = {
+  { "vibe", "mistral-vibe/*", "mistral-vibe/deepseek-v4-1-flash-1017" },
+  { "api", "mistral-api/*", "mistral-api/deepseek-v4-1-flash-1017" },
+  { "freepi", "freepi/*", "freepi/deepseek-v4.1-flash" },
+  { "google", "google/*", "google/gemini-4-neon" },
+  { "claude", "anthropic/*", "anthropic/claude-opus-5-6" },
+  -- The subscriptions, through claude and agy (the launcher's bridge)
+  { "claude-sub", "claude-sub/*", "claude-sub/claude-opus-5-6" },
+  { "antigravity", "antigravity/*", "antigravity/gemini-4-neon" },
+}
+local allowed, default = {}, nil
+for _, o in ipairs(OFFERS) do
+  if keys[o[1]] then
+    allowed[#allowed + 1] = o[2]
+    default = default or o[3]
+  end
+end
+
+local BUFFER = 40000 -- tokens kept free for writing the summary
+local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
+
+maki.setup({
+  always_yolo = true, -- no questions before commands
+  always_thinking = env("NOMINAL_FAST") and "off" or "high",
+  -- Compaction starts this many tokens before the end of the window, so the window sets when
+  context_window = compact + BUFFER,
+  ui = {
+    theme = "nominal",
+    splash_animation = false, -- the first frame is there at once
+    notifications = "notify",
+    thinking_lines = 1, -- the answer matters more; a click opens all of it
+    tool_output_lines = { write = 30, bash = 5 }, -- edits are there to be read
+  },
+  agent = {
+    compaction_buffer = BUFFER,
+    -- Less of a huge output goes to the model. It stays in the chat's history and would be paid for with every message after it.
+    max_output_bytes = 32 * 1024,
+    max_output_lines = 1200,
+  },
+  provider = { default_model = default, allowed_models = allowed },
+  plugins = {
+    bash = { background_on_timeout = true }, -- long commands go on in the background instead of being killed
+    task = { allow_model = true }, -- subagents on any model from /model
+  },
+})
+
+require("nominal.providers").setup(keys)
+require("nominal.budget")
+require("nominal.commands").setup(keys)
+require("nominal.goal")
+require("nominal.agents").setup()
+require("nominal.live")
+require("nominal.view")
+require("nominal.changes")
+require("nominal.documents")
+require("nominal.menu")
+require("nominal.guard")
+require("nominal.start")
+require("nominal.side")
+
+local user = maki.fs.joinpath(maki.env.config_dir(), "lua", "user.lua")
+local ok, err = true, nil
+if maki.fs.metadata(user) then
+  ok, err = pcall(require, "user")
+end
+if not ok then
+  maki.log.error("lua/user.lua: " .. tostring(err))
+  maki.notify("Your lua/user.lua has an error: fix or delete " .. user, "error")
+end

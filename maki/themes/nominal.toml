@@ -1,0 +1,181 @@
+# Nominal: neutral graphite and one orange accent. Three steps of brightness carry the order: what you wrote and the answer
+# first, the work in between behind them, counters and times last. No italics, terminal fonts slant them badly.
+
+"comment"                         = { fg = "comment" }
+"comment.block"                   = { fg = "comment" }
+"comment.line"                    = { fg = "comment" }
+"comment.block.documentation"     = { fg = "doc" }
+"comment.line.documentation"      = { fg = "doc" }
+"constant"                        = { fg = "sand" }
+"constant.builtin"                = { fg = "sand" }
+"constant.builtin.boolean"        = { fg = "sand" }
+"constant.macro"                  = { fg = "sand" }
+"constant.numeric"                = { fg = "sand" }
+"constant.character"              = { fg = "green" }
+"string"                          = { fg = "green" }
+"string.symbol"                   = { fg = "green" }
+"constant.character.escape"       = { fg = "teal" }
+"string.regexp"                   = { fg = "teal" }
+"string.special"                  = { fg = "teal" }
+"constructor"                     = { fg = "blue" }
+"function"                        = { fg = "blue" }
+"function.builtin"                = { fg = "blue" }
+"function.call"                   = { fg = "blue" }
+"function.macro"                  = { fg = "blue" }
+"function.method"                 = { fg = "blue" }
+"label"                           = { fg = "blue" }
+"error"                           = { fg = "red" }
+"warning"                         = { fg = "sand" }
+"info"                            = { fg = "blue" }
+"hint"                            = { fg = "blue" }
+"diff.delta"                      = { fg = "sand" }
+"diff.minus"                      = { fg = "red" }
+"diff.plus"                       = { fg = "green" }
+"keyword"                         = { fg = "orange" }
+"keyword.control.conditional"     = { fg = "orange" }
+"keyword.control.exception"       = { fg = "orange" }
+"keyword.control.import"          = { fg = "orange" }
+"keyword.control.repeat"          = { fg = "orange" }
+"keyword.directive"               = { fg = "orange" }
+"keyword.function"                = { fg = "orange" }
+"keyword.return"                  = { fg = "orange" }
+"keyword.storage"                 = { fg = "orange" }
+"keyword.storage.modifier"        = { fg = "orange" }
+"keyword.storage.type"            = { fg = "orange" }
+"keyword.operator"                = { fg = "quiet" }
+"operator"                        = { fg = "quiet" }
+"punctuation"                     = { fg = "quiet" }
+"punctuation.bracket"             = { fg = "quiet" }
+"punctuation.delimiter"           = { fg = "quiet" }
+"punctuation.special"             = { fg = "quiet" }
+"tag.delimiter"                   = { fg = "quiet" }
+"attribute"                       = { fg = "sand" }
+"annotation"                      = { fg = "sand" }
+"tag.attribute"                   = { fg = "sand" }
+"namespace"                       = { fg = "quiet" }
+"special"                         = { fg = "teal" }
+"markup.bold"                     = { fg = "bright", modifiers = ["bold"] }
+"markup.heading"                  = { fg = "accent", modifiers = ["bold"] }
+"markup.italic"                   = { fg = "bright" }
+"markup.link.text"                = { fg = "blue" }
+"markup.link.url"                 = { fg = "blue" }
+"markup.list"                     = { fg = "accent" }
+"markup.quote"                    = { fg = "dim" }
+"markup.raw"                      = { fg = "sand" }
+"markup.strikethrough"            = { modifiers = ["crossed_out"] }
+"tag"                             = { fg = "orange" }
+"type"                            = { fg = "teal" }
+"type.builtin"                    = { fg = "teal" }
+"type.enum.variant"               = { fg = "teal" }
+"variable"                        = { fg = "foreground" }
+"variable.other"                  = { fg = "foreground" }
+"variable.other.member"           = { fg = "foreground" }
+"variable.parameter"              = { fg = "foreground" }
+"variable.builtin"                = { fg = "orange" }
+
+[palette]
+background = "#191919"
+sunken     = "#131313"
+raised     = "#2a2a2a"
+band       = "#33251c"
+line       = "#4a4a4a"
+faint      = "#7c7c7c"
+dim        = "#a0a0a0"
+soft       = "#c4c4c4"
+foreground = "#e2e2e2"
+bright     = "#ffffff"
+accent     = "#ff8a47"
+orange     = "#ff9d66"
+sand       = "#ecc27e"
+green      = "#a6d189"
+teal       = "#7fd4c1"
+blue       = "#8cbcf5"
+red        = "#ff7b7b"
+quiet      = "#b0b0b0"
+comment    = "#8f8f8f"
+doc        = "#a5a59a"
+mode_build = "#ff8a47"
+mode_plan  = "#8cbcf5"
+mode_bash  = "#a6d189"
+
+[ui]
+# What you wrote: a band across the chat, so every turn is easy to find
+user               = { fg = "accent", modifiers = ["bold"] }
+user_bg            = { bg = "band" }
+user_text          = { fg = "bright" }
+
+# The answer: the brightest thing on the screen
+assistant          = { fg = "foreground" }
+assistant_prefix   = { fg = "accent" }
+heading            = { fg = "accent", modifiers = ["bold"] }
+bold               = { fg = "bright", modifiers = ["bold"] }
+italic             = { fg = "bright" }
+bold_italic        = { fg = "bright", modifiers = ["bold"] }
+inline_code        = { fg = "sand", bg = "raised" }
+code_block         = { fg = "foreground" }
+code_gutter        = { fg = "line" }
+list_marker        = { fg = "accent" }
+horizontal_rule    = { fg = "line" }
+table_border       = { fg = "line" }
+strikethrough      = { fg = "dim", modifiers = ["crossed_out"] }
+
+# The work in between: readable, but a step back
+thinking           = { fg = "dim" }
+tool               = { fg = "soft" }
+tool_bg            = { bg = "sunken" }
+tool_prefix        = { fg = "soft", modifiers = ["bold"] }
+tool_path          = { fg = "blue" }
+tool_annotation    = { fg = "dim" }
+tool_dim           = { fg = "dim" }
+tool_success       = { fg = "green" }
+tool_error         = { fg = "red" }
+error              = { fg = "red" }
+
+# Changes: full lines in colour, the changed words stronger, the code itself as readable as anywhere else
+diff_old           = { bg = "#3a1f20" }
+diff_new           = { bg = "#1d3322" }
+diff_old_emphasis  = { bg = "#6b2c2e" }
+diff_new_emphasis  = { bg = "#2c5a37" }
+diff_old_sign      = { fg = "red", bg = "#3a1f20", modifiers = ["bold"] }
+diff_new_sign      = { fg = "green", bg = "#1d3322", modifiers = ["bold"] }
+diff_line_nr       = { fg = "faint" }
+index_section      = { fg = "bright", modifiers = ["bold"] }
+index_line_nr      = { fg = "faint" }
+index_keyword      = { fg = "orange" }
+
+todo_completed     = { fg = "green" }
+todo_in_progress   = { fg = "accent" }
+todo_pending       = { fg = "dim" }
+todo_cancelled     = { fg = "faint", modifiers = ["crossed_out"] }
+
+# Windows and lists
+item               = { fg = "foreground" }
+item_desc          = { fg = "dim" }
+item_selected      = { fg = "background", bg = "accent", modifiers = ["bold"] }
+item_match         = { fg = "accent", modifiers = ["bold"] }
+item_match_selected = { fg = "background", bg = "accent", modifiers = ["bold", "underlined"] }
+panel_border       = { fg = "line" }
+panel_title        = { fg = "bright", modifiers = ["bold"] }
+keybind_key        = { fg = "accent", modifiers = ["bold"] }
+keybind_desc       = { fg = "foreground" }
+keybind_section    = { fg = "bright", modifiers = ["bold"] }
+scrollbar_thumb    = { fg = "faint", bg = "background" }
+
+# Input and status line
+cursor             = { fg = "background", bg = "accent" }
+input_border       = { fg = "line" }
+input_placeholder  = { fg = "faint" }
+shell_prefix       = { fg = "green", modifiers = ["bold"] }
+status_dim         = { fg = "dim" }
+status_notice      = { fg = "accent" }
+status_retry_error = { fg = "red" }
+status_retry_info  = { fg = "dim" }
+accent             = { fg = "accent" }
+active             = { fg = "accent" }
+spinner            = { fg = "accent" }
+progress_bar       = { fg = "accent" }
+timestamp          = { fg = "faint" }
+queue              = { fg = "blue" }
+queue_delete       = { fg = "red", modifiers = ["bold"] }
+plan_path          = { fg = "blue", modifiers = ["bold"] }
+plan_rule          = { fg = "blue", modifiers = ["bold"] }

@@ -1,0 +1,33 @@
+active_model = "deepseek-think"
+default_agent = "auto-approve"   # no prompts before commands, like nominal on pi
+
+[[models]]
+name = "deepseek-v4-1-flash-1017"
+provider = "mistral"
+alias = "deepseek"
+display_name = "DeepSeek V4.1 Flash 1017"
+temperature = 1.0
+input_price = 0.3
+output_price = 1.2
+cached_input_price = 0.007
+supports_images = true
+max_context_length = 500000
+
+[[models]]
+name = "deepseek-v4-1-flash-1017"
+provider = "mistral"
+alias = "deepseek-think"
+display_name = "DeepSeek V4.1 Flash (Thinking)"
+temperature = 1.0
+input_price = 0.3
+output_price = 1.2
+cached_input_price = 0.007
+supports_images = true
+max_context_length = 500000
+thinking = "high"
+thinking_levels = [
+    "off",
+    "low",
+    "high",
+    "max",
+]

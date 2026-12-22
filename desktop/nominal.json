@@ -1,0 +1,60 @@
+{
+  "profiles": [
+    {
+      "guid": "{d33b5eec-0de0-4c1a-9f1e-7a1b5e0c4d01}",
+      "name": "Nominal",
+      "commandline": "\"{{BIN}}\\nominal.exe\" here",
+      "startingDirectory": "%USERPROFILE%",
+      "icon": "{{DIR}}\\nominal.png",
+      "tabTitle": "Nominal",
+      "suppressApplicationTitle": true,
+      "tabColor": "#191919",
+      "colorScheme": "Nominal",
+      "font": {
+        "face": "JetBrainsMono Nerd Font",
+        "size": 12,
+        "cellHeight": "1.3",
+        "features": {
+          "calt": 0,
+          "liga": 0
+        }
+      },
+      "padding": "28, 20, 20, 14",
+      "cursorShape": "bar",
+      "cursorColor": "#FF8A47",
+      "opacity": 100,
+      "useAcrylic": false,
+      "intenseTextStyle": "all",
+      "adjustIndistinguishableColors": "indexed",
+      "scrollbarState": "hidden",
+      "closeOnExit": "graceful",
+      "bellStyle": "taskbar",
+      "experimental.pixelShaderPath": ""
+    }
+  ],
+  "schemes": [
+    {
+      "name": "Nominal",
+      "black": "#191919",
+      "red": "#ff7b7b",
+      "green": "#a6d189",
+      "yellow": "#ecc27e",
+      "blue": "#8cbcf5",
+      "purple": "#d3a6e8",
+      "cyan": "#7fd4c1",
+      "white": "#c4c4c4",
+      "brightBlack": "#7c7c7c",
+      "brightRed": "#ff9b9b",
+      "brightGreen": "#bfe3a6",
+      "brightYellow": "#f5d6a0",
+      "brightBlue": "#abcff9",
+      "brightPurple": "#e2c1f1",
+      "brightCyan": "#a0e3d4",
+      "brightWhite": "#ffffff",
+      "background": "#191919",
+      "foreground": "#e2e2e2",
+      "cursorColor": "#ff8a47",
+      "selectionBackground": "#5a4030"
+    }
+  ]
+}

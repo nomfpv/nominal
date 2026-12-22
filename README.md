@@ -1,0 +1,132 @@
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-still.webp">
+  <img src="docs/hero.webp" alt="nominal, a coding agent in your terminal, for Windows and Linux" width="100%">
+</picture>
+
+<h3 align="center">Say what you want. It reads your files, changes them and runs the commands.</h3>
+
+<img src="docs/chat.webp" alt="a chat in nominal: the question, the commands it ran, the changed lines in red and green, the answer, and a column with progress, tokens and changed files" width="100%">
+
+<p align="center"><sub>Claude, Gemini, Mistral, DeepSeek and GLM in one chat · switch with <kbd>Ctrl</kbd>+<kbd>L</kbd>, even in the middle</sub></p>
+
+- **your subscriptions work**: Claude, Google Antigravity and Mistral Vibe, or a plain API key
+- **models help each other**: "let Gemini review this" starts a worker of another provider
+- **easy to read**: your questions stand out, changes are shown line by line, the work in between steps back
+- **easy to take back**: `/diff` shows what changed, `/undo` reverts it message by message
+- **small**: Rust and Lua on top of [maki](https://github.com/tontinton/maki), the first screen is there in about 0.3 s
+
+> [!WARNING]
+> nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
+
+## Get it running
+
+You need [Rust](https://rustup.rs) and git.
+
+| | |
+|---|---|
+| **Windows 10/11** | `git clone https://github.com/nomfpv/nominal-maki`, then `Setup.cmd` in that folder |
+| **Fedora, Arch, CachyOS** | `git clone https://github.com/nomfpv/nominal-maki`, then `./install.sh` in that folder |
+
+A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
+terminal in your project:
+
+```
+nominal
+```
+
+Windows is where it is used every day. The Linux version is new and not tested much yet.
+
+<details>
+<summary><b>step by step, with everything that has to be installed</b></summary>
+<br>
+
+**Windows**
+
+```powershell
+winget install Git.Git Rustlang.Rustup
+# open a new terminal, then:
+git clone https://github.com/nomfpv/nominal-maki
+cd nominal-maki
+.\Setup.cmd
+```
+
+If the build says "link.exe not found", see [INSTALL.md](INSTALL.md#installing).
+
+**Linux**
+
+```bash
+# Fedora:         sudo dnf install gcc git curl tar konsole libnotify
+# CachyOS / Arch: sudo pacman -S --needed base-devel git curl tar konsole libnotify
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# open a new terminal, then:
+git clone https://github.com/nomfpv/nominal-maki
+cd nominal-maki
+./install.sh
+```
+
+</details>
+
+## Hands on the keyboard
+
+| | |
+|---|---|
+| <kbd>F1</kbd> | everything it can do, with search |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | choose the model |
+| <kbd>Esc</kbd> <kbd>Esc</kbd> | stop the answer |
+| <kbd>Alt</kbd>+<kbd>G</kbd> | go on after a stop |
+| <kbd>Alt</kbd>+<kbd>V</kbd> | look at files and pictures |
+| <kbd>Alt</kbd>+<kbd>B</kbd> | the column on the right |
+| `/goal <what>` | keep working until it is done |
+| `/diff` `/undo` | see changes, take them back |
+
+<details>
+<summary><b>commands outside of a chat</b></summary>
+<br>
+
+| | |
+|---|---|
+| `nominal` | start in this terminal (short: `ds`) |
+| `nominal <folder>` | new window in that folder |
+| `nominal fast` | without thinking: faster, fewer tokens |
+| `nominal setup` | the window for your keys |
+| `nominal usage` | how much Mistral budget is left |
+| `nominal mcp` | MCP servers |
+| `nominal agent` | workers in the background |
+| `nominal doctor` | check that everything works |
+| `nominal update` | get the newest version |
+
+</details>
+
+## Less waste, fewer made-up answers
+
+| | |
+|---|---|
+| **tokens** | the start of every request stays the same, so the provider's cache is used. long output is cut, old pictures are dropped, long chats are summed up. with [rtk](https://github.com/rtk-ai/rtk) installed, command output gets shorter too |
+| **claims** | the model is told to look before it claims and to say when it doesn't know. after each answer nominal checks if the files it names exist, and tells you when code was changed but nothing was run |
+
+The checks run on your computer after the answer: no extra tokens, no waiting. They catch some mistakes, not all.
+
+<details>
+<summary><b>what's in here</b></summary>
+<br>
+
+| | |
+|---|---|
+| [`crates/nominal`](crates/nominal) | the `nominal` command: start, install, update, MCP, workers, subscriptions |
+| [`crates/keys`](crates/keys) | where the keys are stored |
+| [`crates/setup`](crates/setup) | the key window |
+| [`maki/`](maki) | settings, theme and Lua plugins for maki |
+| [`desktop/`](desktop) | terminal profiles, colors, icon, shortcuts |
+| [`claude-plugin/`](claude-plugin) | lets Claude Code and Antigravity start workers of the other providers |
+| [`tests/`](tests) | end-to-end tests against a mock server |
+
+</details>
+
+## Documentation
+
+| | |
+|---|---|
+| [INSTALL.md](INSTALL.md) | all keys and commands, costs, MCP, your own settings, privacy, uninstall, help with problems |
+| [THIRD_PARTY.md](THIRD_PARTY.md) | what others made and nominal uses |
+
+<sub>Built on [maki](https://github.com/tontinton/maki) by Tony Solomonik (MIT). Not affiliated with Anthropic, Google, Mistral or DeepSeek.</sub>

@@ -1,0 +1,171 @@
+//! Starting maki, Claude Code, the setup window and new terminal windows.
+
+use crate::{Result, bridge, sys};
+use nominal_keys::find;
+use std::ffi::OsString;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::process::Command;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Normal,
+    Fast,
+}
+
+/// Commits made in nominal don't tell the real time zone. In this form both Git Bash and Windows programs read it.
+pub const TIME_ZONE: &str = if cfg!(windows) { "CST-8" } else { "Asia/Shanghai" };
+
+/// maki's own commands: they don't start a session
+const PLAIN: [&str; 10] = ["auth", "models", "session", "index", "acp", "prompt", "migrate", "trust", "rollback", "--version"];
+
+pub fn stored(id: &str) -> Option<String> {
+    nominal_keys::get(find(id)?).map(|(v, _)| v.trim().to_owned())
+}
+
+/// maki with nominal's environment. Keys only go to maki, which keeps them from the commands the model runs.
+pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
+    let exe = match std::env::var_os("NOMINAL_MAKI") {
+        Some(p) => p.into(),
+        None => sys::sibling("maki")?,
+    };
+    let mut cmd = Command::new(exe);
+    // Whatever else is set would show up as further providers, or be billed by accident
+    for v in ["MISTRAL_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] {
+        cmd.env_remove(v);
+    }
+    for k in &nominal_keys::KEYS {
+        cmd.env_remove(k.var);
+    }
+    let mut ids = Vec::new();
+    // Names maki itself knows are used where it has the provider built in
+    for (id, var) in [
+        ("vibe", "MISTRAL_API_KEY_VIBE"),
+        ("api", "MISTRAL_API_KEY_API"),
+        ("freepi", "FREEPI_API_KEY"),
+        ("google", "GEMINI_API_KEY"),
+        ("claude", "ANTHROPIC_API_KEY"),
+    ] {
+        if let Some(v) = stored(id) {
+            cmd.env(var, v);
+            ids.push(id);
+        }
+    }
+    cmd.env("NOMINAL_KEYS", ids.join(" "))
+        .env("NOMINAL_COMPACT_K", compact_k().to_string())
+        .env("NOMINAL_FAST", if mode == Mode::Fast { "1" } else { "" })
+        .env("TZ", TIME_ZONE);
+    // For REA (native binaries), if it is installed
+    let hopper = "/opt/hopper/bin/Hopper";
+    if cfg!(target_os = "linux") && std::env::var_os("HOPPER_LAUNCHER_PATH").is_none() && std::path::Path::new(hopper).exists() {
+        cmd.env("HOPPER_LAUNCHER_PATH", hopper);
+    }
+    if let Ok(me) = std::env::current_exe() {
+        cmd.env("NOMINAL_BIN", me);
+    }
+    Ok((cmd, ids))
+}
+
+pub fn compact_k() -> u32 {
+    let home = sys::home().unwrap_or_default();
+    [home.join(".nominal/compact"), home.join(".config/nominal/compact")]
+        .iter()
+        .find_map(|f| crate::parse_k(&std::fs::read_to_string(f).ok()?))
+        .unwrap_or(400)
+}
+
+pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
+    let (mut cmd, mut ids) = maki(mode)?;
+    let plain = args.first().and_then(|a| a.to_str()).is_some_and(|a| PLAIN.contains(&a));
+    let mut subscriptions = if plain { Vec::new() } else { bridge::attach(&mut cmd) };
+    if ids.is_empty() && subscriptions.is_empty() && !plain {
+        // Only for a person at the terminal: a script would wait forever
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && sys::has_desktop() {
+            println!("No API key yet. Paste one into the window that opens, then press Start there.");
+            let window = sys::sibling("nominal-setup")?;
+            Command::new(window).env("NOMINAL_SETUP_WAITS", "1").status().map_err(|e| format!("the key window: {e}"))?;
+            (cmd, ids) = maki(mode)?;
+            subscriptions = bridge::attach(&mut cmd);
+        }
+        if ids.is_empty() && subscriptions.is_empty() {
+            return Err("no API key yet. Add one with: nominal setup (or without a desktop: nominal key set vibe)".into());
+        }
+    }
+    cmd.env("NOMINAL_KEYS", ids.iter().chain(&subscriptions).copied().collect::<Vec<_>>().join(" "));
+    // For runs without a screen, where plugins can't ask for the model
+    if let Some(model) = args.iter().position(|a| a == "-m" || a == "--model").and_then(|i| args.get(i + 1)) {
+        cmd.env("NOMINAL_MODEL", model);
+    }
+    sys::hand_over(cmd.args(args))
+}
+
+/// Claude Code with the subscription, whose token works nowhere else. Without one, nominal with a Claude model chosen,
+/// the same as picking it in /model.
+pub fn claude(mut args: Vec<OsString>, api: bool) -> Result<u8> {
+    let token = if api { None } else { stored("claude-token") };
+    let Some(token) = token else {
+        if stored("claude").is_none() {
+            return Err("no Claude key yet. Add one with: nominal setup".into());
+        }
+        if !args.iter().any(|a| a == "-m" || a == "--model") {
+            args.splice(0..0, ["-m".into(), "anthropic/claude-opus-5-6".into()]);
+        }
+        return start(Mode::Normal, args);
+    };
+    let exe = sys::which("claude").ok_or("Claude Code is not installed. Get it at https://claude.com/claude-code")?;
+    let mut cmd = Command::new(exe);
+    clean_env(&mut cmd);
+    sys::hand_over(cmd.env("CLAUDE_CODE_OAUTH_TOKEN", token).args(args))
+}
+
+/// Takes everything nominal-specific out of the environment of another agent's CLI
+pub fn clean_env(cmd: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        let n = name.to_string_lossy().to_uppercase();
+        if n == "TZ"
+            || n == "CLAUDECODE"
+            || ["CLAUDE_", "ANTHROPIC_", "NOMINAL_", "MISTRAL_API_KEY", "FREEPI_"].iter().any(|p| n.starts_with(p))
+            || n == "GEMINI_API_KEY"
+            || n == "GOOGLE_API_KEY"
+        {
+            cmd.env_remove(&name);
+        }
+    }
+}
+
+pub fn setup() -> Result<u8> {
+    sys::detach(&mut Command::new(sys::sibling("nominal-setup")?))?;
+    Ok(0)
+}
+
+/// A new window with the Nominal profile
+pub fn pop(dir: Option<PathBuf>) -> Result<u8> {
+    let dir = dir.map_or_else(std::env::current_dir, std::path::absolute).map_err(|e| e.to_string())?;
+    if !dir.is_dir() {
+        return Err(format!("folder not found: {}", dir.display()));
+    }
+    let mut cmd;
+    if cfg!(windows) {
+        cmd = Command::new("wt.exe");
+        cmd.args(["-w", "new", "-p", "Nominal", "-d"]).arg(&dir);
+    } else {
+        cmd = Command::new("konsole");
+        cmd.args(["--separate", "--profile", "Nominal", "--workdir"]).arg(&dir).current_dir(&dir);
+    }
+    sys::detach(&mut cmd)?;
+    Ok(0)
+}
+
+/// The nominal logo, white with the orange dot on its i
+pub fn banner() -> String {
+    let mut out = String::from("\n");
+    for (n, line) in include_str!("../../../desktop/banner.txt").lines().enumerate() {
+        // Only the i's dot and the l reach into the first row
+        let color = if n == 0 { "\x1b[38;2;255;138;71m" } else { "\x1b[97m" };
+        let (dot, rest) = line.split_at(line.rfind(' ').map_or(0, |i| i + 1));
+        let (first, second) = if n == 0 { (dot, rest) } else { (line, "") };
+        out.push_str(&format!("  {color}{first}\x1b[97m{second}\x1b[0m\n"));
+    }
+    out.push('\n');
+    out
+}

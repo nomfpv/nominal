@@ -1,0 +1,309 @@
+# nominal in detail
+
+The short version is in [README.md](README.md). Inside nominal, **F1** shows everything it can do.
+
+- [Installing](#installing)
+- [Keys and costs](#keys-and-costs)
+- [Commands](#commands)
+- [Inside nominal](#inside-nominal)
+- [MCP servers](#mcp-servers)
+- [Your own additions](#your-own-additions)
+- [Look and movement](#look-and-movement)
+- [Shorter chats (compact)](#shorter-chats-compact)
+- [Workers from other providers](#workers-from-other-providers)
+- [Update](#update)
+- [Uninstall](#uninstall)
+- [Privacy](#privacy)
+- [Warnings](#warnings)
+- [Problems and solutions](#problems-and-solutions)
+
+## Installing
+
+Run `Setup.cmd` (Windows) or `./install.sh` (Linux) in the repository folder. Running it again is safe.
+
+The installer:
+
+1. builds nominal with Rust, or downloads the newest release with `gh` and checks its checksum,
+2. downloads maki 0.8.1 and checks its checksum,
+3. writes nominal's settings into maki's folder (your own `init.lua` is kept as `init.lua.before-nominal`),
+4. sets up the terminal profile, the commands and the shortcuts,
+5. opens the key window if you have no key yet.
+
+On Windows it installs Git, Windows Terminal and the JetBrainsMono Nerd Font with `winget` if they are missing.
+If the build stops with "link.exe not found", run `winget install Microsoft.VisualStudio.2022.BuildTools`
+and add "Desktop development with C++".
+
+On Linux you install the packages yourself, the installer names what is missing:
+
+| System | Packages |
+|---|---|
+| Fedora | `sudo dnf install gcc git curl tar konsole libnotify` |
+| CachyOS, Arch | `sudo pacman -S --needed base-devel git curl tar konsole libnotify` |
+| Debian, Ubuntu | `sudo apt install build-essential git curl tar konsole libnotify-bin` |
+
+`konsole` is needed for new windows, `libnotify` for desktop notifications. No development libraries are
+needed for the key window. The installer also adds [uv](https://docs.astral.sh/uv/) with Mistral Vibe, and
+REA if you have `npm`.
+
+To read PDFs and videos, nominal uses two more programs:
+
+| Program | Windows | Fedora | CachyOS, Arch | Debian, Ubuntu |
+|---|---|---|---|---|
+| `pdftotext` (PDF) | comes with Git | `sudo dnf install poppler-utils` | `sudo pacman -S poppler` | `sudo apt install poppler-utils` |
+| `yt-dlp` (videos) | `winget install yt-dlp.yt-dlp` | `sudo dnf install yt-dlp` | `sudo pacman -S yt-dlp` | `sudo apt install yt-dlp` |
+
+**Without a desktop** (a server, SSH): `./install.sh --no-desktop` or `install.ps1 -NoDesktop`.
+This skips profiles, shortcuts and the extra programs. On Linux you still get the `nominal` command in
+`~/.local/bin`. On Windows nothing is added to PATH: the program is `%LOCALAPPDATA%\nominal\bin\nominal.exe`.
+
+## Keys and costs
+
+Add keys with `nominal setup`, or in a terminal:
+
+```
+nominal key                  # which keys are stored
+nominal key set vibe         # paste a key (hidden)
+nominal key remove vibe
+```
+
+| Name | Get it at | Who pays |
+|---|---|---|
+| `vibe` | [console.mistral.ai](https://console.mistral.ai/codestral/cli) | your monthly Mistral **Vibe** budget. The usual choice. |
+| `api` | [console.mistral.ai](https://console.mistral.ai/api-keys) | your Mistral **API** budget. Also gives GLM 5.4. |
+| `freepi` | [freepi.ai](https://freepi.ai/dashboard/api) | free DeepSeek V4.1 Flash, with ads. Text only, no images. |
+| `google` | [aistudio.google.com](https://aistudio.google.com/apikey) | your Google AI Studio account |
+| `claude` | [console.anthropic.com](https://console.anthropic.com/settings/keys) | your Anthropic API account. Puts Claude into `/model`. |
+| `claude-token` | `claude setup-token` | your Claude subscription, for a computer where Claude Code has no login of its own |
+
+### Subscriptions
+
+| Subscription | What you need | In `/model` |
+|---|---|---|
+| Mistral (Vibe) | the key `vibe` | Mistral Vibe: DeepSeek, GLM and all Mistral chat models |
+| Claude | [Claude Code](https://claude.com/claude-code), logged in once (`claude`) | Claude subscription: Opus, Sonnet, Haiku, Fable |
+| Google (Antigravity) | the Antigravity CLI, logged in once (`agy`) | Antigravity subscription: everything `agy models` lists |
+
+Switch with `Ctrl+L`, also in the middle of a chat: the next model is told what was said before.
+
+Claude and Antigravity subscriptions work only in the provider's own program. So nominal runs `claude` or `agy` behind the
+chat, and shows what they write and do. That means:
+
+- They use their own tools, MCP servers and settings, not nominal's. `/undo`, `/diff` of single edits, `/goal` tools and the
+  live panel know nothing of what they do. Changes in a git repo are in `/diff` as always.
+- They run commands without asking, like everything in nominal.
+- Plan mode is passed on: they then only read.
+- `/usage` shows how much of the Claude limits is used, as of the last answer. Antigravity doesn't tell.
+
+With an Anthropic API key (`claude`), Claude runs with nominal's own tools instead. `nominal claude` starts Claude Code itself.
+
+Keys are stored in `%LOCALAPPDATA%\nominal\keys`, encrypted for your Windows account, or on Linux in `~/.config/nominal/env`
+(a plain text file that only you can read). Keys set as environment variables work too.
+nominal does not pass the model keys on to the commands the model runs.
+
+`/model` offers the models of every key you have. `nominal usage` or `/usage` shows how much Mistral budget
+is used, and the status line shows it as a small bar.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `nominal` or `ds` | start in this terminal |
+| `nominal <folder>` | new window in that folder |
+| `nominal pop [folder]` | new window, default: this folder |
+| `nominal here` | same as `nominal` |
+| `nominal fast` | without thinking: faster, fewer tokens |
+| `nominal claude` | Claude Code with your subscription token. Without a token: nominal with Claude chosen. |
+| `nominal claude-api` | nominal with Claude chosen, using the API key |
+| `nominal setup` | key window |
+| `nominal key` | keys as text |
+| `nominal mcp` | MCP servers |
+| `nominal compact [k]` | show or set when long chats are summarized |
+| `nominal usage` | Mistral budget |
+| `nominal doctor` | check the installation |
+| `nominal update` | get the newest version |
+| `nominal agent` | agents of any provider in the background |
+
+The same program also answers to `nominal-here`, `nominal-fast`, `nominal-usage`, `nominal-mcp`,
+`nominal-update`, `nominal-claude`, `nominal-claude-api` and `nominal-agent`.
+
+Anything else goes to maki: `nominal -c` continues the last chat in this folder, `nominal -p "question"`
+just answers. A typo gets a "Did you mean" hint.
+
+On Windows, the shortcuts "Nominal" and "Nominal Setup" are in the start menu. On KDE, the "Nominal" launcher
+has the action "API keys".
+
+## Inside nominal
+
+| Key or command | What it does |
+|---|---|
+| `F1`, `/menu` | menu with everything, type to search |
+| `Ctrl+L`, `/model` | choose the model |
+| `Alt+T`, `/thinking`, `/effort` | how long it thinks |
+| `Tab` | switch between planning and building |
+| `Esc Esc` | stop the answer; when idle: go back to an earlier message |
+| `Alt+G`, `/go [remark]` | continue after a stop |
+| `Alt+S`, `Ctrl+X Ctrl+S` | send now: the running command moves to the background |
+| `Enter` while a command runs | sends, and the command moves to the background |
+| `Ctrl+B` | move the running command to the background |
+| `/bg <command>` | your own command in the background |
+| `Ctrl+X`, `/tasks` | what runs in the background (`Ctrl+S` there stops one) |
+| `/goal <what>` | work on a goal until it is done (`/goal i` show, `p` pause, `r` resume, `s` stop) |
+| `Alt+V`, `/view [file]` | look at files and images |
+| `Alt+L`, `/logs [file]` | the live output panel on the right |
+| `Alt+B`, `/side` | the column on the right: progress, tokens, your questions, changed files (window of 150 columns or more) |
+| `Alt+R` | read the live output in a big window and scroll back |
+| `Ctrl+S` | insert a file into your message |
+| `!command`, `!!command` | run a command yourself; `!!` hides it from the model |
+| `/new`, `/clear` | new chat |
+| `/diff` | what changed in the files |
+| `/undo` | take back the model's file changes, message by message |
+| `Ctrl+P`, `/sessions`, `/resume` | earlier chats |
+| `/compact` | summarize this chat now |
+| `/mcp`, `/memory`, `/theme`, `/btw` | MCP servers, memory, colors, a side question |
+| `Ctrl+H`, `/help` | all shortcuts |
+| `/exit`, `/quit` | quit |
+
+The model can also search the web, read web pages, PDFs and video subtitles, keep a todo list, ask you questions, start subagents
+on any of your models, send you a desktop notification, and ask Claude Code or Antigravity (`agy`) for help
+if they are installed.
+
+## MCP servers
+
+```
+nominal mcp                                      # list
+nominal mcp add <name> [--env K=V] -- <command>  # a server that runs as a program
+nominal mcp add-http <name> <url> [--header K=V] # a server on the web
+nominal mcp enable|disable <name>
+nominal mcp remove <name>
+nominal mcp -l list                              # -l: only for the project you are in
+```
+
+New chats use the change. Inside nominal, `/mcp` shows whether the servers are connected.
+The list is in `mcp.toml` in maki's folder. With `-l` it is the project's `.maki/mcp.toml`;
+maki asks first whether you trust the folder.
+
+[REA](https://www.npmjs.com/package/rea-agents) (reverse engineering) is installed if you have `npm`, and added as a
+server when the list is first made. On Linux, Hopper is found at `/opt/hopper`.
+
+## Your own additions
+
+maki's folder is `%APPDATA%\maki` on Windows and `~/.config/maki` on Linux.
+
+- `lua/user.lua`: your own shortcuts, commands and settings. Installs and updates never touch it.
+  [Lua API](https://maki.sh/docs/lua-api/)
+- `~/.nominal/AGENTS.md`: your standing instructions for DeepSeek, Mistral, GLM, Gemini and all other models.
+- `~/.nominal/CLAUDE.md`: your standing instructions for Claude.
+- `AGENTS.md` or `CLAUDE.md` in a project: rules for that project, read by every model. If a folder has both,
+  `AGENTS.md` is used.
+
+Both files of your own open from the **F1** menu under Settings. A change applies from your next message.
+Background agents do not get these two files.
+
+The other files nominal writes there are replaced by every update.
+
+## Look and movement
+
+The side column checks every answer: files it names that are not on the disk, and code that was changed with nothing run since.
+In a smaller window the same note appears for a moment in the status line.
+
+All movement is over in less than half a second and never holds up a key. Set the variable `NOMINAL_STILL` to `1` to start
+without the logo's entrance.
+
+Another terminal font: change it in the settings of Windows Terminal or Konsole for the profile "Nominal". Installs keep it on
+Windows. The key window takes `body.ttf` and `head.ttf` from `%LOCALAPPDATA%\nominal\fonts` (Linux:
+`~/.local/share/nominal/fonts`) if they are there.
+
+## Shorter chats (compact)
+
+A long chat is summarized when it gets big. The default is 400,000 tokens.
+
+```
+nominal compact          # show
+nominal compact 200      # summarize after 200k, for new chats
+```
+
+## Workers from other providers
+
+Every model can give work to the other providers. Just ask for it: "let Gemini review this", "start two Claude workers".
+This works in nominal with every model, and in Claude Code and Antigravity themselves, for which the installer adds a small
+plugin. A worker can't start workers. By hand:
+
+```
+nominal agent run "task"                      # nominal itself, with your first key
+nominal agent run --agent claude "task"       # your Claude subscription
+nominal agent run --agent gemini --model gemini-4-carbon "task"
+nominal agent models                          # all models of each
+# more options: --effort --name --cwd --read-only --worktree --fast --timeout --resume
+nominal agent list
+nominal agent show <id>
+nominal agent stop <id>
+```
+
+`--read-only` leaves only tools that read: no file changes, no commands, no MCP servers.
+
+## Update
+
+```
+nominal update
+```
+
+It runs `git pull` in the folder you installed from and then the installer. Keep that folder.
+
+## Uninstall
+
+**Windows**
+
+1. Delete `%LOCALAPPDATA%\nominal` (the programs and your stored keys) and `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\Nominal`.
+2. Delete the shortcuts "Nominal" (desktop, start menu) and "Nominal Setup" (start menu).
+3. Remove `%LOCALAPPDATA%\nominal\bin` from your user PATH.
+4. Optional, this also deletes chats and settings: `%APPDATA%\maki` and `%USERPROFILE%\.nominal`.
+
+Extra programs stay: `uv tool uninstall mistral-vibe`, `npm uninstall -g rea-agents`.
+
+**Linux**
+
+```bash
+rm -rf ~/.local/share/nominal
+rm -f ~/.local/bin/{nominal,ds} ~/.local/bin/nominal-{here,fast,usage,mcp,update,claude,claude-api,agent,setup}
+rm -f ~/.local/share/applications/nominal.desktop
+rm -f ~/.local/share/konsole/{Nominal.profile,Nominal.colorscheme}
+rm -rf ~/.config/nominal                  # your keys
+# Optional, this also deletes chats and settings:
+rm -rf ~/.config/maki ~/.local/state/maki ~/.local/share/maki ~/.nominal
+```
+
+Extra programs stay: `uv tool uninstall mistral-vibe`, `npm uninstall -g --prefix ~/.local rea-agents`.
+
+The plugins: `claude plugin uninstall nominal@nominal` and `agy plugin uninstall nominal`.
+
+## Privacy
+
+- The time zone inside nominal is set to China (`Asia/Shanghai`), so commits it makes do not show your real one.
+- Your prompts, and the files the model reads, go to the provider of the model you use.
+- Web search terms go to [Exa](https://exa.ai). PDFs and videos are fetched from their own sites by your computer.
+- maki's telemetry is off unless you turn it on (the `MAKI_ENABLE_TELEMETRY` variable).
+- maki may ask GitHub at start whether there is a newer maki. nominal stays on its own tested version.
+- `nominal usage` and the status bar ask Mistral for your budget.
+
+## Warnings
+
+- nominal **runs commands and changes files without asking**. There are no confirm boxes.
+- The same is true for background agents and for the Claude Code and Antigravity helpers.
+- Web pages and files can contain instructions that try to trick a model. Be careful with things you do not know.
+
+## Problems and solutions
+
+Start with `nominal doctor`. It says what is wrong.
+
+| Problem | Solution |
+|---|---|
+| "nominal" is not found | Open a new terminal. Linux: `~/.local/bin` must be in your PATH. |
+| "no API key yet" | `nominal setup`, or `nominal key set vibe` |
+| The key window does not open | Use `nominal key set <name>`. Errors are in `nominal-setup.log` in your temp folder. |
+| The build fails | `rustup update`, then run the installer again |
+| "maki doesn't start" or "settings differ" | Run the installer again |
+| `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. |
+| A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
+| Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile |
+| `Ctrl+B` does nothing in tmux | Press it twice |
+| `git pull` fails on update | You changed files in the nominal folder. Undo or commit them first. |

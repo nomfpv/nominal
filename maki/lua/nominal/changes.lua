@@ -1,0 +1,246 @@
+-- /undo takes back what the model did to files, /diff shows what changed.
+-- Every file is copied right before the model's edit tools touch it, grouped by the message that led to it. An undo is saved
+-- the same way, so it can be undone too. Changes made by shell commands are not covered; git is there for those.
+local util = require("nominal.util")
+local ListPicker = require("maki.list_picker")
+
+local MAX_SIZE = 20 * 1024 * 1024
+local KEEP = 100 -- messages with changes, per chat
+
+local chats = {} -- session -> list of { text, time, files = { { path, copy = name|nil, missing = bool } } }
+local last -- the main chat that got a message last: a subagent's changes belong to it
+
+local function dir(session)
+  return maki.fs.joinpath(maki.session.data_dir({ session = session }), "undo")
+end
+local function steps(session)
+  if not chats[session] then
+    chats[session] = util.read_json(maki.fs.joinpath(dir(session), "steps.json")) or {}
+  end
+  return chats[session]
+end
+local function begin(session, text)
+  local list = steps(session)
+  -- A message that changed nothing makes room for the next one
+  if #list > 0 and #list[#list].files == 0 then
+    table.remove(list)
+  end
+  if #list >= KEEP then
+    for _, f in ipairs(table.remove(list, 1).files) do
+      if f.copy then
+        maki.fs.rm(maki.fs.joinpath(dir(session), f.copy))
+      end
+    end
+  end
+  list[#list + 1] = { text = util.short(text, 200), time = os.time(), files = {} }
+end
+
+-- Copies a file into the running step, unless the step has it already. Returns false if that was not possible.
+local function keep(session, path)
+  local list = steps(session)
+  if #list == 0 then
+    begin(session, "(start)")
+  end
+  local step = list[#list]
+  for _, f in ipairs(step.files) do
+    if f.path == path then
+      return true
+    end
+  end
+  local meta = maki.fs.metadata(path)
+  local entry = { path = path }
+  if not meta then
+    entry.missing = true
+  elseif not meta.is_file then
+    return true -- a folder: the edit itself fails, there is nothing to keep
+  elseif meta.size > MAX_SIZE then
+    return false
+  else
+    local bytes = maki.fs.read_bytes(path)
+    if not bytes then
+      return false
+    end
+    entry.copy = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+    maki.fs.mkdir(dir(session), { parents = true })
+    if not maki.fs.write(maki.fs.joinpath(dir(session), entry.copy), bytes) then
+      return false
+    end
+  end
+  step.files[#step.files + 1] = entry
+  util.write_json(maki.fs.joinpath(dir(session), "steps.json"), list)
+  return true
+end
+
+maki.api.set_slot("agent.user_message", function(prev, msg, ctx)
+  if not ctx.task_id and ctx.session_id then
+    last = ctx.session_id
+    begin(last, msg.text)
+  end
+  return prev(msg, ctx)
+end)
+for _, tool in ipairs({ "write", "edit", "multiedit", "edit_lines", "insert_lines" }) do
+  maki.api.set_slot("tool." .. tool .. ".input", function(prev, input, ctx)
+    local session = chats[ctx.session_id] and ctx.session_id or last or ctx.session_id
+    if type(input.path) == "string" and session then
+      -- An edit is never held up by this
+      local ok, done = pcall(function()
+        return keep(session, maki.fs.abspath(input.path))
+      end)
+      if not (ok and done) then
+        maki.log.warn("no undo for " .. input.path .. ": " .. tostring(done))
+      end
+    end
+    return prev(input, ctx)
+  end)
+end
+maki.api.create_autocmd("SessionEnd", {
+  callback = function(ev)
+    chats[ev.data.session_id] = nil
+  end,
+})
+
+local function names(files)
+  local out = {}
+  for _, f in ipairs(files) do
+    out[#out + 1] = maki.fs.basename(f.path)
+  end
+  return #out > 3 and ("%s and %d more"):format(table.concat(out, ", ", 1, 2), #out - 2) or table.concat(out, ", ")
+end
+
+-- The files as they were before step `from`: its own copy, or the first one of a later step
+local function before(list, from)
+  local files, seen = {}, {}
+  for i = from, #list do
+    for _, f in ipairs(list[i].files) do
+      if not seen[f.path] then
+        seen[f.path] = true
+        files[#files + 1] = f
+      end
+    end
+  end
+  return files
+end
+
+local function undo()
+  local session = maki.session.current()
+  if util.status(session) ~= "idle" then
+    return maki.ui.flash("The model is still working. Stop it first with Esc Esc.")
+  end
+  local list, items = steps(session), {}
+  for i = #list, 1, -1 do
+    if #list[i].files > 0 then
+      items[#items + 1] = { label = list[i].text, detail = names(list[i].files) .. " · " .. util.age(os.time() - list[i].time), step = i }
+    end
+  end
+  if #items == 0 then
+    return maki.ui.flash("Nothing to undo: no files were changed in this chat.")
+  end
+  local r = ListPicker.open(items, { title = " Files back to before which message? " })
+  if r.type ~= "choice" or not r.item then
+    return
+  end
+  local files = before(list, r.item.step)
+  -- Read the old contents first: with many steps, the new one below may drop the oldest copies
+  local old = {}
+  for _, f in ipairs(files) do
+    old[f] = f.copy and maki.fs.read_bytes(maki.fs.joinpath(dir(session), f.copy))
+  end
+  begin(session, "Undo: " .. r.item.label)
+  local done, failed = {}, {}
+  for _, f in ipairs(files) do
+    -- First the copy of what is there now, and without one the file is left alone
+    local ok = keep(session, f.path)
+    if ok and f.missing then
+      ok = not maki.fs.metadata(f.path) or maki.fs.rm(f.path)
+    elseif ok then
+      ok = old[f] and maki.fs.write(f.path, old[f])
+    end
+    table.insert(ok and done or failed, f.path)
+  end
+  if #done > 0 then
+    maki.session.notify(
+      "The user took back changes. These files are as they were earlier, read them again before you edit them:\n" .. table.concat(done, "\n"),
+      { session = session, display = ("↶ %d file%s restored"):format(#done, #done == 1 and "" or "s") }
+    )
+  end
+  maki.ui.flash(
+    #failed > 0 and "Could not restore: " .. table.concat(failed, ", ") or ("%d restored. /undo again brings the changes back."):format(#done)
+  )
+end
+
+-- The exit code and the whole output: jobwait alone only keeps the last lines
+local function run(cmd)
+  local out = {}
+  local id = maki.fn.jobstart(cmd, {
+    on_stdout = function(_, line)
+      out[#out + 1] = line
+    end,
+  })
+  local r = id and maki.fn.jobwait(id, 20000)
+  return r and r.exit_code, table.concat(out, "\n")
+end
+
+local function diff()
+  local session = maki.session.current()
+  local out = {}
+  local git = { "git", "-c", "core.quotepath=off", "--no-pager" }
+  local function with(...)
+    local cmd = table.clone(git)
+    for _, a in ipairs({ ... }) do
+      cmd[#cmd + 1] = a
+    end
+    return run(cmd)
+  end
+  if with("rev-parse", "--verify", "HEAD") == 0 then
+    local _, text = with("diff", "--no-ext-diff", "HEAD")
+    local _, new = with("ls-files", "--others", "--exclude-standard")
+    if util.trim(new) ~= "" then
+      out[1] = "New files:\n  " .. util.trim(new):gsub("\n", "\n  ") .. "\n"
+    end
+    out[#out + 1] = util.trim(text) ~= "" and text or nil
+  else
+    -- No git here: compare with the copies
+    local empty = maki.fs.joinpath(dir(session), "empty")
+    local files = before(steps(session), 1)
+    -- Tools run at the same time, so the order they came in means nothing
+    table.sort(files, function(a, b)
+      return a.path < b.path
+    end)
+    for _, f in ipairs(files) do
+      maki.fs.write(empty, "")
+      local old = f.copy and maki.fs.joinpath(dir(session), f.copy) or empty
+      local _, text = with("diff", "--no-index", "--", old, maki.fs.metadata(f.path) and f.path or empty)
+      if text ~= "" then
+        out[#out + 1] = f.path .. "\n" .. text
+      end
+    end
+  end
+  if #out == 0 then
+    return maki.ui.flash("No changes.")
+  end
+  local file = maki.fs.joinpath(maki.session.data_dir({ session = session }), "changes.diff")
+  maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
+  maki.fs.write(file, table.concat(out, "\n"))
+  maki.api.run_command("/view " .. file)
+end
+
+maki.api.register_command({ name = "/undo", description = "Take back what the model did to files, message by message", handler = undo })
+maki.api.register_command({ name = "/diff", description = "Show what changed in the files", handler = diff })
+
+local M = {}
+-- The files the model changed in a chat, the newest first
+function M.files(session)
+  local out, seen = {}, {}
+  local list = steps(session)
+  for i = #list, 1, -1 do
+    for n = #list[i].files, 1, -1 do
+      local f = list[i].files[n]
+      if not seen[f.path] then
+        seen[f.path] = true
+        out[#out + 1] = f.path
+      end
+    end
+  end
+  return out
+end
+return M

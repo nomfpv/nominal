@@ -16,6 +16,23 @@ const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_
     Some(("x86_64-unknown-linux-musl.tar.gz", "f20e1b6889b2ee38d74d940a51826f067b7712b934c69ee4365dc411c8a07acd"))
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
     Some(("aarch64-unknown-linux-musl.tar.gz", "7e38f39d828394066f6221df74ffe297340adcf38dfcc9b549042019b803c3bd"))
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some(("aarch64-apple-darwin.tar.gz", "0b9b14f63fe854fcc23be57af4c4b410b6164498e99e891e619b07578692db9c"))
+} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+    Some(("x86_64-apple-darwin.tar.gz", "a19358c0a810eb594371f3930e8abdcf48413915f3bffce486b03eea1ac1c4a8"))
+} else {
+    None
+};
+
+/// The file of a nominal release for this system
+const RELEASE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
+    Some("nominal-windows-x86_64.zip")
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("nominal-linux-x86_64.tar.gz")
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("nominal-macos-aarch64.tar.gz")
+} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+    Some("nominal-macos-x86_64.tar.gz")
 } else {
     None
 };
@@ -284,6 +301,10 @@ fn maki(bin: &Path) -> Result<()> {
         }
         #[cfg(unix)]
         fs::set_permissions(&found, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+        // The new name broke the signature, and macOS kills programs whose signature is wrong. "-" needs no certificate.
+        if cfg!(target_os = "macos") {
+            must(Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&found), "signing maki")?;
+        }
         place(&found, &target)?;
         write(&stamp, want.as_bytes())
     })();
@@ -322,6 +343,10 @@ fn desktop(bin: &Path) -> Result<()> {
         put("windows.ps1", include_str!("../../../desktop/windows.ps1"))?;
         cmd = Command::new("powershell.exe");
         cmd.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(dir.join("windows.ps1"));
+    } else if cfg!(target_os = "macos") {
+        put("macos.sh", include_str!("../../../desktop/macos.sh"))?;
+        cmd = Command::new("bash");
+        cmd.arg(dir.join("macos.sh"));
     } else {
         put("Nominal.colorscheme", include_str!("../../../desktop/Nominal.colorscheme"))?;
         put("Nominal.profile", &include_str!("../../../desktop/Nominal.profile").replace("{{BIN}}", &bin.to_string_lossy()))?;
@@ -352,10 +377,7 @@ pub fn update() -> Result<u8> {
 /// For those who installed from a release and have no repository
 fn update_from_release() -> Result<u8> {
     const FROM: &str = "https://github.com/nomfpv/nominal/releases/latest/download";
-    if !cfg!(target_arch = "x86_64") {
-        return Err("there is no ready-made nominal for this kind of computer: clone the repository and run its installer".into());
-    }
-    let file = if cfg!(windows) { "nominal-windows-x86_64.zip" } else { "nominal-linux-x86_64.tar.gz" };
+    let file = RELEASE.ok_or("there is no ready-made nominal for this kind of computer: clone the repository and run its installer")?;
     let tmp = sys::bin_dir()?.join(format!("download-{}", std::process::id()));
     fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
     let result = (|| {
@@ -398,11 +420,14 @@ pub fn doctor() -> Result<u8> {
     check(!keys.is_empty(), "API keys", &if keys.is_empty() { "none, run: nominal setup".into() } else { keys.join(", ") });
     check(sys::sibling("nominal-setup").is_ok(), "setup window", "");
     check(sys::which("git").is_some(), "git", "");
-    check(
-        sys::which(if cfg!(windows) { "wt" } else { "konsole" }).is_some(),
-        if cfg!(windows) { "Windows Terminal" } else { "Konsole" },
-        "for nominal pop",
-    );
+    // macOS always has its Terminal
+    if !cfg!(target_os = "macos") {
+        check(
+            sys::which(if cfg!(windows) { "wt" } else { "konsole" }).is_some(),
+            if cfg!(windows) { "Windows Terminal" } else { "Konsole" },
+            "for nominal pop",
+        );
+    }
     println!("\n  Optional:");
     for (name, what) in [
         ("claude", "your Claude subscription in /model and as a worker"),

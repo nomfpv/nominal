@@ -443,6 +443,7 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     sys::ends_with_us(&mut cmd);
     let mut log = OpenOptions::new().create(true).append(true).open(store.file(&id, "log")).map_err(|e| e.to_string())?;
     let mut child = cmd.spawn().map_err(|e| format!("could not start the agent: {e}"))?;
+    sys::watch(&child);
     store.save(&a);
     println!("agent {id} started in {}", cwd.display());
 

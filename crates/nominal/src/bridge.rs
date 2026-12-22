@@ -48,7 +48,7 @@ pub fn attach(maki: &mut Command) -> Vec<&'static str> {
         let _ = BufReader::new(out).read_line(&mut line);
     }
     let Ok(port) = line.trim().parse::<u16>() else { return Vec::new() };
-    // On Windows it runs until this pipe closes, which is when we end. On Linux it watches who its parent is.
+    // On Windows it runs until this pipe closes, which is when we end. Elsewhere it watches who its parent is.
     std::mem::forget(child.stdin.take());
     maki.env("NOMINAL_BRIDGE", format!("http://127.0.0.1:{port}")).env("NOMINAL_BRIDGE_KEY", password);
     kinds.into_iter().map(Kind::slug).collect()
@@ -572,6 +572,7 @@ impl Program {
         #[cfg(unix)]
         sys::ends_with_us(&mut cmd);
         let mut child = spawn(cmd)?;
+        sys::watch(&child);
         let mut stdin = child.stdin.take();
         if open {
             stdin.as_mut().map_or(Ok(()), |s| s.write_all(input.as_bytes()))?;

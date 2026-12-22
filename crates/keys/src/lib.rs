@@ -1,8 +1,8 @@
 //! The API keys nominal knows and where they are stored.
 //!
 //! Windows: files in `%LOCALAPPDATA%\\nominal\\keys`, encrypted for the user (DPAPI). Not the Credential Manager: Windows
-//! doesn't give it to programs started with administrator rights by a scheduled task. Linux: `~/.config/nominal/env`, mode 0600, the file older
-//! versions used, so existing keys keep working. This is the only place where the two systems differ for keys.
+//! doesn't give it to programs started with administrator rights by a scheduled task. Linux and macOS: `~/.config/nominal/env`, mode 0600, the file older
+//! versions used, so existing keys keep working. This is the only place where the systems differ for keys.
 
 use std::io;
 

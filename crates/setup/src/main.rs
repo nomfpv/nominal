@@ -1,4 +1,4 @@
-//! The window for the API keys. The same on Windows and Linux.
+//! The window for the API keys. The same on Windows, Linux and macOS.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod check;

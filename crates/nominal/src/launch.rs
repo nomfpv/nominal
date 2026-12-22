@@ -159,6 +159,19 @@ pub fn pop(dir: Option<PathBuf>) -> Result<u8> {
     if cfg!(windows) {
         cmd = Command::new("wt.exe");
         cmd.args(["-w", "new", "-p", "Nominal", "-d"]).arg(&dir);
+    } else if cfg!(target_os = "macos") {
+        // Folder and program are arguments, so nothing in them can be read as code. Waits, to pass on an error: macOS asks
+        // first whether this terminal may control the other one.
+        const POP: &str = r#"on run argv
+            tell application "Terminal"
+                do script "cd " & quoted form of (item 1 of argv) & " && " & quoted form of (item 2 of argv)
+                activate
+            end tell
+        end run"#;
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        cmd = Command::new("/usr/bin/osascript");
+        let out = cmd.args(["-e", POP, "--"]).arg(&dir).arg(me).output().map_err(|e| e.to_string())?;
+        return if out.status.success() { Ok(0) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) };
     } else {
         cmd = Command::new("konsole");
         cmd.args(["--separate", "--profile", "Nominal", "--workdir"]).arg(&dir).current_dir(&dir);

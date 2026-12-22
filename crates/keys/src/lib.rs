@@ -84,9 +84,8 @@ pub fn get(key: &Key) -> Option<(String, Source)> {
     if let Some(v) = env(key.var) {
         return Some((v, Source::Env));
     }
-    // With separate keys around, the old variable says nothing about which budget it is for
-    let split = store::read("MISTRAL_API_KEY_API").is_some() || env("MISTRAL_API_KEY_API").is_some();
-    if key.id != "vibe" || split {
+    // Also next to a separate API key: the request says which budget pays, not the key
+    if key.id != "vibe" {
         return None;
     }
     store::read(LEGACY).map(|v| (v, Source::Stored)).or_else(|| env(LEGACY).map(|v| (v, Source::Env)))
@@ -307,6 +306,16 @@ mod tests {
         remove(k).unwrap();
         remove(k).unwrap();
         assert_eq!(store::read(k.var), None);
+        // The old variable stays the Vibe key when an API key is added
+        let (vibe, api) = (find("vibe").unwrap(), find("api").unwrap());
+        // SAFETY: as above.
+        unsafe {
+            std::env::remove_var(vibe.var);
+            std::env::set_var(LEGACY, "old-1");
+        }
+        set(api, "api-1").unwrap();
+        assert_eq!(get(vibe), Some(("old-1".into(), Source::Env)));
+        assert_eq!(get(api), Some(("api-1".into(), Source::Stored)));
         #[cfg(windows)]
         std::fs::remove_dir_all(&place).unwrap();
         let _ = std::fs::remove_file(&place);

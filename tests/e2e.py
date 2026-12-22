@@ -458,6 +458,7 @@ def side_column(check):
         m.ready()
         check("You asked" not in m.screen(), "not on the start screen", m.screen())
         m.send("change it")
+        check(m.wait("miku>") and "maki" not in m.screen().lower(), "answers come from miku", m.screen())
         check(m.wait("You asked") and m.wait("Changed files") and m.wait("Done in"), "questions, files and state", m.screen())
         check("new.rs" in m.screen().split("Changed files")[1], "the changed file is listed", m.screen())
         check(m.wait("1.0k of"), "tokens in the chat", m.screen())
@@ -492,6 +493,7 @@ def start(check):
     check(m.ready(), "maki starts", m.screen())
     check(m.wait(LOGO), "start screen with the logo", m.screen())
     check("F1       menu" in m.screen() and "Ctrl+L   model" in m.screen(), "key hints lead to F1", m.screen())
+    check("Ask miku to" in m.screen() and "maki" not in m.screen().lower(), "the assistant is called miku", m.screen())
     check(m.wait("vibe \u25b0"), "budget bar in the status bar", m.screen())
     colors = {c.fg for y in range(ROWS) for c in m.term.screen.buffer[y].values() if c.data.strip()}
     check({"ffffff", "ff8a47", "a0a0a0"} <= colors, "theme nominal is active and the entrance is over", colors)

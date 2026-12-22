@@ -20,7 +20,7 @@ fi
 
 # --- Commands in ~/.local/bin
 mkdir -p "$HOME/.local/bin"
-for n in nominal ds nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent; do
+for n in nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent; do
   ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"
 done
 if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/nominal-setup"; fi

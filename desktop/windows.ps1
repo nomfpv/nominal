@@ -18,7 +18,7 @@ if (-not (Get-ChildItem $fonts -Filter 'JetBrainsMonoNerdFont-*' -ErrorAction Si
 if (-not (Have uv)) { Winget 'astral-sh.uv' }
 
 # --- Commands: the same program under other names, as hard links
-foreach ($n in 'ds', 'nominal-here', 'nominal-fast', 'nominal-usage', 'nominal-mcp', 'nominal-update', 'nominal-claude', 'nominal-claude-api', 'nominal-agent') {
+foreach ($n in 'ds', 'miku', 'nominal-here', 'nominal-fast', 'nominal-usage', 'nominal-mcp', 'nominal-update', 'nominal-claude', 'nominal-claude-api', 'nominal-agent') {
   $link = Join-Path $Bin "$n.exe"
   if (Test-Path $link) {
     # One that still runs can be renamed but not deleted; the next install removes it

@@ -12,7 +12,7 @@ nominal mcp add <name> [--env K=V] -- <command>    add a server that runs as a p
 nominal mcp add-http <name> <url> [--header K=V]   add a server on the web
 nominal mcp remove <name>                          remove one
 nominal mcp enable|disable <name>                  switch one on or off
-nominal mcp auth|logout ...                        log in to a server (maki)
+nominal mcp auth|logout ...                        log in to a server
 With -l after \"mcp\" it is about this project only (.maki/mcp.toml), like: nominal mcp -l list";
 
 pub fn run(args: Vec<OsString>) -> Result<u8> {

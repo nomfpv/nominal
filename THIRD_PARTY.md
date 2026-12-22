@@ -3,7 +3,8 @@
 ## The agent
 
 **[maki](https://github.com/tontinton/maki)** 0.8.1, MIT License, Copyright (c) 2026 Tony Solomonik.
-nominal downloads the official release, checks its checksum and runs it unchanged. The Mistral code in
+nominal downloads the official release and checks its checksum. In the installed copy it changes the name in the visible
+texts to "miku", nothing else. The Mistral code in
 `maki/lua/nominal/providers.lua` takes its handling of reasoning from maki's own Mistral plugin.
 
 ## Looks

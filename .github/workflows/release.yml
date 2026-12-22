@@ -36,13 +36,17 @@ jobs:
       - run: cargo build --release --locked
       - name: Pack
         run: |
-          mkdir dist
+          mkdir -p dist pack/nominal
+          cp INSTALL.md THIRD_PARTY.md pack/nominal/
           if [ "$RUNNER_OS" = Windows ]; then
-            cd target/release
-            7z a "../../dist/nominal-${{ matrix.name }}.zip" nominal.exe nominal-setup.exe
+            cp target/release/nominal.exe target/release/nominal-setup.exe Setup.cmd install.ps1 pack/nominal/
+            (cd pack && 7z a "../dist/nominal-${{ matrix.name }}.zip" nominal)
           else
-            tar -C target/release -czf "dist/nominal-${{ matrix.name }}.tar.gz" nominal nominal-setup
+            cp target/release/nominal target/release/nominal-setup install.sh pack/nominal/
+            tar -C pack -czf "dist/nominal-${{ matrix.name }}.tar.gz" nominal
           fi
+      - name: Install what was packed into an empty home folder and check it
+        run: cd pack/nominal && bash ../../.github/workflows/check-install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.name }}

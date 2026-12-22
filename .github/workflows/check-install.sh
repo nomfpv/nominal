@@ -34,7 +34,7 @@ nominal="$bin/nominal$exe"
 report="$(MISTRAL_API_KEY_VIBE=not-a-real-key "$nominal" doctor || true)"
 printf '%s\n' "$report"
 plain="$(printf '%s\n' "$report" | sed 's/\x1b\[[0-9;]*m//g')"
-for name in 'maki ' 'settings and plugins' 'API keys' 'setup window' 'git '; do
+for name in 'miku ' 'settings and plugins' 'API keys' 'setup window' 'git '; do
   if ! grep -qF "✓ $name" <<<"$plain"; then
     echo "doctor: '$name' is not ok" >&2
     exit 1

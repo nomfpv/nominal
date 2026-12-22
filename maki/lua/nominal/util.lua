@@ -45,7 +45,7 @@ end
 function M.helper(...)
   local bin = M.env("NOMINAL_BIN")
   if not bin then
-    return nil, "this needs nominal: start with nominal instead of maki"
+    return nil, "this needs nominal: start it with the command nominal"
   end
   local id, err = maki.fn.jobstart({ bin, ... })
   if not id then

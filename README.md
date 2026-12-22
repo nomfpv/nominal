@@ -3,7 +3,7 @@
   <img src="docs/hero.webp" alt="nominal, a coding agent in your terminal, for Windows and Linux" width="100%">
 </picture>
 
-<h3 align="center">Say what you want. It reads your files, changes them and runs the commands.</h3>
+<h3 align="center">Say what you want. Miku reads your files, changes them and runs the commands.</h3>
 
 <img src="docs/chat.webp" alt="a chat in nominal: the question, the commands it ran, the changed lines in red and green, the answer, and a column with progress, tokens and changed files" width="100%">
 
@@ -20,12 +20,14 @@
 
 ## Get it running
 
-You need [Rust](https://rustup.rs) and git.
+Download it from the [newest release](https://github.com/nomfpv/nominal-maki/releases/latest):
 
 | | |
 |---|---|
-| **Windows 10/11** | `git clone https://github.com/nomfpv/nominal-maki`, then `Setup.cmd` in that folder |
-| **Fedora, Arch, CachyOS** | `git clone https://github.com/nomfpv/nominal-maki`, then `./install.sh` in that folder |
+| **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal-maki/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
+| **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal-maki/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
+
+The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway".
 
 A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
 terminal in your project:
@@ -37,7 +39,7 @@ nominal
 Windows is where it is used every day. The Linux version is new and not tested much yet.
 
 <details>
-<summary><b>step by step, with everything that has to be installed</b></summary>
+<summary><b>build it yourself</b></summary>
 <br>
 
 **Windows**

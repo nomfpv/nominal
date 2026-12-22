@@ -20,6 +20,59 @@ const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_
     None
 };
 
+/// The assistant is called miku in nominal. These are the texts of maki that people get to read, and what the model is told
+/// about its name. Paths, the plugin API and `maki --version` keep the real name, other parts rely on it.
+const SHOWN: &[&str] = &[
+    "thinking> maki> ",
+    "Ask maki to ",
+    "You are Maki, an interactive",
+    "Maki needs attention",
+    "restart Maki",
+    "Maki exited or reloaded",
+    "Maki can load shared",
+    "about Maki's self-signed",
+    "Return to Maki and",
+    "Maki no longer runs",
+    "requires Maki ",
+    "but this is Maki ",
+    "another Maki process",
+    "another maki process",
+    "a newer maki",
+    "a running maki",
+    "tokens maki planned for",
+    "maki has no price",
+    "directories maki keeps them",
+    "the maki agent for",
+    "where maki keeps them now",
+    "maki no longer reads",
+    // Commands: `miku` is installed as another name of nominal, which hands these on
+    "maki auth login",
+    "maki mcp auth",
+    "maki trust",
+    "continue with: maki -r",
+    "run maki update to get",
+];
+
+/// Writes the new name over the old one. Both have four letters, so nothing in the program moves.
+/// Returns the texts that were not there.
+fn rename(program: &mut [u8]) -> Vec<&'static str> {
+    let spots: Vec<(&str, usize)> = SHOWN.iter().filter_map(|t| Some((*t, t.to_lowercase().find("maki")?))).collect();
+    let mut missing = SHOWN.to_vec();
+    for i in 0..program.len().saturating_sub(3) {
+        if program[i + 1..i + 4] != *b"aki" || !matches!(program[i], b'm' | b'M') {
+            continue;
+        }
+        for (text, at) in &spots {
+            if i.checked_sub(*at).is_some_and(|start| program[start..].starts_with(text.as_bytes())) {
+                missing.retain(|m| m != text);
+                program[i + 1..i + 4].copy_from_slice(b"iku");
+                break;
+            }
+        }
+    }
+    missing
+}
+
 macro_rules! files {
     ($($name:literal),* $(,)?) => { &[$(($name, include_str!(concat!("../../../maki/", $name)))),*] };
 }
@@ -117,7 +170,7 @@ pub fn run(args: &[String]) -> Result<u8> {
         write(&bin.join("source"), s.as_bytes())?;
     }
 
-    step(&format!("maki {MAKI}"));
+    step(&format!("miku (maki {MAKI})"));
     maki(&bin)?;
 
     step("Settings and plugins");
@@ -198,7 +251,8 @@ fn must(cmd: &mut Command, what: &str) -> Result<()> {
 
 fn maki(bin: &Path) -> Result<()> {
     let (target, stamp) = (bin.join(format!("maki{}", sys::EXE)), bin.join("maki.version"));
-    if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == MAKI) {
+    let want = format!("{MAKI} as miku");
+    if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == want) {
         return Ok(());
     }
     let (file, sum) = MAKI_FILE.ok_or("there is no maki for this kind of computer")?;
@@ -211,26 +265,38 @@ fn maki(bin: &Path) -> Result<()> {
             fs::copy(&local, &archive).map_err(|e| format!("{}: {e}", PathBuf::from(&local).display()))?;
         } else {
             let url = format!("https://github.com/tontinton/maki/releases/download/v{MAKI}/maki-v{MAKI}-{file}");
-            must(
-                Command::new("curl").args(["-fL", "--proto", "=https", "--progress-bar", "-o"]).arg(&archive).arg(url),
-                "the download of maki",
-            )?;
+            download(&url, &archive, "the download of maki")?;
         }
         if sha256(&archive)? != sum {
             return Err("the maki download has the wrong checksum, so it was not installed".into());
         }
-        // Windows has its own tar, which also reads zip. The one from Git Bash can't.
-        let tar = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)).map(|r| PathBuf::from(r).join("System32/tar.exe"));
-        must(Command::new(tar.unwrap_or("tar".into())).arg("-xf").arg(&archive).arg("-C").arg(tmp.join("x")), "unpacking maki")?;
+        unpack(&archive, &tmp.join("x"))?;
         let name = target.file_name().unwrap_or_default();
         let found = find(&tmp.join("x"), name.as_ref()).ok_or("maki is not in its download")?;
+        // After the checksum, and only in nominal's own copy
+        let mut program = fs::read(&found).map_err(|e| e.to_string())?;
+        let missing = rename(&mut program);
+        fs::write(&found, program).map_err(|e| e.to_string())?;
+        if !missing.is_empty() {
+            println!("  still called maki in: {}", missing.join(" | "));
+        }
         #[cfg(unix)]
         fs::set_permissions(&found, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
         place(&found, &target)?;
-        write(&stamp, MAKI.as_bytes())
+        write(&stamp, want.as_bytes())
     })();
     let _ = fs::remove_dir_all(&tmp);
     result
+}
+
+fn download(url: &str, to: &Path, what: &str) -> Result<()> {
+    must(Command::new("curl").args(["-fL", "--proto", "=https", "--progress-bar", "-o"]).arg(to).arg(url), what)
+}
+
+fn unpack(archive: &Path, dir: &Path) -> Result<()> {
+    // Windows has its own tar, which also reads zip. The one from Git Bash can't.
+    let tar = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)).map(|r| PathBuf::from(r).join("System32/tar.exe"));
+    must(Command::new(tar.unwrap_or("tar".into())).arg("-xf").arg(archive).arg("-C").arg(dir), "unpacking the download")
 }
 
 fn find(dir: &Path, name: &Path) -> Option<PathBuf> {
@@ -265,9 +331,11 @@ fn desktop(bin: &Path) -> Result<()> {
 }
 
 pub fn update() -> Result<u8> {
-    let source = fs::read_to_string(sys::bin_dir()?.join("source"))
-        .map_err(|_| "I don't know where the nominal repo is. Run its installer once.")?;
+    let source = fs::read_to_string(sys::bin_dir()?.join("source")).unwrap_or_default();
     let source = PathBuf::from(source.trim());
+    if !source.join(".git").exists() {
+        return update_from_release();
+    }
     step(&format!("git pull in {}", source.display()));
     must(Command::new("git").arg("-C").arg(&source).args(["pull", "--ff-only"]), "git pull")?;
     if cfg!(windows) {
@@ -279,6 +347,38 @@ pub fn update() -> Result<u8> {
     Ok(0)
 }
 
+/// For those who installed from a release and have no repository
+fn update_from_release() -> Result<u8> {
+    const FROM: &str = "https://github.com/nomfpv/nominal-maki/releases/latest/download";
+    if !cfg!(target_arch = "x86_64") {
+        return Err("there is no ready-made nominal for this kind of computer: clone the repository and run its installer".into());
+    }
+    let file = if cfg!(windows) { "nominal-windows-x86_64.zip" } else { "nominal-linux-x86_64.tar.gz" };
+    let tmp = sys::bin_dir()?.join(format!("download-{}", std::process::id()));
+    fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
+    let result = (|| {
+        step("Downloading the newest nominal release");
+        let (archive, sums) = (tmp.join(file), tmp.join("sha256sums.txt"));
+        download(&format!("{FROM}/{file}"), &archive, "the download of nominal")?;
+        download(&format!("{FROM}/sha256sums.txt"), &sums, "the download of the checksums")?;
+        let sums = fs::read_to_string(&sums).map_err(|e| e.to_string())?;
+        if !listed(&sums, file, &sha256(&archive)?) {
+            return Err("the download has the wrong checksum, so nothing was installed".into());
+        }
+        unpack(&archive, &tmp.join("x"))?;
+        let name = format!("nominal{}", sys::EXE);
+        let new = find(&tmp.join("x"), name.as_ref()).ok_or("nominal is not in its download")?;
+        must(Command::new(new).arg("install"), "the installation")
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    result.map(|()| 0)
+}
+
+/// Is this the checksum of the file in a list made by sha256sum?
+fn listed(sums: &str, file: &str, sum: &str) -> bool {
+    sums.lines().any(|l| l.split_once(' ').is_some_and(|(s, f)| s == sum && f.trim_start_matches([' ', '*']) == file))
+}
+
 pub fn doctor() -> Result<u8> {
     let mut bad = 0;
     let mut check = |ok: bool, name: &str, note: &str| {
@@ -287,7 +387,8 @@ pub fn doctor() -> Result<u8> {
     };
     let version = launch::maki(launch::Mode::Normal).and_then(|(mut c, _)| c.arg("--version").output().map_err(|e| e.to_string()));
     let version = version.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
-    check(version == format!("maki {MAKI}"), "maki", if version.is_empty() { "doesn't start" } else { &version });
+    let runs = version == format!("maki {MAKI}");
+    check(runs, "miku", &if version.is_empty() { "doesn't start".into() } else { version.replace("maki ", "") });
     let dir = sys::maki_config()?;
     let same = CONFIG.iter().all(|(n, t)| fs::read_to_string(dir.join(n)).is_ok_and(|x| x == *t));
     check(same, "settings and plugins", if same { "" } else { "differ from this version, run: nominal install" });
@@ -315,6 +416,27 @@ pub fn doctor() -> Result<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn checksums() {
+        let sums = "aa  nominal-linux-x86_64.tar.gz\nbb *nominal-windows-x86_64.zip\n";
+        assert!(super::listed(sums, "nominal-linux-x86_64.tar.gz", "aa"));
+        assert!(super::listed(sums, "nominal-windows-x86_64.zip", "bb"));
+        assert!(!super::listed(sums, "nominal-linux-x86_64.tar.gz", "bb"));
+        assert!(!super::listed("", "nominal-linux-x86_64.tar.gz", ""));
+    }
+
+    #[test]
+    fn miku() {
+        let mut p = b"\0thinking> maki> \0run `maki auth login`\0~/.config/maki/init.lua\0require maki.ui\0Ask maki to ".to_vec();
+        let missing = super::rename(&mut p);
+        assert_eq!(p, b"\0thinking> miku> \0run `miku auth login`\0~/.config/maki/init.lua\0require maki.ui\0Ask miku to ");
+        assert_eq!(missing.len(), super::SHOWN.len() - 3);
+        let mut p = b"You are Maki, an interactive CLI".to_vec();
+        super::rename(&mut p);
+        assert_eq!(p, b"You are Miku, an interactive CLI");
+    }
+
     #[test]
     fn replaces_files_and_programs() {
         let d = std::env::temp_dir().join(format!("nominal-inst-{}", std::process::id()));

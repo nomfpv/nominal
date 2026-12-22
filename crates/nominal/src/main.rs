@@ -41,7 +41,7 @@ Look after it
   nominal claude            Claude Code itself, with your Claude subscription
   nominal agent             agents of any provider for another agent: run, models, list, show, stop
 
-Everything else goes to maki: nominal -c continues the last chat, nominal -p \"question\" just answers.";
+Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
 const COMMANDS: [&str; 14] =

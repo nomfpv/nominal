@@ -40,7 +40,10 @@ done
 tmp=''
 trap '[ -z "$tmp" ] || rm -rf -- "$tmp"' EXIT
 
-if have cargo; then
+if [ -x "$repo/nominal" ]; then
+  built="$repo" # a downloaded release: the programs are next to this file
+elif have cargo; then
+  options+=(--source "$repo")
   have cc || die "A C compiler is missing (needed to build). Install the packages:
 $(packages)"
   step 'Building nominal (the first time takes a few minutes)'
@@ -48,21 +51,15 @@ $(packages)"
     die 'The build failed, see above. If Rust is too old, run: rustup update'
   built="$repo/target/release"
 else
-  help="Get one of these, then run the installer again.
-Rust (builds nominal here):
-$(rustup_help)
-$(packages)
-GitHub CLI (downloads it): install 'gh' with your package manager, then: gh auth login"
-  have gh || die "Neither Rust nor the GitHub CLI is installed.
-$help"
   [ "$(uname -m)" = x86_64 ] || die "There is no ready-made nominal for $(uname -m). Build it with Rust:
 $(rustup_help)"
-  step 'Downloading the newest nominal release'
+  step 'Downloading the newest nominal release (with Rust installed it would be built here)'
   tmp="$(mktemp -d)"
   file='nominal-linux-x86_64.tar.gz'
-  gh release download -R nomfpv/nominal-maki -p "$file" -p sha256sums.txt -D "$tmp" ||
-    die "The download failed. Are you logged in (gh auth login), and is there a release?
-$help"
+  for f in "$file" sha256sums.txt; do
+    curl -fL --proto '=https' --progress-bar -o "$tmp/$f" "https://github.com/nomfpv/nominal-maki/releases/latest/download/$f" ||
+      die 'The download failed. Are you online?'
+  done
   (cd "$tmp" && grep -E " \*?$file\$" sha256sums.txt | sha256sum -c - >/dev/null) ||
     die 'The download has the wrong checksum, so nothing was installed.'
   built="$tmp/x"
@@ -71,7 +68,7 @@ $help"
 fi
 
 step 'Installing'
-"$built/nominal" install --source "$repo" "${options[@]}"
+"$built/nominal" install "${options[@]}"
 
 # No key yet: open the window for it
 nominal="${XDG_DATA_HOME:-$HOME/.local/share}/nominal/bin/nominal"

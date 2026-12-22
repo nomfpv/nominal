@@ -19,12 +19,13 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 
 ## Installing
 
-Run `Setup.cmd` (Windows) or `./install.sh` (Linux) in the repository folder. Running it again is safe.
+Run `Setup.cmd` (Windows) or `./install.sh` (Linux) in the folder of the unpacked
+[release](https://github.com/nomfpv/nominal-maki/releases/latest) or of the cloned repository. Running it again is safe.
 
 The installer:
 
-1. builds nominal with Rust, or downloads the newest release with `gh` and checks its checksum,
-2. downloads maki 0.8.1 and checks its checksum,
+1. takes the programs of the release. In a cloned repository it builds them with Rust, or downloads the newest release if there is no Rust,
+2. downloads maki 0.8.1, checks its checksum and changes the name it shows to "miku" (folders keep the name maki),
 3. writes nominal's settings into maki's folder (your own `init.lua` is kept as `init.lua.before-nominal`),
 4. sets up the terminal profile, the commands and the shortcuts,
 5. opens the key window if you have no key yet.
@@ -107,7 +108,7 @@ is used, and the status line shows it as a small bar.
 
 | Command | What it does |
 |---|---|
-| `nominal` or `ds` | start in this terminal |
+| `nominal`, `ds` or `miku` | start in this terminal |
 | `nominal <folder>` | new window in that folder |
 | `nominal pop [folder]` | new window, default: this folder |
 | `nominal here` | same as `nominal` |
@@ -126,7 +127,7 @@ is used, and the status line shows it as a small bar.
 The same program also answers to `nominal-here`, `nominal-fast`, `nominal-usage`, `nominal-mcp`,
 `nominal-update`, `nominal-claude`, `nominal-claude-api` and `nominal-agent`.
 
-Anything else goes to maki: `nominal -c` continues the last chat in this folder, `nominal -p "question"`
+Anything else goes to miku: `nominal -c` continues the last chat in this folder, `nominal -p "question"`
 just answers. A typo gets a "Did you mean" hint.
 
 On Windows, the shortcuts "Nominal" and "Nominal Setup" are in the start menu. On KDE, the "Nominal" launcher
@@ -247,7 +248,8 @@ nominal agent stop <id>
 nominal update
 ```
 
-It runs `git pull` in the folder you installed from and then the installer. Keep that folder.
+Installed from a release, it downloads the newest one. Installed from a cloned repository, it runs `git pull` there and then the
+installer, so keep that folder.
 
 ## Uninstall
 
@@ -264,7 +266,7 @@ Extra programs stay: `uv tool uninstall mistral-vibe`, `npm uninstall -g rea-age
 
 ```bash
 rm -rf ~/.local/share/nominal
-rm -f ~/.local/bin/{nominal,ds} ~/.local/bin/nominal-{here,fast,usage,mcp,update,claude,claude-api,agent,setup}
+rm -f ~/.local/bin/{nominal,ds,miku} ~/.local/bin/nominal-{here,fast,usage,mcp,update,claude,claude-api,agent,setup}
 rm -f ~/.local/share/applications/nominal.desktop
 rm -f ~/.local/share/konsole/{Nominal.profile,Nominal.colorscheme}
 rm -rf ~/.config/nominal                  # your keys
@@ -301,7 +303,7 @@ Start with `nominal doctor`. It says what is wrong.
 | "no API key yet" | `nominal setup`, or `nominal key set vibe` |
 | The key window does not open | Use `nominal key set <name>`. Errors are in `nominal-setup.log` in your temp folder. |
 | The build fails | `rustup update`, then run the installer again |
-| "maki doesn't start" or "settings differ" | Run the installer again |
+| "miku doesn't start" or "settings differ" | Run the installer again |
 | `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. |
 | A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
 | Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile |

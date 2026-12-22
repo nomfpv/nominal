@@ -13,7 +13,10 @@ $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
 if (-not $cargo -and (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe" }
 
 try {
-  if ($cargo) {
+  if (Test-Path (Join-Path $repo 'nominal.exe')) {
+    $built = $repo # a downloaded release: the programs are next to this file
+    $repo = $null
+  } elseif ($cargo) {
     Step 'Building nominal (the first time takes a few minutes)'
     & $cargo build --quiet --release --locked --manifest-path (Join-Path $repo 'Cargo.toml') --target-dir (Join-Path $repo 'target')
     if ($LASTEXITCODE) {
@@ -23,16 +26,14 @@ try {
     }
     $built = Join-Path $repo 'target\release'
   } else {
-    $help = "Get one of these, then run the installer again:`n" +
-      "  Rust (builds nominal here):   winget install Rustlang.Rustup   (or https://rustup.rs)`n" +
-      "  GitHub CLI (downloads it):    winget install GitHub.cli        then: gh auth login"
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "Neither Rust nor the GitHub CLI is installed.`n$help" }
-    Step 'Downloading the newest nominal release'
+    Step 'Downloading the newest nominal release (with Rust installed it would be built here)'
     $tmp = Join-Path $env:TEMP "nominal-install-$PID"
     New-Item -ItemType Directory -Force $tmp | Out-Null
     $file = 'nominal-windows-x86_64.zip'
-    & gh release download -R nomfpv/nominal-maki -p $file -p sha256sums.txt -D $tmp
-    if ($LASTEXITCODE) { throw "The download failed. Are you logged in (gh auth login), and is there a release?`n$help" }
+    foreach ($f in $file, 'sha256sums.txt') {
+      & "$env:SystemRoot\System32\curl.exe" -fL --proto '=https' --progress-bar -o (Join-Path $tmp $f) "https://github.com/nomfpv/nominal-maki/releases/latest/download/$f"
+      if ($LASTEXITCODE) { throw 'The download failed. Are you online?' }
+    }
     $line = Get-Content (Join-Path $tmp 'sha256sums.txt') | Where-Object { $_ -match "\s\*?$([regex]::Escape($file))$" }
     $sum = (Get-FileHash (Join-Path $tmp $file) -Algorithm SHA256).Hash
     if (-not $line -or ($line -split '\s+')[0] -ne $sum) { throw 'The download has the wrong checksum, so nothing was installed.' }
@@ -41,7 +42,8 @@ try {
   }
 
   Step 'Installing'
-  $options = @('install', '--source', $repo)
+  $options = @('install')
+  if ($repo -and -not $tmp) { $options += '--source', $repo }
   if ($NoDesktop) { $options += '--no-desktop' }
   & (Join-Path $built 'nominal.exe') @options
   if ($LASTEXITCODE) { throw 'The installation failed, see above.' }

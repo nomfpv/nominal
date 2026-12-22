@@ -73,9 +73,8 @@ $(rustup_help)" ;;
   have sha256sum || check=(shasum -a 256) # older macOS
   (cd "$tmp" && grep -E " \*?$file\$" sha256sums.txt | "${check[@]}" -c - >/dev/null) ||
     die 'The download has the wrong checksum, so nothing was installed.'
-  built="$tmp/x"
-  mkdir -p "$built"
-  tar -xzf "$tmp/$file" -C "$built"
+  tar -xzf "$tmp/$file" -C "$tmp"
+  built="$tmp/nominal" # the folder in the archive
 fi
 
 step 'Installing'

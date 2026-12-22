@@ -163,6 +163,9 @@ local function undo()
       { session = session, display = ("↶ %d file%s restored"):format(#done, #done == 1 and "" or "s") }
     )
   end
+  if #done > 0 then
+    require("nominal.stage").tell(session, "undo", ("%d file%s as before: "):format(#done, #done == 1 and " is" or "s are") .. names(files))
+  end
   maki.ui.flash(
     #failed > 0 and "Could not restore: " .. table.concat(failed, ", ") or ("%d restored. /undo again brings the changes back."):format(#done)
   )

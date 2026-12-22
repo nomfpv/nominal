@@ -96,6 +96,7 @@ const CONFIG: &[(&str, &str)] = files![
     "lua/nominal/side.lua",
     "lua/nominal/motion.lua",
     "lua/nominal/meter.lua",
+    "lua/nominal/stage.lua",
     "lua/nominal/honest.lua",
     "lua/nominal/util.lua",
 ];

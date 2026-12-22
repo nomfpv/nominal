@@ -1,0 +1,51 @@
+nominal License 1.0 (free use with prominent credit)
+
+Copyright (c) 2026 nomfpv
+https://github.com/nomfpv/nominal
+
+You may use, copy, change, publish, share and sell this software and parts of
+its code, free of charge, in private and commercial projects, if you meet all
+of these conditions:
+
+1. Prominent credit. Everything you publish or share that contains this
+   software or parts of its code, changed or not, says so clearly, with this
+   text and a working link:
+
+       Based on nominal by nomfpv - https://github.com/nomfpv/nominal
+
+   It must be easy to find without searching, in each of these places that
+   your project has:
+   a) near the top of the README or the main page of the project, in normal
+      text size, before any installation instructions;
+   b) in the program itself, where its users see it: on the start screen, or
+      in the "about", "help" or "version" output;
+   c) on the page where it is offered for download or sale.
+   A mention only in a license file, in source code or in a list of
+   dependencies is not enough.
+
+2. Credit in the code. Files that contain code from this software name it in a
+   comment at the top: "Contains code from nominal by nomfpv", with the link.
+
+3. Changes. If you changed it, say that you did. Don't present the original
+   work as your own, and don't suggest that nomfpv made or supports your
+   version.
+
+4. This license. Every copy, and everything that contains substantial parts of
+   this software, includes this complete license text. Whoever gets those parts
+   from you must keep to these conditions for them as well.
+
+Using the software without passing it or its code on needs no credit.
+
+If you break these conditions, your rights under this license end. They come
+back if you fix it within 30 days after you were told or noticed it.
+
+Work of others that is used here keeps its own license, see THIRD_PARTY.md.
+This license does not change those terms.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -3,6 +3,7 @@
 -- that ends without goal_done it is sent on with a reminder. Provider errors (budget, network) are retried with a growing
 -- pause. Esc Esc pauses the goal; /goal r or /go picks it up again. After a restart it starts paused.
 local util = require("nominal.util")
+local M = {}
 
 -- claude and agy, behind the subscriptions, have none of maki's tools: there the model writes in its answer what the tools do.
 
@@ -64,6 +65,24 @@ local function by_text(session)
   local s = maki.session.read({ session = session })
   local spec = s and s.model or ""
   return spec:find("^claude%-sub/") ~= nil or spec:find("^antigravity/") ~= nil
+end
+
+-- For the strip above the input
+function M.state(session)
+  local g = goals[session]
+  if not g or g.status == "done" then
+    return
+  end
+  local r, info = run(session), "round " .. g.rounds
+  if g.status == "draft" then
+    return { state = "goal", text = "getting clear first: " .. g.request, hint = { "/goal s", "end" } }
+  elseif g.status == "paused" then
+    return { state = "paused", text = g.request, info = info, hint = { "/goal r", "go on" } }
+  end
+  if r.timer and r.again then
+    info = "error, again in " .. util.time(math.max(r.again - os.time(), 0))
+  end
+  return { state = "goal", text = g.request, info = info, hint = { "/goal p", "pause" } }
 end
 
 local RULES = "Work on your own, without check-in questions. If something fails, find another way that still meets every requirement. "
@@ -185,6 +204,7 @@ local function settled(session)
   r.errors += 1
   status(session, " · error, retry in " .. util.age(wait))
   stop_timer(session)
+  r.again = os.time() + math.ceil(wait)
   r.timer = maki.defer_fn(function()
     r.timer = nil
     if util.status(session) == "idle" then
@@ -402,3 +422,5 @@ maki.api.register_command({
     end
   end,
 })
+
+return M

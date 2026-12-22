@@ -6,6 +6,8 @@ local motion = require("nominal.motion")
 local changes = require("nominal.changes")
 local M = {}
 
+M.SHELLS = { bash = true, Bash = true, PowerShell = true }
+
 local KEEP = 200 -- answers remembered per chat
 local chats = {} -- session -> { turns, now, agents }
 
@@ -18,7 +20,7 @@ function M.chat(session)
   local c = chats[session]
   if not c then
     local f = file(session)
-    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {} }
+    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {}, calls = {}, moved = {}, inside = {}, results = {} }
     chats[session] = c
   end
   return c
@@ -35,9 +37,7 @@ end
 
 -- The side column sets these
 function M.changed() end
-function M.column(_)
-  return false
-end
+function M.column(_) end
 
 local function spent(session, subscription)
   if subscription then
@@ -49,11 +49,73 @@ local function spent(session, subscription)
   return (u.input_tokens or 0) + (u.cache_read_input_tokens or 0) + (u.cache_creation_input_tokens or 0), u.output_tokens or 0
 end
 
+-- What claude runs in the background, as the bridge last saw it
+local function inside(c, b)
+  local before = c.inside
+  c.inside = {}
+  for i, t in ipairs(b.background or {}) do
+    local id = t.id or "inside-" .. i
+    c.inside[id] = { id = id, name = t.what or t.name or "command", at = t.at or motion.clock(), inside = true }
+  end
+  for id, t in pairs(before) do
+    if not c.inside[id] then
+      local how = (b.ended or {})[id]
+      c.results[id] = { state = how == "failed" and "failed" or how == "stopped" and "stopped" or "done", s = (motion.clock() - t.at) / 1000 }
+    end
+  end
+end
+
+-- For the strip: what is behind the chat, who else works, and how something ended
+function M.behind(session)
+  local out, c = {}, M.chat(session)
+  for _, list in ipairs({ c.moved, c.inside }) do
+    for _, b in pairs(list) do
+      out[#out + 1] = b
+    end
+  end
+  table.sort(out, function(a, b)
+    return a.at < b.at
+  end)
+  return out
+end
+function M.workers(session)
+  local out = {}
+  for _, a in pairs(M.chat(session).agents) do
+    out[#out + 1] = a
+  end
+  table.sort(out, function(a, b)
+    return a.nr < b.nr
+  end)
+  return out
+end
+function M.result(session, key)
+  local r = M.chat(session).results[key]
+  return r and r.at and motion.clock() - r.at < 150 and "soon" or r
+end
+-- The user's own background command, from /bg. state: nil while it runs
+function M.job(session, id, name, state)
+  local c = M.chat(session)
+  local job = c.moved[id]
+  if state then
+    c.moved[id] = nil
+    c.results[id] = { state = state, s = job and (motion.clock() - job.at) / 1000 }
+  else
+    c.moved[id] = { id = id, name = name, at = motion.clock() }
+  end
+end
+
 local function update(session, now)
   local up, down, b = spent(session, now.subscription)
   now.up, now.down = math.max(up - now.up0, 0), math.max(down - now.down0, 0)
   if b and (b.started or 0) >= now.at - 1000 then -- else it hasn't begun yet
+    local c = M.chat(session)
     now.running, now.steps, now.context = {}, b.steps or {}, b.context
+    inside(c, b)
+    for _, s in ipairs(now.steps) do
+      if s.id then
+        c.results[s.id] = { state = s.failed and "failed" or "done", s = s.ms / 1000 }
+      end
+    end
     if #(b.changed or {}) > (now.changed or 0) then
       now.changed = #b.changed
       if changes.adopt(session, b.changed) then
@@ -112,8 +174,8 @@ local function watch(session, now)
     while c.now == now do
       update(session, now)
       now.s = (motion.clock() - now.at) / 1000
-      segment(session, M.sum(now))
-      maki.async.sleep(1000)
+      segment(session, nil) -- the strip above the input has it while it runs
+      maki.async.sleep(now.subscription and 400 or 1000)
     end
   end)
 end
@@ -126,17 +188,11 @@ local function stay(session)
     local last, quiet = c.last, 0
     while c.last == last and chats[session] == c and quiet < 30 do
       local b = bridge(session)
-      c.background = {}
-      for _, t in ipairs(b.background or {}) do
-        c.background[#c.background + 1] = { name = t.name, s = math.max(os.time() - (t.at or 0) / 1000, 0) }
-      end
-      quiet = #c.background == 0 and quiet + 1 or 0
+      inside(c, b)
+      quiet = not next(c.inside) and quiet + 1 or 0
       if b.news == 1 and util.status(session) == "idle" then
         maki.session.notify("A command in the background has ended.", { session = session, wake = true, display = "▸ a background command ended" })
         break
-      end
-      if quiet <= 1 then
-        M.changed(session)
       end
       maki.async.sleep(1000)
     end
@@ -173,16 +229,34 @@ end
 on("TurnStart", function(session, c, data)
   local model = maki.session.read({ session = session })
   local spec = model and model.model or ""
-  local now = { at = motion.clock(),  s = 0, up = 0, down = 0, steps = {}, running = {}, tools = 0, text = util.short(data.text, 120) }
+  local now = { at = motion.clock(), s = 0, up = 0, down = 0, steps = {}, running = {}, tools = 0, text = util.short(data.text, 120) }
   now.subscription = spec:match("^(claude%-sub)/") or spec:match("^(antigravity)/")
   now.up0, now.down0 = spent(session, now.subscription)
-  c.now, c.last, c.agents = now, nil, {}
+  c.now, c.last, c.agents, c.calls = now, nil, {}, {}
+  c.results.turn = nil
   watch(session, now)
+end)
+
+local function argument(i)
+  return tostring(i.path or i.file_path or i.command or i.pattern or i.query or i.url or i.description or "")
+end
+
+-- The event that a tool starts doesn't tell with what
+maki.api.set_slot("tool.*.input", function(prev, input, ctx)
+  if ctx.session_id and not ctx.task_id and ctx.tool_id and type(input) == "table" then
+    local c = M.chat(ctx.session_id)
+    c.calls[ctx.tool_id] = util.short(argument(input), 200)
+    local r = c.now and c.now.running[ctx.tool_id]
+    if r then
+      r.what = c.calls[ctx.tool_id]
+    end
+  end
+  return prev(input, ctx)
 end)
 
 on("ToolStart", function(_, c, data)
   if c.now then
-    c.now.running[data.tool_id] = { name = data.tool, at = motion.clock() }
+    c.now.running[data.tool_id] = { name = data.tool, what = c.calls[data.tool_id], at = motion.clock() }
   end
 end)
 
@@ -195,10 +269,13 @@ on("ToolDone", function(_, c, data)
   now.running[data.tool_id] = nil
   local ms = data.duration_ms or started and motion.clock() - started.at
   if ms then
-    local i = data.input or {}
-    local what = i.path or i.file_path or i.command or i.pattern or i.query or i.url or i.description or ""
+    local what = argument(data.input or {})
+    c.calls[data.tool_id] = c.calls[data.tool_id] or util.short(what, 200)
+    c.begun = c.begun or {}
+    c.begun[data.tool_id] = motion.clock() - ms
+    c.results[data.tool_id] = { state = data.is_error and "failed" or "done", s = ms / 1000, at = motion.clock() }
     -- About four characters are one token
-    now.steps[#now.steps + 1] = { name = data.tool, what = tostring(what), ms = ms, tokens = (data.bytes or 0) / 4, failed = data.is_error }
+    now.steps[#now.steps + 1] = { name = data.tool, what = what, ms = ms, tokens = (data.bytes or 0) / 4, failed = data.is_error }
   end
 end)
 
@@ -212,9 +289,22 @@ on("TurnComplete", function(session, c, data)
 end)
 
 on("TaskStatusChanged", function(_, c, data)
+  -- A tool that was moved to the background goes on as a task with the same id
+  if c.moved[data.id] or (data.plugin and c.calls[data.id]) then
+    local b = c.moved[data.id]
+    if data.status == "working" then
+      c.moved[data.id] = b or { id = data.id, name = data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock() }
+      c.results[data.id] = nil
+    elseif b then
+      c.moved[data.id] = nil
+      local state = data.status == "error" and "failed" or data.status == "cancelled" and "stopped" or "done"
+      c.results[data.id] = { state = state, s = (motion.clock() - b.at) / 1000 }
+    end
+    return
+  end
   local a = c.agents[data.id]
   if not a then
-    a = { name = data.name, at = motion.clock(), nr = 0 }
+    a = { id = data.id, name = data.name, at = motion.clock(), nr = 0 }
     for _ in pairs(c.agents) do
       a.nr += 1
     end
@@ -225,10 +315,11 @@ on("TaskStatusChanged", function(_, c, data)
     a.at, a.ended = motion.clock() - (a.ended - a.at), nil -- goes on: without the pause
   elseif not works then
     a.ended = a.ended or motion.clock()
+    c.results[data.id] = { state = data.status == "error" and "failed" or data.status == "cancelled" and "stopped" or "done", s = (a.ended - a.at) / 1000 }
   end
 end)
 
-local function finish(session, c)
+local function finish(session, c, data)
   local now = c.now
   if not now then
     return
@@ -237,6 +328,7 @@ local function finish(session, c)
   now.s = (motion.clock() - now.at) / 1000
   now.running = {}
   c.now, c.last = nil, now
+  c.results.turn = { state = not data.reason and (data.status and "stopped" or "failed") or data.reason == "cancelled" and "stopped" or "done", s = now.s }
   c.turns[#c.turns + 1] = { text = now.text, s = now.s, up = now.up, down = now.down }
   if #c.turns > KEEP then
     table.remove(c.turns, 1)
@@ -254,7 +346,7 @@ on({ "TurnEnd", "TurnError" }, finish)
 -- A cancelled turn may end without TurnEnd
 on("SessionStatusChanged", function(session, c, data)
   if data.status == "idle" then
-    finish(session, c)
+    finish(session, c, data)
   end
 end)
 on("SessionEnd", function(session)

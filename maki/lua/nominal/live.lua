@@ -302,6 +302,11 @@ function M.open(session)
   return panels[session] ~= nil
 end
 
+function M.width(session)
+  local p = panels[session]
+  return p and (maki.ui.terminal_size() or { cols = 0 }).cols >= MIN_COLUMNS and p.width or nil
+end
+
 -- running: only for a file found by itself, tells whether its command still runs
 function M.add(path, title, session, running)
   require("nominal.start").hide() -- it would leave the panel no room

@@ -69,6 +69,7 @@ require("nominal.menu")
 require("nominal.guard")
 require("nominal.start")
 require("nominal.side")
+require("nominal.stage")
 
 local user = maki.fs.joinpath(maki.env.config_dir(), "lua", "user.lua")
 local ok, err = true, nil

@@ -13,6 +13,7 @@
 - **models help each other**: "let Gemini review this" starts a worker of another provider
 - **easy to read**: your questions stand out, changes are shown line by line, the work in between steps back
 - **easy to take back**: `/diff` shows what changed, `/undo` reverts it message by message
+- **you see what goes on**: a line for every command, worker and waiting message says if it runs, waits or went to the background
 - **no guessing**: a timer and the tokens for every answer, tool and worker, and for the whole chat
 - **small**: Rust and Lua on top of [maki](https://github.com/tontinton/maki), the first screen is there in about 0.3 s
 
@@ -131,5 +132,15 @@ The checks run on your computer after the answer: no extra tokens, no waiting. T
 |---|---|
 | [INSTALL.md](INSTALL.md) | all keys and commands, costs, MCP, your own settings, privacy, uninstall, help with problems |
 | [THIRD_PARTY.md](THIRD_PARTY.md) | what others made and nominal uses |
+| [LICENSE](LICENSE) | what you may do with the code |
+
+## License
+
+Use, change, share and sell it, also in commercial projects, **if you give prominent credit**: near the top of your README, inside
+your program where users see it, and on the download page.
+
+> Based on nominal by nomfpv - https://github.com/nomfpv/nominal
+
+A mention only in a license file or a dependency list is not enough. The exact conditions are in [LICENSE](LICENSE).
 
 <sub>Built on [maki](https://github.com/tontinton/maki) by Tony Solomonik (MIT). Not affiliated with Anthropic, Google, Mistral or DeepSeek.</sub>

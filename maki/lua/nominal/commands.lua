@@ -57,6 +57,9 @@ local busy = {} -- session -> true while a turn runs
 local waiting = {} -- session -> true while a sent message waits for that turn
 local queued = {} -- session -> texts sent while a turn runs; the turn may have taken some of them since
 local stopping = {} -- session -> what to do once its turn is stopped
+function M.stopping(session)
+  return stopping[session] ~= nil
+end
 local function make_way(session, ms)
   maki.defer_fn(function()
     -- Only the tab in front can be moved
@@ -270,6 +273,7 @@ maki.api.register_command({
           detail = title .. "  " .. result,
         })
         require("nominal.live").finished(log, code)
+        meter.job(session, log, title, code == 0 and "done" or "failed")
         -- For the model to know, without waking it up
         maki.session.notify(
           ("The user's own background command ended (%s).\nCommand: %s\nOutput: %s"):format(result, command, log),
@@ -282,6 +286,8 @@ maki.api.register_command({
     end
     maki.ui.chat_item({ id = log, session = session, label = "bg", title = title, status = "running" })
     require("nominal.live").add(log, title, session)
+    meter.job(session, log, title)
+    require("nominal.stage").wake()
   end,
 })
 

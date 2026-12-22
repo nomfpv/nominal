@@ -37,7 +37,7 @@ jobs:
       - name: Pack
         run: |
           mkdir -p dist pack/nominal
-          cp INSTALL.md THIRD_PARTY.md pack/nominal/
+          cp INSTALL.md THIRD_PARTY.md LICENSE pack/nominal/
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/release/nominal.exe target/release/nominal-setup.exe Setup.cmd install.ps1 pack/nominal/
             (cd pack && 7z a "../dist/nominal-${{ matrix.name }}.zip" nominal)

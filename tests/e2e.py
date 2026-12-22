@@ -508,11 +508,13 @@ def times(check):
         check(m.wait(lambda: re.search(r"\u2713 Bash count sheep +1\.\ds  ~2\.0k", side())), "time and size of a tool", side())
         check(m.wait(lambda: re.search(r"do steps +\d[\d.]*s", side())), "time next to the question", side())
         m.send("holdtool")
-        check(m.wait(lambda: re.search(r"\u25b8 Bash sleep long +[1-9]s", side())), "a running tool counts up", side())
-        check(m.wait(lambda: "Ctrl+B" in side(), 9), "and Ctrl+B is offered", side())
+        check(m.wait(lambda: re.search(r"running +Bash sleep long +[1-9]s +Ctrl\+B background", m.screen())), "a running tool counts up, with the key for it", m.screen())
+        check(re.search(r"working +holdtool .*[1-9]s +Esc Esc stop", m.screen()), "above it the answer it belongs to", m.screen())
         m.key("\x02", 0.1)
         check(m.wait("Moved to the background"), "Ctrl+B says what it did", m.screen())
-        check(answers(2) and m.wait(lambda: "In the background" in side()), "the answer goes on and the command is listed", m.screen())
+        check(answers(2) and m.wait(lambda: re.search(r"in the background +sleep long +[1-9]s", m.screen())), "the answer goes on and the line says where the command is", m.screen())
+        check("goes on in the background" in m.screen(), "the chat says it next to the command", m.screen())
+        check(m.wait(lambda: re.search(r"done +sleep long", m.screen()), 15), "the line says that it is done", m.screen())
         check(m.wait("Long sleep is over.", 15), "its end is told without asking", m.screen())
         calls = turns()
         check(len(calls) == 2, "and that asks claude for nothing", len(calls))
@@ -524,6 +526,33 @@ def times(check):
         check(not m.problems(), "no warnings", m.problems())
     finally:
         COLS = old
+
+
+@test
+def strip(check):
+    """The lines above the input: what goes on and in which state"""
+    def script(body):
+        if body["messages"][-1]["role"] == "tool":
+            return reply(chunks=["w "] * 12, chunk_delay=0.5)
+        return reply(tools=bash("sleep 6; echo finished")) if "slowcmd" in last_user(body) else reply("fine")
+
+    m = check.maki(script)
+    m.ready()
+    line = lambda state, text: m.wait(lambda: re.search(r"%s +%s" % (state, text), m.screen()), 12)
+    check("working" not in m.screen(), "no line while nothing goes on", m.screen())
+    m.send("slowcmd")
+    check(line("running", r"bash sleep 6; echo finished +[1-9]s +Ctrl\+B background"), "a running command, its time and key", m.screen())
+    m.key("\x02", 0.1)
+    check(line("in the background", r"bash sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
+    m.send("next one")
+    check(line("waiting", "your message, until the answer is done"), "a waiting message", m.screen())
+    check(line("done", "bash sleep 6; echo finished"), "the command is done", m.screen())
+    check(m.wait(lambda: "working" not in m.screen() and "done  " not in m.screen(), 25), "the lines go when all is done", m.screen())
+    m.key("\t", 0.1)
+    check(line("plan mode", "only reads and plans"), "plan mode is said for as long as it is on", m.screen())
+    m.key("\t", 0.1)
+    check(m.gone("only reads and plans"), "and no longer", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
 
 
 @test
@@ -1115,7 +1144,7 @@ def answer(prompt):
                 return out({"type": "result", "session_id": session, "is_error": True, "subtype": "error_during_execution"})
     def use(id, command): out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
     def used(id, text): out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
-    def background(*names): out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"description": n, "start_time": int(time.time() * 1000)} for n in names]})
+    def background(*names): out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "t1", "description": n, "start_time": int(time.time() * 1000)} for n in names]})
     if "steps" in last:
         use("s1", "count sheep"); time.sleep(1.2); used("s1", "x" * 8000)
     if "editfile" in last:
@@ -1128,9 +1157,11 @@ def answer(prompt):
                  "tool_use_result": {"type": "create" if old is None else "update", "filePath": path, "structuredPatch": [], "originalFile": old and old.replace("\r\n", "\n")}})
     if "holdtool" in last:
         use("h1", "sleep long")
+        out({"type": "system", "subtype": "task_started", "task_id": "t1", "tool_use_id": "h1"})
         while inbox.empty(): time.sleep(0.05)
         asked = inbox.get()["request"]["subtype"]
-        used("h1", "moved by " + asked); background("sleep long")
+        background("sleep long")
+        out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "h1", "content": "moved by " + asked}]}, "tool_use_result": {"backgroundTaskId": "t1"}})
         threading.Timer(4, lambda: inbox.put({"type": "news"})).start()
     if "usetool" in last:
         if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "make it"}}}})
@@ -1158,6 +1189,7 @@ if stays:
         m = inbox.get()
         if m["type"] == "end": break
         if m["type"] == "news":
+            out({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "h1", "status": "completed"})
             out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
             out({"type": "system", "subtype": "init", "session_id": session})
             out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": "Long sleep is over."}]}})

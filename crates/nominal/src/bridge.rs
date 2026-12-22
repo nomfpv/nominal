@@ -377,6 +377,9 @@ struct Spent {
     /// Messages of subagents already counted: each comes once per block
     counted: HashSet<String>,
     calls: usize,
+    /// What each tool was started with, and the tool behind each background command
+    commands: HashMap<String, String>,
+    tasks: HashMap<String, String>,
     /// For maki
     usage: Value,
 }
@@ -400,7 +403,7 @@ impl Spent {
         let v = all.get_or_insert_default().entry(self.chat.clone()).or_insert_with(|| {
             let old: Value = std::fs::read(&file).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
             json!({"read": old["read"].as_u64().unwrap_or(0), "written": old["written"].as_u64().unwrap_or(0),
-                "started": 0, "steps": [], "changed": [], "running": {}, "background": [], "news": 0})
+                "started": 0, "steps": [], "changed": [], "running": {}, "background": [], "ended": {}, "news": 0})
         });
         f(v);
         let _ = crate::install::write(&file, v.to_string().as_bytes());
@@ -445,7 +448,7 @@ impl Spent {
                 let Some(t) = v["running"].as_object_mut().and_then(|r| r.remove(&k)) else { continue };
                 let ms = now_ms().saturating_sub(t["at"].as_u64().unwrap_or(0));
                 if let Some(steps) = v["steps"].as_array_mut().filter(|s| s.len() < 300) {
-                    steps.push(json!({"name": t["name"], "what": t["what"], "ms": ms, "tokens": size / 4, "failed": failed}));
+                    steps.push(json!({"id": k, "name": t["name"], "what": t["what"], "ms": ms, "tokens": size / 4, "failed": failed}));
                 }
             }
         });
@@ -504,6 +507,7 @@ impl Spent {
                     self.calls += 1;
                     let id = c["id"].as_str().map_or_else(|| format!("call-{}", self.calls), str::to_owned);
                     let what = one_line(&argument(&c["input"]), 200);
+                    self.commands.insert(id.clone(), what.clone());
                     self.change(|v| v["running"][id] = json!({"name": c["name"], "what": what, "at": now_ms()}));
                 }
             }
@@ -517,9 +521,23 @@ impl Spent {
                     self.finish(c["tool_use_id"].as_str(), size, c["is_error"] == true);
                 }
             }
+            Some("system") if e["subtype"] == "task_started" => {
+                if let (Some(task), Some(id)) = (e["task_id"].as_str(), e["tool_use_id"].as_str()) {
+                    self.tasks.insert(task.into(), id.into());
+                }
+            }
+            Some("system") if e["subtype"] == "task_notification" => {
+                if let Some(id) = e["tool_use_id"].as_str() {
+                    self.change(|v| v["ended"][id] = e["status"].clone());
+                }
+            }
             Some("system") if e["subtype"] == "background_tasks_changed" => {
-                let one = |t: &Value| json!({"name": t["description"], "at": t["start_time"]});
-                self.set("background", e["tasks"].as_array().into_iter().flatten().map(one).collect());
+                let one = |t: &Value| {
+                    let id = t["task_id"].as_str().and_then(|t| self.tasks.get(t));
+                    json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i))})
+                };
+                let all: Value = e["tasks"].as_array().into_iter().flatten().map(one).collect();
+                self.set("background", all);
             }
             _ => {}
         }
@@ -883,6 +901,9 @@ fn follow(out: &mut Out, kind: Kind, p: &mut Program, state: &mut Value, save: &
     let move_it = dir().join(format!("background-{}", p.spent.chat));
     let _ = std::fs::remove_file(&move_it);
     let mut quiet = Instant::now();
+    // Tools the answer named and that still run. The last one named gets its result behind it, others on a line of their own.
+    let mut named: Vec<(String, String, Instant)> = Vec::new();
+    let mut last = String::new();
     let mut gap = false; // a new block of text starts its own paragraph
     out.delta(json!({"role": "assistant", "content": ""}), None)?;
     loop {
@@ -939,6 +960,7 @@ fn follow(out: &mut Out, kind: Kind, p: &mut Program, state: &mut Value, save: &
                             out.text("\n\n")?;
                         }
                         out.text(t)?;
+                        last.clear();
                     } else if let Some(t) = d["thinking"].as_str() {
                         out.delta(json!({"reasoning_content": t}), None)?;
                     }
@@ -948,8 +970,36 @@ fn follow(out: &mut Out, kind: Kind, p: &mut Program, state: &mut Value, save: &
                         let (name, arg) = (c["name"].as_str().unwrap_or("tool"), argument(&c["input"]).replace('`', "'"));
                         let line = if arg.is_empty() { format!("▸ {name}") } else { format!("▸ {name} `{arg}`") };
                         out.text(&format!("{}{}{line}", if out.wrote { "\n\n" } else { "" }, if inner { "  " } else { "" }))?;
+                        if let Some(id) = c["id"].as_str() {
+                            last = id.into();
+                            named.push((
+                                id.into(),
+                                if arg.is_empty() { name.into() } else { format!("`{}`", one_line(&arg, 60)) },
+                                Instant::now(),
+                            ));
+                        }
                     }
                     gap = true;
+                }
+                Some("user") => {
+                    for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
+                        let Some(i) = named.iter().position(|(id, ..)| c["tool_use_id"] == **id) else { continue };
+                        let (id, what, at) = named.remove(i);
+                        let how = if e["tool_use_result"]["backgroundTaskId"].is_string() {
+                            "↗ goes on in the background".into()
+                        } else {
+                            let s = at.elapsed().as_secs_f64();
+                            let mark = if c["is_error"] == true { "✗ failed" } else { "✓" };
+                            if s < 60.0 { format!("{mark} {s:.1}s") } else { format!("{mark} {}m {:02}s", s as u64 / 60, s as u64 % 60) }
+                        };
+                        if last == id {
+                            out.text(&format!("  {how}"))?;
+                        } else {
+                            out.text(&format!("\n\n{what}  {how}"))?;
+                            last.clear();
+                        }
+                        gap = true;
+                    }
                 }
                 Some("rate_limit_event") => {
                     let _ =

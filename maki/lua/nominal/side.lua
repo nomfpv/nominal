@@ -161,41 +161,14 @@ local function draw(c, now)
       local size = s.tokens >= 1 and "  ~" .. count(s.tokens) or ""
       row(s.failed and "✗ " or "✓ ", { fg = s.failed and C.red or C.green }, s.name .. " " .. what, "foreground", util.time(s.ms / 1000) .. size)
     end
-    local running = {}
-    for _, r in pairs(turn.running) do
-      running[#running + 1] = r
-    end
-    table.sort(running, function(a, b)
-      return a.at < b.at
-    end)
-    for _, r in ipairs(running) do
-      row("▸ ", "accent", r.name .. " " .. (r.what or ""), "foreground", util.time(math.max(now - r.at, 0) // 1000))
-      if now - r.at > 5000 and (r.name == "bash" or r.name == "Bash" or r.name == "PowerShell") then
-        add({ "  Ctrl+B ", "keybind_key" }, { "to the background", "dim" })
+    for _, a in ipairs(meter.workers(owner)) do
+      if a.ended then
+        row("✓ ", { fg = C.green }, "worker: " .. a.name, "foreground", util.time((a.ended - a.at) // 1000) .. (a.tokens and "  " .. count(a.tokens) or ""))
       end
-    end
-    local agents = {}
-    for _, a in pairs(m.agents) do
-      agents[#agents + 1] = a
-    end
-    table.sort(agents, function(a, b)
-      return a.nr < b.nr
-    end)
-    for _, a in ipairs(agents) do
-      local size = a.tokens and "  " .. count(a.tokens) or ""
-      row(a.ended and "✓ " or "▸ ", a.ended and "dim" or "accent", "agent: " .. a.name, "foreground", util.time(((a.ended or now) - a.at) // 1000) .. size)
     end
     if #lines > before then
       lines[#lines + 1] = ""
     end
-  end
-
-  if m.background and #m.background > 0 then
-    add({ "In the background", "bold" })
-    for _, b in ipairs(m.background) do
-      row("▸ ", "accent", b.name or "command", "foreground", util.time(b.s // 1))
-    end
-    lines[#lines + 1] = ""
   end
 
   -- How full, how much
@@ -351,7 +324,7 @@ function meter.changed(session)
   end
 end
 function meter.column(session)
-  return win ~= nil and owner == session
+  return win ~= nil and owner == session and width or nil
 end
 
 -- ---- Events
@@ -423,6 +396,7 @@ maki.async.spawn(function()
     local size = maki.ui.terminal_size()
     local session = maki.session.current()
     local now = (size and size.cols .. "x" .. size.rows or "") .. tostring(session) .. tostring(live.open(session))
+    require("nominal.stage").wake() -- plan mode comes without an event
     if now ~= last then
       last = now
       wake()

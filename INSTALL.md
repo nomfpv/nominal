@@ -8,6 +8,7 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 - [Inside nominal](#inside-nominal)
 - [MCP servers](#mcp-servers)
 - [Your own additions](#your-own-additions)
+- [What is going on](#what-is-going-on)
 - [Times and tokens](#times-and-tokens)
 - [Look and movement](#look-and-movement)
 - [Shorter chats (compact)](#shorter-chats-compact)
@@ -207,10 +208,30 @@ Background agents do not get these two files.
 
 The other files nominal writes there are replaced by every update.
 
+## What is going on
+
+Above the input there is a line for everything that is going on, for as long as it lasts, with its time and the key for it:
+
+| It says | That is |
+|---|---|
+| `working` | the answer being written |
+| `running` | a command or tool in it |
+| `in the background` | a command that goes on while you chat |
+| `worker` | a subagent |
+| `waiting` | messages you sent, until the answer is done |
+| `stopping` | the answer is stopped, then your message goes out |
+| `summarizing` | a long chat is made shorter |
+| `goal`, `goal paused` | `/goal` and its round |
+| `plan mode` | the model only reads and plans |
+| `done`, `failed`, `stopped` | how it ended, for a few seconds |
+
+A command that changes its state keeps its line: the word changes in place. Light runs through what works right now, what is in
+the background breathes slowly, what waits stands still.
+
 ## Times and tokens
 
-The side column shows how long everything takes and what it needs: the answer, each tool in it, workers, commands in the
-background, each of your questions, and the whole chat. In a smaller window the status line shows the answer's. `↑` is what the
+The side column shows how long everything takes and what it needs: the answer, each tool in it, workers, each of
+your questions, and the whole chat. In a smaller window the status line shows the answer's. `↑` is what the
 model read, over all its steps and with what came from the cache, `↓` what it wrote. `~` is an estimate from the size of the
 output. For a worker it is how full its context is.
 

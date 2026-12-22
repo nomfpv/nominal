@@ -1,5 +1,6 @@
 -- /clear /effort /go /bg, sending right away, and what the model should know about nominal
 local util = require("nominal.util")
+local meter = require("nominal.meter")
 local M = {}
 
 local function alias(name, target, description)
@@ -128,7 +129,7 @@ end
 -- Stops the answer and sends what is typed, and what still waited, as the next message. maki has no call for stopping, so
 -- the launcher presses Esc twice in its console. Returns false where that isn't possible.
 local function stop_and_send(session)
-  if util.env("NOMINAL_CONSOLE") == "" or stopping[session] then
+  if not util.env("NOMINAL_CONSOLE") or stopping[session] then
     return false
   end
   local before = still_queued(session)
@@ -227,6 +228,15 @@ maki.api.create_autocmd("SessionFocusChanged", {
     end
   end,
 })
+
+-- Ctrl+B, also for commands that run inside the Claude subscription
+function M.to_background()
+  maki.async.spawn(function() -- keys wait for their handler
+    local r = meter.to_background(maki.session.current())
+    maki.ui.flash(r == true and "Moved to the background" or r)
+  end)
+end
+maki.keymap.set({ "n", "i" }, "<C-b>", M.to_background, { desc = "Move the running command to the background" })
 
 -- /bg <command>: your own command in the background, with its output in the live panel
 maki.api.register_command({

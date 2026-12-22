@@ -228,6 +228,37 @@ maki.api.register_command({ name = "/undo", description = "Take back what the mo
 maki.api.register_command({ name = "/diff", description = "Show what changed in the files", handler = diff })
 
 local M = {}
+
+-- Files that claude or agy changed inside, as the bridge reports them: { path, copy = file with the old contents, missing }
+function M.adopt(session, files)
+  local list = steps(session)
+  if #list == 0 then
+    begin(session, "(start)")
+  end
+  local step, new = list[#list], false
+  for _, f in ipairs(files) do
+    local path, known = maki.fs.abspath(f.path), false
+    for _, k in ipairs(step.files) do
+      known = known or k.path == path
+    end
+    if not known then
+      local entry = { path = path, missing = f.missing }
+      local bytes = f.copy and maki.fs.read_bytes(f.copy)
+      if bytes then
+        entry.copy = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+        maki.fs.mkdir(dir(session), { parents = true })
+        maki.fs.write(maki.fs.joinpath(dir(session), entry.copy), bytes)
+        maki.fs.rm(f.copy)
+      end
+      step.files[#step.files + 1] = entry
+      new = true
+    end
+  end
+  if new then
+    util.write_json(maki.fs.joinpath(dir(session), "steps.json"), list)
+  end
+  return new
+end
 -- The files the model changed in a chat, the newest first
 function M.files(session)
   local out, seen = {}, {}

@@ -1,6 +1,7 @@
 -- Against made-up answers. A model can always be wrong, so there are two parts: a short rule that asks for proof, and checks that
 -- nominal does by itself after every answer. The checks read the disk, not the model: they cost no tokens and no time.
 local util = require("nominal.util")
+local meter = require("nominal.meter")
 local M = {}
 
 local EDITS = { write = true, edit = true, multiedit = true, edit_lines = true, insert_lines = true }
@@ -58,9 +59,22 @@ maki.api.create_autocmd("TurnStart", {
   end,
 })
 
+-- The same for what claude did inside: maki has no events for that
+local function inside(session)
+  local turn = meter.chat(session).last
+  for _, s in ipairs(turn and turn.subscription and turn.steps or {}) do
+    if s.name == "Bash" or s.name == "PowerShell" then
+      unproved[session] = nil
+    elseif (s.name == "Edit" or s.name == "Write" or s.name == "MultiEdit") and not s.failed and not PROSE[(maki.fs.ext(s.what) or ""):lower()] then
+      unproved[session] = true
+    end
+  end
+end
+
 -- Called by the side column at the end of a turn, so that it draws the result
 function M.check(session)
   local out = {}
+  inside(session)
   local last = (maki.session.messages({ session = session, last = 1 }) or {})[1]
   if last and last.role == "assistant" then
     local text = {}

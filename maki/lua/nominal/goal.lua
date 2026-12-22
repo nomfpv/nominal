@@ -4,6 +4,8 @@
 -- pause. Esc Esc pauses the goal; /goal r or /go picks it up again. After a restart it starts paused.
 local util = require("nominal.util")
 
+-- claude and agy, behind the subscriptions, have none of maki's tools: there the model writes in its answer what the tools do.
+
 -- session -> { text, request, status = "draft"|"active"|"paused"|"done", rounds, started, summary }
 local goals = {}
 -- session -> { errors, timer, interrupted, reason }: not saved
@@ -58,20 +60,48 @@ local function status(session, extra)
   })
 end
 
+local function by_text(session)
+  local s = maki.session.read({ session = session })
+  local spec = s and s.model or ""
+  return spec:find("^claude%-sub/") ~= nil or spec:find("^antigravity/") ~= nil
+end
+
 local RULES = "Work on your own, without check-in questions. If something fails, find another way that still meets every requirement. "
   .. "The goal is binding as written: never replace it, or part of it, with an alternative, a workaround, a mock or a reduced version, "
   .. "even if that seems easier or just as good. If you become certain that a requirement cannot be met as written, first finish "
   .. "everything that doesn't depend on it, then ask the user with the question tool and record the answer with goal_set. "
   .. "Call goal_done only when every requirement is met AND verified (tests, build, the actual result)."
 
-local function reminder(g)
+local function rules(session)
+  if not by_text(session) then
+    return RULES
+  end
+  return (RULES:gsub("ask the user with the question tool and record the answer with goal_set", function()
+    return "ask the user in your answer and end it with the line GOAL WAITS"
+  end):gsub("Call goal_done only when", function()
+    return "End your answer with a line that starts with GOAL DONE: and a short summary, but only when"
+  end))
+end
+
+local function reminder(g, session)
   return ("[/goal, round %d] You are working towards this goal until it is completely done:\n\n%s\n\n"):format(g.rounds, g.text)
     .. (g.request ~= g.text and ("The user's original request:\n%s\n\n"):format(g.request) or "")
     .. "It is not finished yet. Continue right away with the next useful step. "
-    .. RULES
+    .. rules(session)
 end
 
-local function draft(request)
+local function draft(request, session)
+  if by_text(session) then
+    return "[/goal] The user wants to give you a long-running goal:\n\n"
+      .. request
+      .. "\n\nDon't start working on it yet. First make sure you know exactly what they want:\n"
+      .. "1. Take a quick read-only look at whatever is needed to ask good questions.\n"
+      .. "2. Ask the user in your answer, in the language they wrote in, and end the answer there. Find out what the finished "
+      .. "result should look like, which approach is required, which alternatives are not acceptable, and how to tell that it is "
+      .. "done. Ask only what the request and the project don't already answer.\n"
+      .. "3. When it is clear, end your answer with the full goal in English, with its requirements, what is not acceptable and "
+      .. "when it is done, between a line ```goal and a line ```. That starts the autonomous work."
+  end
   return "[/goal] The user wants to give you a long-running goal:\n\n"
     .. request
     .. "\n\nDon't start working on it yet. First make sure you know exactly what they want:\n"
@@ -92,7 +122,37 @@ local function kick(session)
   g.rounds += 1
   save(session)
   status(session)
-  maki.session.notify(reminder(g), { session = session, wake = true, display = "◎ goal, round " .. g.rounds })
+  maki.session.notify(reminder(g, session), { session = session, wake = true, display = "◎ goal, round " .. g.rounds })
+end
+
+local function finish(session, summary)
+  local g = goals[session]
+  g.status, g.summary = "done", summary
+  save(session)
+  stop_timer(session)
+  status(session)
+end
+
+-- What the model wrote in place of the tools. Returns true if there is nothing more to do now.
+local function read_answer(session, g)
+  local last = (maki.session.messages({ session = session, last = 1 }) or {})[1]
+  local text = "\n"
+  for _, part in ipairs(last and last.role == "assistant" and last.content or {}) do
+    text ..= part.type == "text" and part.text or ""
+  end
+  if g.status == "draft" then
+    local goal = text:match("\n```goal%s*\n(.-)\n%s*```")
+    if goal and util.trim(goal) ~= "" then
+      g.text, g.status, g.started = util.trim(goal), "active", os.time()
+    end
+    return not goal
+  end
+  local summary = text:match("\n[%*%s]*GOAL DONE:%s*([^\n]*)")
+  if summary then
+    finish(session, summary)
+    maki.ui.flash(("Goal finished after %d rounds and %s"):format(g.rounds, util.time(os.time() - g.started)))
+  end
+  return summary ~= nil or text:find("\n[%*%s]*GOAL WAITS") ~= nil
 end
 
 local function settled(session)
@@ -101,6 +161,9 @@ local function settled(session)
   r.reason = nil
   if reason then
     r.turn = false
+  end
+  if g and (g.status == "draft" or g.status == "active") and reason == "finished" and by_text(session) and read_answer(session, g) then
+    return
   end
   if not g or g.status ~= "active" or not reason then
     return
@@ -264,14 +327,10 @@ maki.api.register_tool({
     if not g or g.status == "done" or g.status == "draft" then
       return "There is no active goal."
     end
-    g.status = "done"
-    g.summary = input.summary
-    save(session)
-    stop_timer(session)
-    status(session)
+    finish(session, input.summary)
     return ("Goal finished after %d rounds and %s. Give the user a short final report."):format(
       g.rounds,
-      util.age(os.time() - g.started)
+      util.time(os.time() - g.started)
     )
   end,
 })
@@ -307,7 +366,7 @@ maki.api.register_command({
       run(session).errors = 0
       save(session)
       status(session)
-      local ok, err = maki.session.prompt(draft(text), { session = session })
+      local ok, err = maki.session.prompt(draft(text, session), { session = session })
       if not ok then
         maki.ui.flash(tostring(err))
       end

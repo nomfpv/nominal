@@ -122,6 +122,13 @@ pub struct Job<'a> {
     pub partial: bool,
     /// Just an answer: no tools, nothing saved
     pub plain: bool,
+    /// Stays open for more messages, which go to its stdin (only claude)
+    pub open: bool,
+}
+
+/// One message for a claude that stays open
+pub fn message(text: &str) -> String {
+    json!({"type": "user", "message": {"role": "user", "content": text}}).to_string() + "\n"
 }
 
 /// The command, and what goes to its stdin
@@ -147,6 +154,10 @@ pub fn command(kind: Kind, job: &Job) -> Result<(Command, String)> {
         cmd.args(["-p", "--verbose", "--output-format", "stream-json", "--model", model]);
         if job.partial {
             cmd.arg("--include-partial-messages");
+        }
+        if job.open {
+            cmd.args(["--input-format", "stream-json", "--replay-user-messages"]);
+            input = message(job.prompt);
         }
         if let Some(e) = job.effort {
             cmd.args(["--effort", e]);

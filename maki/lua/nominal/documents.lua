@@ -287,7 +287,7 @@ local function video(url, language, dir)
   local head = "Title: "
     .. tostring(info.title or "?")
     .. field("Channel", type(info.channel) == "string" and info.channel or info.uploader)
-    .. field("Length", type(info.duration) == "number" and util.age(info.duration) or nil)
+    .. field("Length", type(info.duration) == "number" and util.time(info.duration) or nil)
     .. field("Date", info.upload_date)
     .. field("Description", description)
 

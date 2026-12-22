@@ -256,10 +256,12 @@ local function subscription(slug, name, path, default)
       for _, w in ipairs({ { "five_hour", "5 hours" }, { "seven_day", "7 days" } }) do
         local b = body[w[1]]
         if type(b) == "table" and number(b.utilization) then
+          local over = (number(b.resetsAt) or math.huge) < os.time()
           limits[#limits + 1] = {
             label = name .. ", " .. w[2],
-            percentage = math.clamp(math.floor(b.utilization * 100 + 0.5), 0, 100),
-            reset_at = number(b.resetsAt) and os.date("!%Y-%m-%dT%H:%M:%SZ", b.resetsAt) or nil,
+            -- Noted with the last answer: it may have been reset since
+            percentage = over and 0 or math.clamp(math.floor(b.utilization * 100 + 0.5), 0, 100),
+            reset_at = number(b.resetsAt) and not over and os.date("!%Y-%m-%dT%H:%M:%SZ", b.resetsAt) or nil,
           }
         end
       end

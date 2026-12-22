@@ -13,6 +13,7 @@
 - **models help each other**: "let Gemini review this" starts a worker of another provider
 - **easy to read**: your questions stand out, changes are shown line by line, the work in between steps back
 - **easy to take back**: `/diff` shows what changed, `/undo` reverts it message by message
+- **no guessing**: a timer and the tokens for every answer, tool and worker, and for the whole chat
 - **small**: Rust and Lua on top of [maki](https://github.com/tontinton/maki), the first screen is there in about 0.3 s
 
 > [!WARNING]

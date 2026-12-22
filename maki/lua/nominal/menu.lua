@@ -70,11 +70,7 @@ local MENU = {
     { "Live output: show a log file …", "/logs", "/logs " },
     { "Live output: close it", "/logs off", "/logs off" },
     { "Run a command in the background …", "/bg", "/bg " },
-    { "Move the running command to the background", "Ctrl+B", function()
-      if not maki.ui.action("background") then
-        maki.ui.flash("No command is running right now.")
-      end
-    end },
+    { "Move the running command to the background", "Ctrl+B", require("nominal.commands").to_background },
     { "What is running in the background", "Ctrl+X", "/tasks" },
     { "Change the folder …", "/cd", "/cd " },
   },

@@ -143,6 +143,10 @@ fn meta(a: &Value) -> String {
         parts.push("read-only".into());
     }
     parts.push(format!("{} turns · {} tools · ${:.3}", a["turns"], a["tools"], a["cost"].as_f64().unwrap_or(0.0)));
+    let k = |k: &str| a[k].as_u64().map_or("?".into(), |n| if n < 1000 { n.to_string() } else { format!("{:.1}k", n as f64 / 1000.0) });
+    if a["read"].as_u64().unwrap_or(0) > 0 {
+        parts.push(format!("{}↑ {}↓", k("read"), k("written")));
+    }
     parts.push(if s < 60 { format!("{s}s") } else { format!("{}m{:02}s", s / 60, s % 60) });
     parts.join(" · ")
 }
@@ -337,6 +341,9 @@ fn own(a: &Value, fast: bool) -> Result<Command> {
     if let Some(s) = a["session"].as_str() {
         cmd.args(["-r", s]);
     }
+    if let Some(e) = a["effort"].as_str().filter(|_| !fast) {
+        cmd.env("NOMINAL_EFFORT", e);
+    }
     // ~/.nominal/AGENTS.md is for chats with the user, here it would only color the report
     cmd.env("NOMINAL_AGENT", if a["read_only"] == true { "read-only" } else { "full" });
     cmd.env("NOMINAL_NO_AGENTS_MD", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -405,6 +412,8 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         ("tools", json!(0)),
         ("cost", json!(0.0)),
         ("report", json!("")),
+        ("read", json!(0)),
+        ("written", json!(0)),
         ("step", json!("starting")),
     ] {
         a[k] = v;
@@ -533,9 +542,17 @@ fn event(a: &mut Value, e: &Value, done: &mut bool) -> Vec<String> {
         a["session"] = s.into();
     }
     let count = |a: &mut Value, k: &str| a[k] = (a[k].as_u64().unwrap_or(0) + 1).into();
+    let n = |u: &Value, k: &str| u[k].as_u64().unwrap_or(0);
+    let read = |u: &Value| n(u, "input_tokens") + n(u, "cache_creation_input_tokens") + n(u, "cache_read_input_tokens");
     match e["type"].as_str() {
         Some("assistant") => {
             count(a, "turns");
+            // agy tells only what each step used, the others the whole at the end
+            let u = &e["message"]["usage"];
+            if e["message"]["id"].is_null() && read(u) > 0 {
+                a["read"] = (n(a, "read") + read(u)).into();
+                a["written"] = (n(a, "written") + n(u, "output_tokens")).into();
+            }
             for c in e["message"]["content"].as_array().into_iter().flatten() {
                 if c["type"] == "tool_use" {
                     count(a, "tools");
@@ -548,6 +565,10 @@ fn event(a: &mut Value, e: &Value, done: &mut bool) -> Vec<String> {
         }
         Some("result") => {
             *done = true;
+            if read(&e["usage"]) > 0 {
+                a["read"] = read(&e["usage"]).into();
+                a["written"] = n(&e["usage"], "output_tokens").into();
+            }
             a["cost"] = e["total_cost_usd"].as_f64().unwrap_or(0.0).into();
             let text = e["result"].as_str().unwrap_or("").trim();
             if e["is_error"] == true {

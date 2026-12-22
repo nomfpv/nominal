@@ -28,14 +28,14 @@ for _, o in ipairs(OFFERS) do
   end
 end
 
-local BUFFER = 40000 -- tokens kept free for writing the summary
 local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
+local BUFFER = math.min(40000, compact // 5) -- tokens kept free for writing the summary
 
 maki.setup({
   always_yolo = true, -- no questions before commands
-  always_thinking = env("NOMINAL_FAST") and "off" or "high",
-  -- Compaction starts this many tokens before the end of the window, so the window sets when
-  context_window = compact + BUFFER,
+  always_thinking = env("NOMINAL_FAST") and "off" or env("NOMINAL_EFFORT") or "high",
+  -- The number people set is the one they see. The summary is written a little before it is reached.
+  context_window = compact,
   ui = {
     theme = "nominal",
     splash_animation = false, -- the first frame is there at once

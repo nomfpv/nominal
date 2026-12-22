@@ -61,6 +61,21 @@ function M.helper(...)
   return r.stdout
 end
 
+-- How long something took: 0.4s, 12s, 3m 07s, 1h 02m
+function M.time(seconds)
+  if seconds < 9.95 and seconds % 1 ~= 0 then -- a running one counts whole seconds
+    return ("%.1fs"):format(seconds)
+  end
+  seconds = math.floor(seconds + 0.5)
+  if seconds < 60 then
+    return seconds .. "s"
+  elseif seconds < 3600 then
+    return ("%dm %02ds"):format(seconds // 60, seconds % 60)
+  end
+  return ("%dh %02dm"):format(seconds // 3600, seconds % 3600 // 60)
+end
+
+-- How long ago, roughly
 function M.age(seconds)
   seconds = math.floor(seconds)
   if seconds < 60 then

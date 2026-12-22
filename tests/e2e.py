@@ -8,6 +8,7 @@ The tests don't depend on each other and run at the same time, each in its own p
 the processors, at most 8).
 """
 
+import re
 import json
 import os
 import shutil
@@ -488,6 +489,79 @@ def side_column(check):
 
 
 @test
+def times(check):
+    """How long everything takes and what it needs, and commands in the background of an open claude"""
+    global COLS
+    old, COLS = COLS, 178
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        # Titles are asked for without tools
+        turns = lambda: [c for c in cli_calls(box) if "--input-format" in c["args"]]
+        answers = lambda n: m.wait(lambda: m.screen().count("Claude answers") >= n, 15)
+        m.send("do steps")
+        check(m.wait("Claude answers") and m.wait("Done in"), "answered", m.screen())
+        side = lambda: "\n".join(l[118:] for l in m.term.lines())
+        check(m.wait(lambda: re.search(r"Done in \d[\d.]*s  60\.0k\u2191 7\.0k\u2193", side())), "time and tokens of the answer", side())
+        check(m.wait(lambda: re.search(r"\u2713 Bash count sheep +1\.\ds  ~2\.0k", side())), "time and size of a tool", side())
+        check(m.wait(lambda: re.search(r"do steps +\d[\d.]*s", side())), "time next to the question", side())
+        m.send("holdtool")
+        check(m.wait(lambda: re.search(r"\u25b8 Bash sleep long +[1-9]s", side())), "a running tool counts up", side())
+        check(m.wait(lambda: "Ctrl+B" in side(), 9), "and Ctrl+B is offered", side())
+        m.key("\x02", 0.1)
+        check(m.wait("Moved to the background"), "Ctrl+B says what it did", m.screen())
+        check(answers(2) and m.wait(lambda: "In the background" in side()), "the answer goes on and the command is listed", m.screen())
+        check(m.wait("Long sleep is over.", 15), "its end is told without asking", m.screen())
+        calls = turns()
+        check(len(calls) == 2, "and that asks claude for nothing", len(calls))
+        m.send("do steps again")
+        check(answers(3), "the next message works", m.screen())
+        c = turns()[-1]
+        check(c["prompt"].strip() == "do steps again" and c["pid"] == calls[0]["pid"], "in the same claude, with only the new message", c)
+        check(m.wait(lambda: re.search(r"Whole chat \d[\d.]*s  180\.0k\u2191 21\.0k\u2193", side())), "the whole chat is added up", side())
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        COLS = old
+
+
+@test
+def inside_claude(check):
+    """What claude does with its own tools counts like what maki's do: changed files, /undo, /goal"""
+    global COLS
+    old, COLS = COLS, 178
+    box, before = Box({"work/old.py": ""}), b"old = 1\r\n"
+    (box.root / "work/old.py").write_bytes(before)
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("editfile")
+        check(m.wait("Changed files") and "old.py" in m.screen() and "made.py" in m.screen(), "changed files are listed", m.screen())
+        check(m.wait("code changed, nothing run since"), "says that it was not tried", m.screen())
+        time.sleep(1)
+        m.send("/undo")
+        check(m.wait("before which message"), "/undo knows the message", m.screen())
+        m.key("\r", 0.5)
+        check(m.wait(lambda: (box.root / "work/old.py").read_bytes() == before), "/undo restores the file, with its line ends",
+              (box.root / "work/old.py").read_bytes())
+        check(not (box.root / "work/made.py").exists(), "and removes the new one")
+        m.send("/goal build a thing")
+        check(m.wait("What colour?") and m.wait("clarifying goal"), "/goal asks in the answer", m.screen())
+        time.sleep(1)
+        m.send("the colour is red")
+        check(m.wait("goal, round 1", 15), "the goal in the answer starts the work", m.screen())
+        check(m.wait("GOAL DONE", 15), "it goes on by itself until it is done", m.screen())
+        time.sleep(2)
+        rounds = [c for c in cli_calls(box) if "[/goal, round" in c["prompt"] and "--input-format" in c["args"]]
+        check(len(rounds) == 2 and "Build a red thing" in rounds[0]["prompt"], "and then stops", len(rounds))
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        COLS = old
+
+
+@test
 def start(check):
     m = check.maki()
     check(m.ready(), "maki starts", m.screen())
@@ -616,7 +690,7 @@ def last_model(check):
 
 @test
 def compaction(check):
-    size = {"now": 80000}
+    size = {"now": 78000}
     m = check.maki(lambda b: reply("ok%d" % len(b["messages"]), prompt_tokens=size["now"]) if b.get("tools") else reply("Summary."),
                    env={"NOMINAL_COMPACT_K": "100"})
     m.ready()
@@ -628,7 +702,7 @@ def compaction(check):
         m.send(text)
         check(m.wait_chats(1 if text == "one" else 2), "request " + text)
         time.sleep(0.5)
-    check(not summaries(), "80k tokens with a 100k window: no compaction")
+    check(not summaries(), "78k tokens with a 100k window: no compaction")
     size["now"] = 105000
     m.send("three")
     m.wait_chats(3)
@@ -636,7 +710,7 @@ def compaction(check):
     size["now"] = 1000
     m.send("four")
     check(m.wait(lambda: summaries(), 10), "105k tokens: compacts (the models themselves have 1M)", m.screen())
-    check("/140.0k" in m.screen().replace(" ", ""), "the window shown is compact + 40k", m.screen())
+    check("/100.0k" in m.screen().replace(" ", ""), "the window shown is the number that was set", m.screen())
 
 
 @test
@@ -1003,45 +1077,94 @@ for e in ({"type": "assistant", "message": {"content": [{"type": "tool_use", "na
 
 
 # Stand-ins for `claude` and `agy`. Every call is noted in calls.jsonl. What they do depends on a word in the prompt.
-FAKE_CLI = r"""import json, os, sys, time
+FAKE_CLI = r"""import json, os, queue, sys, threading, time
 sys.stdout.reconfigure(encoding="utf-8"); sys.stdin.reconfigure(encoding="utf-8")
 here, args, agy = os.path.dirname(os.path.abspath(__file__)), sys.argv[1:], "agy" in os.path.basename(__file__)
 def out(e): print(json.dumps(e), flush=True)
 def option(name): return args[args.index(name) + 1] if name in args else None
 if agy and args == ["models"]:
     print("Fetching available models...\ngemini-4-neon-low\tNeon\ngemini-4-neon-high\tNeon\ngemini-test-only\tT"); sys.exit()
-prompt = next((a[8:] for a in args if a.startswith("--print=")), "") if agy else sys.stdin.read()
-if prompt.startswith("Read all of the file "):
-    prompt = open(prompt[21:].split(" first. ")[0], encoding="utf-8").read()
 resume = option("--conversation" if agy else "--resume")
-with open(os.path.join(here, "calls.jsonl"), "a", encoding="utf-8") as f:
-    f.write(json.dumps({"agy": agy, "args": args, "prompt": prompt, "cwd": os.getcwd(), "pid": os.getpid(), "resume": resume,
-                        "model": option("--model"), "env": sorted(os.environ), "agent": os.environ.get("NOMINAL_AGENT")}) + "\n")
 session = resume or "%s-%d" % ("agy" if agy else "cla", os.getpid())
+stays, inbox, count = "--input-format" in args, queue.Queue(), 0
 def text(t):
     if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 3, "state": "ACTIVE", "step_type": "agent_response", "text_delta": t}})
     else: out({"type": "stream_event", "session_id": session, "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}})
-if agy: out({"event": "init", "conversation_id": session})
-else: out({"type": "system", "subtype": "init", "session_id": session})
-last = prompt[-300:]
-if "breaks" in last:
-    if agy: out({"event": "result", "result": {"status": "ERROR", "error": "quota is used up"}})
-    else: out({"type": "result", "is_error": True, "result": "limit reached"})
-    sys.exit(1)
-if "slowly" in last:
-    for i in range(200): text("part%d " % i); time.sleep(0.1)
-if "usetool" in last:
-    if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "make it"}}}})
-    else: out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "make it"}}]}})
-answer = "%s answers call %d" % ("Gemini" if agy else "Claude", sum(1 for _ in open(os.path.join(here, "calls.jsonl"), encoding="utf-8")))
-text(answer[:6]); text(answer[6:])
-if agy:
-    out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "agent_response", "usage": {"input_tokens": 10, "output_tokens": 5}}})
-    out({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": answer}})
+def answer(prompt):
+    global count
+    if prompt.startswith("Read all of the file "):
+        prompt = open(prompt[21:].split(" first. ")[0], encoding="utf-8").read()
+    with open(os.path.join(here, "calls.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"agy": agy, "args": args, "prompt": prompt, "cwd": os.getcwd(), "pid": os.getpid(), "resume": session if count else resume,
+                            "model": option("--model"), "env": sorted(os.environ), "agent": os.environ.get("NOMINAL_AGENT")}) + "\n")
+    count += 1
+    if agy: out({"event": "init", "conversation_id": session})
+    else: out({"type": "system", "subtype": "init", "session_id": session})
+    if stays: out({"type": "user", "session_id": session, "isReplay": True, "message": {"role": "user", "content": prompt}})
+    last = prompt[-300:]
+    if "breaks" in last:
+        if agy: out({"event": "result", "result": {"status": "ERROR", "error": "quota is used up"}})
+        else: out({"type": "result", "is_error": True, "result": "limit reached"})
+        os._exit(1)
+    if "slowly" in last:
+        for i in range(200):
+            text("part%d " % i); time.sleep(0.1)
+            if not inbox.empty() and inbox.queue[0]["type"] == "control_request":
+                inbox.get()
+                out({"type": "control_response"})
+                return out({"type": "result", "session_id": session, "is_error": True, "subtype": "error_during_execution"})
+    def use(id, command): out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
+    def used(id, text): out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
+    def background(*names): out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"description": n, "start_time": int(time.time() * 1000)} for n in names]})
+    if "steps" in last:
+        use("s1", "count sheep"); time.sleep(1.2); used("s1", "x" * 8000)
+    if "editfile" in last:
+        for name, new in (("old.py", "new = 2\r\n"), ("made.py", "x")):
+            path = os.path.join(os.getcwd(), name)
+            old = open(path, newline="").read() if os.path.exists(path) else None
+            open(path, "w", newline="").write(new)
+            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": name, "name": "Write", "input": {"file_path": path}}]}})
+            out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": name, "content": "ok"}]},
+                 "tool_use_result": {"type": "create" if old is None else "update", "filePath": path, "structuredPatch": [], "originalFile": old and old.replace("\r\n", "\n")}})
+    if "holdtool" in last:
+        use("h1", "sleep long")
+        while inbox.empty(): time.sleep(0.05)
+        asked = inbox.get()["request"]["subtype"]
+        used("h1", "moved by " + asked); background("sleep long")
+        threading.Timer(4, lambda: inbox.put({"type": "news"})).start()
+    if "usetool" in last:
+        if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "make it"}}}})
+        else: out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "make it"}}]}})
+    says = "%s answers call %d" % ("Gemini" if agy else "Claude", sum(1 for _ in open(os.path.join(here, "calls.jsonl"), encoding="utf-8")))
+    if "[/goal] The user" in prompt: says += ". What colour?"
+    if "colour is red" in last: says += "\n\n```goal\nBuild a red thing\n```"
+    if "[/goal, round 2]" in prompt: says += "\n\nGOAL DONE: it is red"
+    text(says[:6]); text(says[6:])
+    if agy:
+        out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "agent_response", "usage": {"input_tokens": 10, "output_tokens": 5}}})
+        out({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": says}})
+    else:
+        for _ in range(2):  # one for every block, each with the same early count
+            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": says}], "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 5}}})
+        out({"type": "stream_event", "session_id": session, "event": {"type": "message_delta", "delta": {}, "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 7000}}})
+        out({"type": "rate_limit_event", "session_id": session, "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.37, "resetsAt": 1900000000}, "seven_day": {"utilization": 0.12, "resetsAt": 1900000000}}}})
+        out({"type": "result", "session_id": session, "is_error": False, "result": says})
+if stays:
+    def listen():
+        for line in sys.stdin: inbox.put(json.loads(line))
+        inbox.put({"type": "end"})
+    threading.Thread(target=listen, daemon=True).start()
+    while True:
+        m = inbox.get()
+        if m["type"] == "end": break
+        if m["type"] == "news":
+            out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+            out({"type": "system", "subtype": "init", "session_id": session})
+            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": "Long sleep is over."}]}})
+            out({"type": "result", "session_id": session, "is_error": False, "result": "Long sleep is over."})
+        if m["type"] == "user": answer(m["message"]["content"])
 else:
-    out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": answer}], "usage": {"input_tokens": 10, "output_tokens": 5}}})
-    out({"type": "rate_limit_event", "session_id": session, "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.37, "resetsAt": 1900000000}, "seven_day": {"utilization": 0.12, "resetsAt": 1900000000}}}})
-    out({"type": "result", "session_id": session, "is_error": False, "result": answer})
+    answer(next((a[8:] for a in args if a.startswith("--print=")), "") if agy else sys.stdin.read())
 """
 
 
@@ -1086,10 +1209,12 @@ def subscriptions(check):
         check("MARK-CLAUDE" in system and "MARK-AGENTS" not in system and "agent run" in system, "gets CLAUDE.md and the workers", system)
         bad = [n for n in c["env"] if n.startswith(("NOMINAL_", "ANTHROPIC_")) or n == "TZ"]
         check(not bad, "gets nothing of nominal's environment", bad)
-        session = "cla-%d" % c["pid"]
+        session, first = "cla-%d" % c["pid"], c["pid"]
+        check(m.wait("67.0k/400.0k"), "the context is what the last step read and wrote, of the size that was set", m.screen())
         c = turn("second", "Claude answers")
         check(c["resume"] == session and c["prompt"].strip().endswith("second") and "first" not in c["prompt"],
               "the next turn goes on in its session with only the new message", c)
+        check(c["pid"] == first, "the same claude answers, none is started for it")
 
         switch(m, "gemini-4-neon")
         c = turn("third", "Gemini answers")
@@ -1100,15 +1225,21 @@ def subscriptions(check):
         c = turn("fourth", lambda: m.screen().count("Claude answers") >= 1)
         check(c["model"] == "claude-sonnet-5-6" and c["resume"] == session and "third" in c["prompt"] and "first usetool" not in c["prompt"],
               "back at Claude it hears only what it missed", c)
+        check(m.wait(lambda: not alive(first), 10), "the claude with the other model has ended")
 
         n = len(turns())
         m.send("slowly")
         check(m.wait("part5", 20), "text appears as it is written", m.screen())
         pid = turns()[-1]["pid"]
         m.esc_esc()
-        check(len(turns()) == n + 1 and m.wait(lambda: not alive(pid), 10), "Esc Esc ends the program")
+        time.sleep(0.5)
+        c = turn("after the stop", "Claude answers")
+        check(len(turns()) == n + 2 and c["pid"] == pid, "Esc Esc ends the answer, the program goes on", c)
+        check(c["prompt"].strip() == "after the stop", "and gets only the new message", c["prompt"])
         m.send("breaks")
         check(m.wait("limit reached", 15), "its error is shown", m.screen())
+        c = turn("and again", "Claude answers")
+        check(c["pid"] != pid and c["resume"] == session, "a claude that ended is started again in its session", c)
         m.send("/usage")
         check(m.wait("37%", 10), "/usage shows how much of the subscription is used", m.screen())
         m.key(ESC, 0.5)

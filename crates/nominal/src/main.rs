@@ -32,7 +32,7 @@ Set up
   nominal setup             the window for your API keys
   nominal key               the same as text: key set <name>, key remove <name>
   nominal mcp               MCP servers: list, add, add-http, remove
-  nominal compact <k>       summarize long chats after this many thousand tokens (default 400)
+  nominal compact <k>       summarize long chats before they reach this many thousand tokens (default 400)
 
 Look after it
   nominal usage             how much Mistral budget is left

@@ -8,6 +8,7 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 - [Inside nominal](#inside-nominal)
 - [MCP servers](#mcp-servers)
 - [Your own additions](#your-own-additions)
+- [Times and tokens](#times-and-tokens)
 - [Look and movement](#look-and-movement)
 - [Shorter chats (compact)](#shorter-chats-compact)
 - [Workers from other providers](#workers-from-other-providers)
@@ -87,10 +88,14 @@ nominal key remove vibe
 Switch with `Ctrl+L`, also in the middle of a chat: the next model is told what was said before.
 
 Claude and Antigravity subscriptions work only in the provider's own program. So nominal runs `claude` or `agy` behind the
-chat, and shows what they write and do. That means:
+chat, and shows what they write and do. Each chat keeps its `claude` open, so only the first message waits for it to start.
+That means:
 
-- They use their own tools, MCP servers and settings, not nominal's. `/undo`, `/diff` of single edits, `/goal` tools and the
-  live panel know nothing of what they do. Changes in a git repo are in `/diff` as always.
+- They use their own tools, MCP servers and settings, not nominal's. The live panel doesn't show their commands.
+- `/undo` and "Changed files" cover what Claude changes with its edit tools. For Antigravity they don't: use git there.
+- Claude's commands go on in the background after `Ctrl+B`, or when you ask for it, and the chat tells you when one ends.
+  They end when you leave nominal, and when you switch the model, the thinking level or plan mode in that chat.
+  Antigravity's commands can't be moved.
 - They run commands without asking, like everything in nominal.
 - Plan mode is passed on: they then only read.
 - `/usage` shows how much of the Claude limits is used, as of the last answer. Antigravity doesn't tell.
@@ -113,7 +118,7 @@ is used, and the status line shows it as a small bar.
 | `nominal pop [folder]` | new window, default: this folder |
 | `nominal here` | same as `nominal` |
 | `nominal fast` | without thinking: faster, fewer tokens |
-| `nominal claude` | Claude Code with your subscription token. Without a token: nominal with Claude chosen. |
+| `nominal claude` | Claude Code with your subscription token. Without a token: nominal with your Claude key, or without one Claude Code with its own login. |
 | `nominal claude-api` | nominal with Claude chosen, using the API key |
 | `nominal setup` | key window |
 | `nominal key` | keys as text |
@@ -151,7 +156,7 @@ has the action "API keys".
 | `/goal <what>` | work on a goal until it is done (`/goal i` show, `p` pause, `r` resume, `s` stop) |
 | `Alt+V`, `/view [file]` | look at files and images |
 | `Alt+L`, `/logs [file]` | the live output panel on the right |
-| `Alt+B`, `/side` | the column on the right: progress, tokens, your questions, changed files (window of 150 columns or more) |
+| `Alt+B`, `/side` | the column on the right: progress, times, tokens, your questions, changed files (window of 150 columns or more) |
 | `Alt+R` | read the live output in a big window and scroll back |
 | `Ctrl+S` | insert a file into your message |
 | `!command`, `!!command` | run a command yourself; `!!` hides it from the model |
@@ -202,6 +207,13 @@ Background agents do not get these two files.
 
 The other files nominal writes there are replaced by every update.
 
+## Times and tokens
+
+The side column shows how long everything takes and what it needs: the answer, each tool in it, workers, commands in the
+background, each of your questions, and the whole chat. In a smaller window the status line shows the answer's. `↑` is what the
+model read, over all its steps and with what came from the cache, `↓` what it wrote. `~` is an estimate from the size of the
+output. For a worker it is how full its context is.
+
 ## Look and movement
 
 The side column checks every answer: files it names that are not on the disk, and code that was changed with nothing run since.
@@ -216,11 +228,12 @@ Windows. The key window takes `body.ttf` and `head.ttf` from `%LOCALAPPDATA%\nom
 
 ## Shorter chats (compact)
 
-A long chat is summarized when it gets big. The default is 400,000 tokens.
+A long chat is summarized shortly before it reaches this size: 40,000 tokens before, or a fifth with small sizes. The
+default is 400,000 tokens. It is the number the chat shows after "of".
 
 ```
 nominal compact          # show
-nominal compact 200      # summarize after 200k, for new chats
+nominal compact 200      # at most 200k, for new chats
 ```
 
 ## Workers from other providers

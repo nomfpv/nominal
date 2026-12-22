@@ -34,6 +34,7 @@ local function new_log(path, title, max)
     offset = 0,
     state = "waiting",
     changed = os.time(),
+    started = os.time(),
     max = max or MAX_LINES,
   }
 end
@@ -132,13 +133,13 @@ local function draw(p)
   end
   for _, log in ipairs(p.logs) do
     local quiet = os.time() - log.changed
-    local info = log.code and (log.code == 0 and "done" or "error " .. log.code)
+    local info = log.code and (log.code == 0 and "done" or "error " .. log.code) .. " in " .. util.time((log.ended or os.time()) - log.started)
       or log.state == "gone" and "deleted"
-      or log.state == "open" and quiet >= 5 and "quiet " .. util.age(quiet)
-      or ""
+      or log.state == "open" and quiet >= 5 and util.time(os.time() - log.started) .. ", quiet " .. util.age(quiet)
+      or util.time(os.time() - log.started)
     out[#out + 1] = {
       { log.folded and "▸ " or "▾ ", "tool_path" },
-      { util.short(log.title, math.max(inner - 16, 8)), "bold" },
+      { util.short(log.title, math.max(inner - 6 - maki.ui.display_width(info), 8)), "bold" },
       { "  " .. info, log.code and log.code ~= 0 and "tool_error" or "dim" },
     }
     if not log.folded then

@@ -54,6 +54,7 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     cmd.env("NOMINAL_KEYS", ids.join(" "))
         .env("NOMINAL_COMPACT_K", compact_k().to_string())
         .env("NOMINAL_FAST", if mode == Mode::Fast { "1" } else { "" })
+        .env_remove("NOMINAL_EFFORT")
         .env("TZ", TIME_ZONE);
     // For REA (native binaries), if it is installed
     let hopper = "/opt/hopper/bin/Hopper";
@@ -109,6 +110,12 @@ pub fn claude(mut args: Vec<OsString>, api: bool) -> Result<u8> {
     let token = if api { None } else { stored("claude-token") };
     let Some(token) = token else {
         if stored("claude").is_none() {
+            // Without a token it uses its own login, or asks for one
+            if let Some(exe) = sys::which("claude").filter(|_| !api) {
+                let mut cmd = Command::new(exe);
+                clean_env(&mut cmd);
+                return sys::hand_over(cmd.args(args));
+            }
             return Err("no Claude key yet. Add one with: nominal setup".into());
         }
         if !args.iter().any(|a| a == "-m" || a == "--model") {

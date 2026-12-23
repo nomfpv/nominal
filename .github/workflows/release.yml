@@ -22,7 +22,6 @@ jobs:
             name: linux-x86_64
           - os: windows-latest
             name: windows-x86_64
-          # macOS comes back as soon as there is a maki for it (install.rs, MAKI_FILE)
     defaults:
       run:
         shell: bash

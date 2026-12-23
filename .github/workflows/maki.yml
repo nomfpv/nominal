@@ -1,0 +1,100 @@
+# nominal's own maki: the official source at a fixed commit, with everything in patches/.
+# Starts with a tag like maki-0.8.2-1 (version of maki, then our own count). The checksums of the release go into
+# crates/nominal/src/install.rs. It is never the "latest" release: that one is nominal itself, for installs and updates.
+name: maki
+
+on:
+  push:
+    tags: ['maki-*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # v0.8.2
+  MAKI_COMMIT: 095986693ec8ecf634de71795413889d16191aa0
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+          - target: aarch64-apple-darwin
+            os: macos-15
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: maki with our changes
+        run: |
+          git -c core.autocrlf=false init -q maki && cd maki
+          git config core.autocrlf false
+          git fetch -q --depth 1 https://github.com/tontinton/maki "$MAKI_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$MAKI_COMMIT"
+          for p in ../patches/*.patch; do tr -d '\r' < "$p" | git apply -; done
+      # Alpine, as maki's own release does it: the result runs on every Linux
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/maki:/w" -w /w -e CARGO_INCREMENTAL=0 alpine:3.24 sh -c '
+            apk add --no-cache cmake gcc g++ musl-dev make linux-headers curl git ca-certificates pkgconf python3-dev
+            git config --global --add safe.directory /w
+            curl --proto "=https" --tlsv1.2 --retry 5 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target ${{ matrix.target }}
+            . "$HOME/.cargo/env"
+            cargo build --profile release-lto --locked --bin maki --target ${{ matrix.target }}'
+      - name: Build
+        if: runner.os != 'Linux'
+        working-directory: maki
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          cargo +stable build --profile release-lto --locked --bin maki --target ${{ matrix.target }}
+      - name: Pack
+        run: |
+          mkdir -p dist pack
+          cp maki/LICENSE pack/
+          out="maki/target/${{ matrix.target }}/release-lto"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$out/maki.exe" pack/ && (cd pack && 7z a "../dist/maki-${{ matrix.target }}.zip" .)
+          else
+            cp "$out/maki" pack/ && ./pack/maki --version
+            tar -C pack -czf "dist/maki-${{ matrix.target }}.tar.gz" .
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum maki-* | tee sha256sums.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --notes "maki with the changes in patches/, used by nominal. Install nominal instead of this." maki-* sha256sums.txt

@@ -1,0 +1,77 @@
+diff --git a/maki-ui/src/app/tests.rs b/maki-ui/src/app/tests.rs
+index 75f4af4..4c2a5f3 100644
+--- a/maki-ui/src/app/tests.rs
++++ b/maki-ui/src/app/tests.rs
+@@ -3595,14 +3595,22 @@ fn view_reports_the_input_caret_until_an_overlay_takes_the_keyboard() {
+     );
+ }
+ 
+-/// Only the chat input stopped painting its caret, so the terminal cursor
+-/// shows for it and stays parked under anything else that has the keyboard.
++/// A terminal cursor that is hidden and shown again with every frame flickers
++/// while something moves, so the chat input paints its caret like all others.
+ #[test]
+-fn only_the_chat_input_shows_the_terminal_cursor() {
++fn the_chat_input_paints_its_caret() {
+     let mut app = test_app();
+-    assert!(app.shows_terminal_cursor());
+-    app.update(Msg::Key(kb::HELP.to_key_event()));
++    app.input_box.set_input("hi");
++    let (caret, buf) = draw_to_buffer(&mut app);
++    let cell = &buf[caret.expect(CURSOR_ON_INPUT)];
+     assert!(!app.shows_terminal_cursor());
++    assert_eq!(cell.symbol(), "▏", "right after the text");
++    assert_eq!(Some(cell.fg), theme::current().cursor.bg);
++
++    app.input_box.set_input("");
++    let (caret, buf) = draw_to_buffer(&mut app);
++    let cell = &buf[caret.expect(CURSOR_ON_INPUT)];
++    assert!(cell.symbol() == "▏" || Some(cell.bg) == theme::current().cursor.bg, "also on the placeholder");
+ }
+ 
+ const CARET_FLOAT_MARK: &str = "xqcaret";
+diff --git a/maki-ui/src/app/view.rs b/maki-ui/src/app/view.rs
+index 39afda1..3b39452 100644
+--- a/maki-ui/src/app/view.rs
++++ b/maki-ui/src/app/view.rs
+@@ -36,6 +36,8 @@ struct ViewLayout {
+     bottom_takeover: bool,
+ }
+ 
++const CARET_BAR: &str = "▏";
++
+ impl App {
+     fn prompt_open(&self) -> bool {
+         self.pack_review.is_open() || self.permission_prompt.is_open()
+@@ -122,13 +124,27 @@ impl App {
+         });
+         self.register_zones(&layout, overlay_rect);
+         self.apply_selection(frame, render_chat, &thumbs);
+-        self.keyboard_caret(owner, caret, prompt_caret, picker_caret)
++        let position = self.keyboard_caret(owner, caret, prompt_caret, picker_caret);
++        // `present` hides the terminal cursor for every frame. Shown again after
++        // each one it flickers as soon as something moves on the screen.
++        if self.keyboard_owner() == KeyboardOwner::Chat
++            && !self.shows_terminal_cursor()
++            && let Some(cell) = position.and_then(|at| frame.buffer_mut().cell_mut(at))
++        {
++            let style = theme::current().cursor;
++            // After the text a thin bar, on a letter the letter reversed
++            match (cell.symbol(), style.bg) {
++                (" ", Some(color)) => cell.set_symbol(CARET_BAR).set_fg(color),
++                _ => cell.set_style(style),
++            };
++        }
++        position
+     }
+ 
+-    /// Whether the terminal draws the caret. Only the chat input stopped
+-    /// painting its own; every other field still paints one.
++    /// Whether the terminal draws the caret. Only in the chat input, and only
++    /// when a plugin asked for a shape; otherwise every field paints its own.
+     pub(crate) fn shows_terminal_cursor(&self) -> bool {
+-        self.keyboard_owner() == KeyboardOwner::Chat
++        self.keyboard_owner() == KeyboardOwner::Chat && self.cursor_style().is_some()
+     }
+ 
+     /// The shape a plugin set with `maki.ui.set_cursor_shape`, None if no

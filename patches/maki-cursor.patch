@@ -1,8 +1,8 @@
 diff --git a/maki-ui/src/app/tests.rs b/maki-ui/src/app/tests.rs
-index 75f4af4..4c2a5f3 100644
+index 75f4af4..7690832 100644
 --- a/maki-ui/src/app/tests.rs
 +++ b/maki-ui/src/app/tests.rs
-@@ -3595,14 +3595,22 @@ fn view_reports_the_input_caret_until_an_overlay_takes_the_keyboard() {
+@@ -3595,14 +3595,23 @@ fn view_reports_the_input_caret_until_an_overlay_takes_the_keyboard() {
      );
  }
  
@@ -16,17 +16,18 @@ index 75f4af4..4c2a5f3 100644
      let mut app = test_app();
 -    assert!(app.shows_terminal_cursor());
 -    app.update(Msg::Key(kb::HELP.to_key_event()));
-+    app.input_box.set_input("hi");
++    type_text(&mut app, "hi");
 +    let (caret, buf) = draw_to_buffer(&mut app);
 +    let cell = &buf[caret.expect(CURSOR_ON_INPUT)];
      assert!(!app.shows_terminal_cursor());
 +    assert_eq!(cell.symbol(), "▏", "right after the text");
 +    assert_eq!(Some(cell.fg), theme::current().cursor.bg);
 +
-+    app.input_box.set_input("");
++    app.update(Msg::Key(key(KeyCode::Left)));
 +    let (caret, buf) = draw_to_buffer(&mut app);
 +    let cell = &buf[caret.expect(CURSOR_ON_INPUT)];
-+    assert!(cell.symbol() == "▏" || Some(cell.bg) == theme::current().cursor.bg, "also on the placeholder");
++    assert_eq!(cell.symbol(), "i", "the letter stays readable");
++    assert_eq!(Some(cell.bg), theme::current().cursor.bg);
  }
  
  const CARET_FLOAT_MARK: &str = "xqcaret";

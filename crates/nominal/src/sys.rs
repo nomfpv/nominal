@@ -1,4 +1,4 @@
-//! Everything that differs between Windows and Linux, apart from the key store and the desktop scripts.
+//! Everything that differs between Windows, Linux and macOS, apart from the key store and the desktop scripts.
 
 use crate::Result;
 use std::env;
@@ -66,7 +66,7 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Runs a program in this terminal and returns its exit code. On Linux it replaces this process.
+/// Runs a program in this terminal and returns its exit code. On Linux and macOS it replaces this process.
 #[cfg(unix)]
 pub fn hand_over(cmd: &mut Command) -> Result<u8> {
     use std::os::unix::process::CommandExt;
@@ -134,7 +134,7 @@ pub fn press_esc_twice() -> Result<u8> {
     Ok(0)
 }
 
-/// Linux doesn't let programs type into a terminal any more
+/// Linux and macOS don't let programs type into a terminal
 #[cfg(not(windows))]
 pub fn press_esc_twice() -> Result<u8> {
     Err("not possible on this system".into())
@@ -148,7 +148,8 @@ pub fn detach(cmd: &mut Command) -> Result<()> {
     cmd.spawn().map(drop).map_err(|e| format!("could not start {}: {e}", cmd.get_program().to_string_lossy()))
 }
 
-/// The program is ended too when this one is killed. On Windows that goes for everything started from here on.
+/// The program is ended too when this one is killed (on macOS `watch` does that). On Windows that goes for everything
+/// started from here on.
 #[cfg(target_os = "linux")]
 pub fn ends_with_us(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -186,6 +187,18 @@ pub fn ends_with_us(_: &mut Command) {
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn ends_with_us(_: &mut Command) {}
 
+/// macOS can't tie a program to the one that started it, so a small shell waits for our end and then ends its group.
+/// `child` has to lead a process group. On the other systems `ends_with_us` is enough.
+pub fn watch(child: &std::process::Child) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    const WAIT: &str = r#"while kill -0 "$1"; do kill -0 "$2" || exit 0; sleep 1; done; kill -TERM -- "-$2""#;
+    let mut sh = Command::new("/bin/sh");
+    sh.args(["-c", WAIT, "sh", &std::process::id().to_string(), &child.id().to_string()]);
+    let _ = detach(&mut sh);
+}
+
 /// Programs started later don't get this connection too. On Windows they would, and keep it open after we are done with it.
 pub fn keep_to_ourselves(_stream: &std::net::TcpStream) {
     #[cfg(windows)]
@@ -202,7 +215,7 @@ pub fn over_ssh() -> bool {
 }
 
 pub fn has_desktop() -> bool {
-    !over_ssh() && (cfg!(windows) || env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some())
+    !over_ssh() && (cfg!(any(windows, target_os = "macos")) || env::var_os("DISPLAY").is_some() || env::var_os("WAYLAND_DISPLAY").is_some())
 }
 
 pub fn powershell() -> Command {
@@ -228,6 +241,12 @@ pub fn notify(args: &[String]) -> Result<u8> {
         c.env("NOMINAL_TITLE", title).env("NOMINAL_TEXT", message).env("NOMINAL_STAY", if stay { "1" } else { "" });
         c.args(["-Command", include_str!("../../../desktop/notify.ps1")]);
         c
+    } else if cfg!(target_os = "macos") {
+        // The texts are arguments, so nothing in them can be read as code. macOS decides itself how long it stays.
+        let mut c = Command::new("/usr/bin/osascript");
+        c.args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"]);
+        c.args(["--", title, message]);
+        c
     } else {
         let mut c = Command::new("notify-send");
         c.args(["--app-name=nominal", if stay { "--urgency=critical" } else { "--urgency=normal" }, "--", title, message]);
@@ -238,12 +257,23 @@ pub fn notify(args: &[String]) -> Result<u8> {
 }
 
 /// Opening these would run them
-const RUNS: &str = " exe com bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp scr lnk url reg cpl pif jar appimage desktop run sh ";
+const RUNS: &str = " exe com bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp scr lnk url reg cpl pif jar appimage desktop run sh \
+                    app command tool terminal pkg mpkg dmg workflow action prefpane scpt scptd fileloc inetloc webloc mobileconfig ";
+
+/// Would opening this run something? On macOS programs are folders with an ending.
+fn runs(path: &Path, folder: bool, executable: bool) -> bool {
+    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let listed = !ext.is_empty() && RUNS.contains(&format!(" {ext} "));
+    if folder { listed && cfg!(target_os = "macos") } else { listed || executable }
+}
 
 /// `_open <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead.
 pub fn open(args: &[String]) -> Result<u8> {
     let path = Path::new(args.first().ok_or("usage: _open <path>")?);
-    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let mut path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    if cfg!(target_os = "macos") {
+        path = path.canonicalize().unwrap_or(path); // a link to a program has another ending
+    }
     if !has_desktop() {
         return Err("no desktop here (SSH)".into());
     }
@@ -252,10 +282,15 @@ pub fn open(args: &[String]) -> Result<u8> {
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
     #[cfg(not(unix))]
     let executable = false;
-    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    let runs = meta.is_file() && (executable || (!ext.is_empty() && RUNS.contains(&format!(" {ext} "))));
-    let shown = if runs { path.parent().unwrap_or(&path) } else { &path };
-    detach(Command::new(if cfg!(windows) { "explorer.exe" } else { "xdg-open" }).arg(shown))?;
+    let shown = if runs(&path, meta.is_dir(), executable) { path.parent().unwrap_or(&path) } else { &path };
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    detach(Command::new(opener).arg(shown))?;
     Ok(0)
 }
 
@@ -289,4 +324,17 @@ pub fn read_hidden() -> std::io::Result<String> {
     // SAFETY: as above.
     unsafe { SetConsoleMode(h, mode) };
     r.map(|_| line)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    #[test]
+    fn programs_are_not_opened() {
+        let runs = |p, folder, executable| super::runs(Path::new(p), folder, executable);
+        assert!(runs("/x/setup.EXE", false, false) && runs("/x/a.command", false, false) && runs("/x/tool", false, true));
+        assert!(!runs("/x/notes.txt", false, false) && !runs("/x/folder", true, true));
+        assert_eq!(runs("/x/Some.app", true, true), cfg!(target_os = "macos"));
+    }
 }

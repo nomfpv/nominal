@@ -1,5 +1,5 @@
 -- read_document: the text of a PDF, or the description and subtitles of a video, for the model.
--- PDFs go through pdftotext (part of Git for Windows, "poppler" on Linux), videos through yt-dlp if it is installed.
+-- PDFs go through pdftotext (part of Git for Windows, "poppler" elsewhere), videos through yt-dlp if it is installed.
 -- Every program gets its values as separate arguments, never through a shell.
 local util = require("nominal.util")
 local ToolView = require("maki.tool_view")
@@ -16,13 +16,15 @@ local function fail(message)
   return { llm_output = "error: " .. message, is_error = true }
 end
 
-local function install_command(winget, dnf, pacman, apt)
+local function install_command(winget, dnf, pacman, apt, brew)
   if windows then
     return "winget install " .. winget
   elseif maki.fn.executable("dnf") == 1 then
     return "sudo dnf install " .. dnf
   elseif maki.fn.executable("pacman") == 1 then
     return "sudo pacman -S " .. pacman
+  elseif maki.fn.executable("sw_vers") == 1 then -- macOS
+    return "brew install " .. brew
   end
   return "sudo apt install " .. apt
 end
@@ -111,7 +113,7 @@ local function pdf_pages(file, dir)
   if not exe then
     return nil,
       "pdftotext is not installed. Install it with: "
-        .. install_command("Git.Git", "poppler-utils", "poppler", "poppler-utils")
+        .. install_command("Git.Git", "poppler-utils", "poppler", "poppler-utils", "poppler")
   end
   local out = maki.fs.joinpath(dir, "text.txt")
   -- `file` is an absolute path, so it can't be taken for an option
@@ -245,7 +247,7 @@ local function video(url, language, dir)
   if not util.env("NOMINAL_YTDLP") and maki.fn.executable("yt-dlp") ~= 1 then
     return nil,
       "reading videos needs yt-dlp, which is not installed. Install it with: "
-        .. install_command("yt-dlp.yt-dlp", "yt-dlp", "yt-dlp", "yt-dlp")
+        .. install_command("yt-dlp.yt-dlp", "yt-dlp", "yt-dlp", "yt-dlp", "yt-dlp")
         .. " (then start a new terminal)"
   end
   local json = maki.fs.joinpath(dir, "info.json")

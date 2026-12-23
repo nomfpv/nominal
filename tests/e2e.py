@@ -1209,7 +1209,11 @@ def alive(pid):
     if WINDOWS:
         out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], capture_output=True).stdout.decode("utf-8", "replace")
         return str(pid) in out
-    return Path("/proc/%d" % pid).exists()
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 @test

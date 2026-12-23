@@ -33,7 +33,7 @@ nominal="$bin/nominal$exe"
 # Konsole and Windows Terminal are missing here, so doctor's exit code says nothing: look at the lines.
 report="$(MISTRAL_API_KEY_VIBE=not-a-real-key "$nominal" doctor || true)"
 printf '%s\n' "$report"
-plain="$(printf '%s\n' "$report" | sed 's/\x1b\[[0-9;]*m//g')"
+plain="$(printf '%s\n' "$report" | sed $'s/\x1b\\[[0-9;]*m//g')"
 for name in 'miku ' 'settings and plugins' 'API keys' 'setup window' 'git '; do
   if ! grep -qF "✓ $name" <<<"$plain"; then
     echo "doctor: '$name' is not ok" >&2

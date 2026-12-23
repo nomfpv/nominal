@@ -6,7 +6,7 @@ allowed-tools: Bash(nominal-agent:*), Bash(nominal agent:*)
 
 # nominal subagents
 
-`nominal agent` runs one agent until it is done and prints its final report. `nominal-agent` is the same command. The nominal installer puts it on the PATH, on Windows and on Linux. If it is missing, tell the user to run the nominal installer (without the no-desktop option).
+`nominal agent` runs one agent until it is done and prints its final report. `nominal-agent` is the same command. The nominal installer puts it on the PATH, on Windows, Linux and macOS. If it is missing, tell the user to run the nominal installer (without the no-desktop option).
 
 Which agent:
 

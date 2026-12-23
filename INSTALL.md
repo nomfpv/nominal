@@ -21,7 +21,7 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 
 ## Installing
 
-Run `Setup.cmd` (Windows) or `./install.sh` (Linux) in the folder of the unpacked
+Run `Setup.cmd` (Windows) or `./install.sh` (Linux, macOS) in the folder of the unpacked
 [release](https://github.com/nomfpv/nominal/releases/latest) or of the cloned repository. Running it again is safe.
 
 The installer:
@@ -48,15 +48,20 @@ On Linux you install the packages yourself, the installer names what is missing:
 needed for the key window. The installer also adds [uv](https://docs.astral.sh/uv/) with Mistral Vibe, and
 REA if you have `npm`.
 
+On macOS you need the command line tools (`xcode-select --install`). `~/.local/bin` has to be in your PATH, the installer
+says how. The JetBrainsMono Nerd Font is installed, but there is no "Nominal" profile: choose the font in the settings of your
+terminal. After changing the name in maki, the installer signs its copy again (`codesign`, without a certificate), because
+macOS ends programs whose signature is wrong. `nominal pop` opens Terminal, and macOS asks once whether that is allowed.
+
 To read PDFs and videos, nominal uses two more programs:
 
-| Program | Windows | Fedora | CachyOS, Arch | Debian, Ubuntu |
-|---|---|---|---|---|
-| `pdftotext` (PDF) | comes with Git | `sudo dnf install poppler-utils` | `sudo pacman -S poppler` | `sudo apt install poppler-utils` |
-| `yt-dlp` (videos) | `winget install yt-dlp.yt-dlp` | `sudo dnf install yt-dlp` | `sudo pacman -S yt-dlp` | `sudo apt install yt-dlp` |
+| Program | Windows | Fedora | CachyOS, Arch | Debian, Ubuntu | macOS |
+|---|---|---|---|---|---|
+| `pdftotext` (PDF) | comes with Git | `sudo dnf install poppler-utils` | `sudo pacman -S poppler` | `sudo apt install poppler-utils` | `brew install poppler` |
+| `yt-dlp` (videos) | `winget install yt-dlp.yt-dlp` | `sudo dnf install yt-dlp` | `sudo pacman -S yt-dlp` | `sudo apt install yt-dlp` | `brew install yt-dlp` |
 
 **Without a desktop** (a server, SSH): `./install.sh --no-desktop` or `install.ps1 -NoDesktop`.
-This skips profiles, shortcuts and the extra programs. On Linux you still get the `nominal` command in
+This skips profiles, shortcuts and the extra programs. On Linux and macOS you still get the `nominal` command in
 `~/.local/bin`. On Windows nothing is added to PATH: the program is `%LOCALAPPDATA%\nominal\bin\nominal.exe`.
 
 ## Keys and costs
@@ -103,7 +108,7 @@ That means:
 
 With an Anthropic API key (`claude`), Claude runs with nominal's own tools instead. `nominal claude` starts Claude Code itself.
 
-Keys are stored in `%LOCALAPPDATA%\nominal\keys`, encrypted for your Windows account, or on Linux in `~/.config/nominal/env`
+Keys are stored in `%LOCALAPPDATA%\nominal\keys`, encrypted for your Windows account, or on Linux and macOS in `~/.config/nominal/env`
 (a plain text file that only you can read). Keys set as environment variables work too.
 nominal does not pass the model keys on to the commands the model runs.
 
@@ -149,7 +154,7 @@ has the action "API keys".
 | `Tab` | switch between planning and building |
 | `Esc Esc` | stop the answer; when idle: go back to an earlier message |
 | `Alt+G`, `/go [remark]` | continue after a stop |
-| `Alt+S`, `Ctrl+X Ctrl+S` | send now: a running command moves to the background, an answer being written is stopped (on Linux it is not: press `Esc` twice first). Also for a message that already waits |
+| `Alt+S`, `Ctrl+X Ctrl+S` | send now: a running command moves to the background, an answer being written is stopped (on Linux and macOS it is not: press `Esc` twice first). Also for a message that already waits |
 | `Enter` while a command runs | sends, and the command moves to the background |
 | `Ctrl+B` | move the running command to the background |
 | `/bg <command>` | your own command in the background |
@@ -194,7 +199,7 @@ server when the list is first made. On Linux, Hopper is found at `/opt/hopper`.
 
 ## Your own additions
 
-maki's folder is `%APPDATA%\maki` on Windows and `~/.config/maki` on Linux.
+maki's folder is `%APPDATA%\maki` on Windows and `~/.config/maki` on Linux and macOS.
 
 - `lua/user.lua`: your own shortcuts, commands and settings. Installs and updates never touch it.
   [Lua API](https://maki.sh/docs/lua-api/)
@@ -244,7 +249,7 @@ All movement is over in less than half a second and never holds up a key. Set th
 without the logo's entrance.
 
 Another terminal font: change it in the settings of Windows Terminal or Konsole for the profile "Nominal". Installs keep it on
-Windows. The key window takes `body.ttf` and `head.ttf` from `%LOCALAPPDATA%\nominal\fonts` (Linux:
+Windows. The key window takes `body.ttf` and `head.ttf` from `%LOCALAPPDATA%\nominal\fonts` (Linux, macOS:
 `~/.local/share/nominal/fonts`) if they are there.
 
 ## Shorter chats (compact)
@@ -296,7 +301,7 @@ installer, so keep that folder.
 
 Extra programs stay: `uv tool uninstall mistral-vibe`, `npm uninstall -g rea-agents`.
 
-**Linux**
+**Linux, macOS**
 
 ```bash
 rm -rf ~/.local/share/nominal
@@ -333,12 +338,13 @@ Start with `nominal doctor`. It says what is wrong.
 
 | Problem | Solution |
 |---|---|
-| "nominal" is not found | Open a new terminal. Linux: `~/.local/bin` must be in your PATH. |
+| "nominal" is not found | Open a new terminal. Linux, macOS: `~/.local/bin` must be in your PATH. |
 | "no API key yet" | `nominal setup`, or `nominal key set vibe` |
 | The key window does not open | Use `nominal key set <name>`. Errors are in `nominal-setup.log` in your temp folder. |
 | The build fails | `rustup update`, then run the installer again |
 | "miku doesn't start" or "settings differ" | Run the installer again |
-| `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. |
+| `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. macOS: allow your terminal to control Terminal in System Settings, Privacy & Security, Automation. |
+| macOS says a program is damaged or can't be checked | A browser downloaded it. Get it in the terminal instead, see [README.md](README.md#macos) |
 | A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
 | Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile |
 | `Ctrl+B` does nothing in tmux | Press it twice |

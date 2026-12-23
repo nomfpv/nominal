@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/hero-still.webp">
-  <img src="docs/hero.webp" alt="nominal, a coding agent in your terminal, for Windows and Linux" width="100%">
+  <img src="docs/hero.webp" alt="nominal, a coding agent in your terminal, for Windows, Linux and macOS" width="100%">
 </picture>
 
 <h3 align="center">Say what you want. Miku reads your files, changes them and runs the commands.</h3>
@@ -28,8 +28,17 @@ Download it from the [newest release](https://github.com/nomfpv/nominal/releases
 |---|---|
 | **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
 | **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
+| **macOS** | [Apple chip](https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-aarch64.tar.gz) or [Intel](https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-x86_64.tar.gz): get it with the [command below](#macos) |
 
 The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway".
+
+<a id="macos"></a>macOS blocks such programs when a browser downloaded them. In the terminal this doesn't happen:
+
+```bash
+arch=$(uname -m | sed s/arm64/aarch64/)
+curl -fL "https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-$arch.tar.gz" | tar -xz
+./nominal/install.sh
+```
 
 A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
 terminal in your project:
@@ -38,7 +47,7 @@ terminal in your project:
 nominal
 ```
 
-Windows is where it is used every day. The Linux version is new and not tested much yet.
+Windows is where it is used every day. The Linux and macOS versions are new and not tested much yet.
 
 <details>
 <summary><b>build it yourself</b></summary>
@@ -61,6 +70,17 @@ If the build says "link.exe not found", see [INSTALL.md](INSTALL.md#installing).
 ```bash
 # Fedora:         sudo dnf install gcc git curl tar konsole libnotify
 # CachyOS / Arch: sudo pacman -S --needed base-devel git curl tar konsole libnotify
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# open a new terminal, then:
+git clone https://github.com/nomfpv/nominal
+cd nominal
+./install.sh
+```
+
+**macOS**
+
+```bash
+xcode-select --install
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 # open a new terminal, then:
 git clone https://github.com/nomfpv/nominal

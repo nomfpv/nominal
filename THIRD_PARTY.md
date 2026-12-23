@@ -33,6 +33,6 @@ Not part of nominal, with their own licenses and terms.
   have `npm`, and added as an MCP server.
 - **[Mistral Vibe](https://github.com/mistralai/mistral-vibe)**: installed with [uv](https://github.com/astral-sh/uv), which the installer adds.
 - **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** and **pdftotext** (with Git for Windows, or
-  [Poppler](https://poppler.freedesktop.org) on Linux): read videos and PDFs.
+  [Poppler](https://poppler.freedesktop.org) on Linux and macOS): read videos and PDFs.
 - **Claude Code** and the **Antigravity CLI**: used as helpers if you have them.
 - **[Exa](https://exa.ai)**: the web search behind maki's search tool.

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     defaults:
       run:
         shell: bash
@@ -42,8 +42,8 @@ jobs:
       - name: Check the shell scripts
         if: runner.os == 'Linux'
         run: |
-          for f in install.sh desktop/linux.sh; do bash -n "$f"; done
-          shellcheck install.sh desktop/linux.sh
+          for f in install.sh desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
+          shellcheck install.sh desktop/linux.sh desktop/macos.sh
       - name: Check the PowerShell scripts
         if: runner.os == 'Windows'
         shell: powershell
@@ -64,6 +64,9 @@ jobs:
       - name: pdftotext
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: pdftotext (macOS)
+        if: runner.os == 'macOS'
+        run: brew install poppler
       - name: End-to-end tests
         run: |
           python -m pip install --disable-pip-version-check pyte==0.8.2 ${{ runner.os == 'Windows' && 'pywinpty==3.1.2' || '' }}
@@ -99,7 +102,7 @@ jobs:
       - run: cargo build --release --locked
       - name: Check the shell scripts
         run: |
-          for f in install.sh desktop/linux.sh; do bash -n "$f"; done
-          shellcheck install.sh desktop/linux.sh
+          for f in install.sh desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
+          shellcheck install.sh desktop/linux.sh desktop/macos.sh
       - name: Install into an empty home folder and check it
         run: bash .github/workflows/check-install.sh

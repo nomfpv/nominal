@@ -11,8 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 def reply(text="", reasoning="", tools=(), prompt_tokens=1000, completion_tokens=20, status=200, error="", delay=0.0,
-          chunk_delay=0.0, chunks=None):
-    """tools: (name, arguments dict) pairs. chunks: the text in pieces, chunk_delay seconds apart."""
+          chunk_delay=0.0, chunks=None, thoughts=(), tool_delay=0.0):
+    """tools: (name, arguments dict) pairs. chunks: the text in pieces, chunk_delay seconds apart; thoughts: the reasoning
+    the same way. tool_delay: the arguments come in small pieces, this many seconds apart."""
     return locals()
 
 
@@ -89,12 +90,20 @@ class Mock:
                 delta({"role": "assistant", "content": ""})
                 if r["reasoning"]:
                     delta({"reasoning_content": r["reasoning"]})
+                for piece in r["thoughts"]:
+                    delta({"reasoning_content": piece})
+                    time.sleep(r["chunk_delay"])
                 for piece in r["chunks"] or ([r["text"]] if r["text"] else []):
                     delta({"content": piece})
                     time.sleep(r["chunk_delay"])
                 for i, (name, args) in enumerate(r["tools"]):
-                    delta({"tool_calls": [{"index": i, "id": "call%d_%d" % (len(mock.requests), i), "type": "function",
-                                           "function": {"name": name, "arguments": json.dumps(args)}}]})
+                    text, call = json.dumps(args), "call%d_%d" % (len(mock.requests), i)
+                    size = 25 if r["tool_delay"] else len(text)
+                    delta({"tool_calls": [{"index": i, "id": call, "type": "function",
+                                           "function": {"name": name, "arguments": text[:size]}}]})
+                    for at in range(size, len(text), size):
+                        time.sleep(r["tool_delay"])
+                        delta({"tool_calls": [{"index": i, "function": {"arguments": text[at:at + size]}}]})
                 delta({}, "tool_calls" if r["tools"] else "stop")
                 usage = {"prompt_tokens": r["prompt_tokens"], "completion_tokens": r["completion_tokens"]}
                 usage["total_tokens"] = sum(usage.values())

@@ -8,7 +8,7 @@ end
 
 -- No delegating further, nothing that waits for a human
 local NEVER = {}
-for name in ("task ask_agent question goal_set goal_done live_log notify_user"):gmatch("%S+") do
+for name in ("task workers question goal_set goal_done live_log notify_user"):gmatch("%S+") do
   NEVER[name] = true
 end
 local READS = {}

@@ -52,6 +52,6 @@ function M.mix(from, to, t)
 end
 
 -- The theme's colours, for what is between two of them
-M.COLORS = { ground = "#191919", line = "#4a4a4a", dim = "#a0a0a0", text = "#e2e2e2", bright = "#ffffff", accent = "#ff8a47", green = "#a6d189", red = "#ff7b7b" }
+M.COLORS = { ground = "#0e0e10", line = "#3a3a43", faint = "#8e8e9a", dim = "#b9b9c4", text = "#e9e9ee", bright = "#ffffff", accent = "#a4bcff", teal = "#7be0cf", green = "#86d6a5", red = "#f0909a" }
 
 return M

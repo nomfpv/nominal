@@ -1,42 +1,50 @@
--- The strip above the input: one line for everything that is going on, with its state in words for as long as it lasts. Running,
--- in the background, waiting, stopping, a goal, plan mode, workers: what it is, what it is doing, how long, and the key for it.
--- A line stays the same line when its state changes, so you see a command go to the background or end.
--- The movement says something too: light runs through what works right now, what is in the background only breathes, and what
--- waits stands still. Without anything going on there is no strip and nothing runs.
+-- The live line above the input: what the answer does right now, with what, how long, how many steps and tokens, and how to
+-- stop it. What goes on beside it (background, a waiting message, a goal, plan mode, the task it is at) has a line above that.
+-- The line between it and the input carries the light: from blue to teal, moving while something works.
+-- Above all that is the board of the workers (workers.lua) while there are any. Without anything going on there is no strip.
 local util = require("nominal.util")
 local motion = require("nominal.motion")
 local meter = require("nominal.meter")
+local shader = require("nominal.shader")
+local workers = require("nominal.workers")
 local C = motion.COLORS
 
 local MAX = 6 -- lines
-local FAST, SLOW = 50, 250 -- ms between frames: while something runs, and with only calm lines
-local CHANGE = 420 -- ms for a change of state
-local SHOW = 350 -- a tool that is done sooner gets no line: they would only flicker
+local FAST, SLOW = 40, 250 -- ms between frames: while something runs, and with only calm lines
+local SHOW = 350 -- a tool that is done sooner is not named: the word would only flicker
 local STAY = { done = 1400, failed = 5000, stopped = 2600, told = 2600 } -- how long an ended line stays
-local BLUE, YELLOW, VIOLET = "#8cbcf5", "#e5c890", "#ca9ee6"
+local BLUE, YELLOW = C.accent, "#e8cfa0"
 
+-- The word for it, its colour, and whether light runs through the word
 local STATES = {
-  working = { "working", C.accent, "spin", sweep = true },
-  running = { "running", C.accent, "spin", sweep = true },
-  worker = { "worker", VIOLET, "spin", sweep = true },
-  background = { "in the background", BLUE, "↗", breathe = true },
-  waiting = { "waiting", YELLOW, "●" },
-  stopping = { "stopping", C.red, "spin", sweep = true },
-  shortening = { "summarizing", VIOLET, "spin", sweep = true },
-  goal = { "goal", C.green, "◆", breathe = true },
-  paused = { "goal paused", YELLOW, "◆" },
-  plan = { "plan mode", BLUE, "○" },
-  done = { "done", C.green, "✓", ended = true },
-  failed = { "failed", C.red, "✗", ended = true },
-  stopped = { "stopped", C.red, "✗", ended = true },
-  told = { "now", C.green, "▸", ended = true },
+  working = { "Working", C.teal, sweep = true },
+  asking = { "Waiting for the model", C.teal, sweep = true },
+  thinking = { "Thinking", C.teal, sweep = true },
+  writing = { "Writing", C.teal, sweep = true },
+  preparing = { "Preparing", C.teal, sweep = true },
+  running = { "Running", C.teal, sweep = true },
+  checking = { "Checking", C.teal, sweep = true },
+  stopping = { "Stopping", C.red, sweep = true },
+  shortening = { "Summarizing", C.teal, sweep = true },
+  background = { "In the background", BLUE },
+  waiting = { "Waiting", YELLOW },
+  tasks = { "Now", BLUE },
+  goal = { "Goal", BLUE },
+  paused = { "Goal paused", YELLOW },
+  plan = { "Plan mode", BLUE },
+  done = { "Done", C.green, ended = true },
+  failed = { "Failed", C.red, ended = true },
+  stopped = { "Stopped", C.red, ended = true },
+  told = { "Now", C.green, ended = true },
 }
-local SPIN = { "▘", "▝", "▗", "▖" }
-local TAG = 18 -- cells for the state
+local LINGER = 9000 -- ms the board stays after the last worker has ended
+
+local BOARD = { workers = true, Task = true, Agent = true, task = true } -- tools that the board shows
 
 local M = {}
-local still = util.env("NOMINAL_STILL") ~= nil
+local still = not shader.on()
 local win, buf, owner, height
+local clicks = {} -- line of the board -> which worker
 local shrink_at
 local ticking = false
 local strips = {} -- session -> { lines, slow }
@@ -51,6 +59,39 @@ local function strip(session)
 end
 
 -- ---- What is going on
+
+-- What the answer does right now, in words: the state, and with what
+local PHASES = { waiting = "asking", thinking = "thinking", writing = "writing", preparing = "preparing" }
+local function doing(session, turn, now)
+  if turn.checking then
+    return "checking", "the changes"
+  end
+  local running = {}
+  for _, r in pairs(turn.running) do
+    if now - r.at > SHOW and not BOARD[r.name] then
+      running[#running + 1] = r
+    end
+  end
+  if #running > 0 then
+    table.sort(running, function(a, b)
+      return a.at < b.at
+    end)
+    local r = running[1]
+    local shell = meter.SHELLS[r.name]
+    local text = shell and (r.what or "") or util.trim(r.name .. " " .. (r.what or ""))
+    return "running", text .. (#running > 1 and ("  and %d more"):format(#running - 1) or ""),
+      shell and turn.subscription ~= "antigravity" and { "Ctrl+B", "background" } or nil
+  end
+  local phase = meter.phase(session)
+  if not PHASES[phase] then
+    return "working", ""
+  end
+  local text = turn.doing or ""
+  if phase == "preparing" and (turn.lines or 0) > 1 then
+    text ..= ("  %d lines"):format(turn.lines)
+  end
+  return PHASES[phase], text
+end
 
 -- Every source gives { key, state, text, at, info, hint }
 local function collect(session, s, now)
@@ -74,55 +115,62 @@ local function collect(session, s, now)
     add({ key = "goal", state = goal.state, text = goal.text, info = goal.info, hint = goal.hint })
   end
   local turn = m.now
+  local todo, finished = meter.todo(session)
+  if turn and #todo > 0 and not meter.column(session) and finished < #todo then
+    local text = ""
+    for _, t in ipairs(todo) do
+      if t.state == "in_progress" then
+        text = t.text
+        break
+      end
+    end
+    add({ key = "tasks", state = "tasks", text = text, info = ("%d of %d"):format(finished, #todo) })
+  end
   if s.shortening then
     add({ key = "shortening", state = "shortening", text = "the older part of this chat, to make room", at = s.shortening })
   end
-  if turn then
-    local stopping = commands.stopping(session)
-    add({
-      key = "turn",
-      state = stopping and "stopping" or "working",
-      text = stopping and "the answer, then your message is sent" or turn.text ~= "" and turn.text or "on the answer",
-      at = turn.at,
-      info = meter.tokens(turn.up, turn.down),
-      hint = not stopping and { "Esc Esc", "stop" } or nil,
-    })
-    local running = {}
-    for id, r in pairs(turn.running) do
-      if now - r.at > SHOW or s.lines[id] then
-        running[#running + 1] = { key = id, state = "running", text = util.trim(r.name .. " " .. (r.what or "")), at = r.at }
-        if meter.SHELLS[r.name] and turn.subscription ~= "antigravity" then
-          running[#running].hint = { "Ctrl+B", "background" }
-        end
-      end
-    end
-    table.sort(running, function(a, b)
-      return a.at < b.at
-    end)
-    for _, r in ipairs(running) do
-      add(r)
-    end
-  end
-  for _, a in ipairs(meter.workers(session)) do
-    if not a.ended then
-      add({ key = a.id, state = "worker", text = a.name, at = a.at, info = a.tokens and meter.count(a.tokens) .. " tokens" })
-    end
-  end
   for _, b in ipairs(meter.behind(session)) do
-    add({ key = b.id, state = "background", text = b.name, at = b.at, hint = not b.inside and { "Ctrl+X", "tasks" } or nil })
+    local shown = BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
+    _ = not shown and add({ key = b.id, state = "background", text = b.name, at = b.at, hint = not b.inside and { "Ctrl+X", "tasks" } or nil })
+  end
+  if turn and (turn.steer or 0) > 0 then
+    add({
+      key = "steer",
+      state = "waiting",
+      text = (turn.steer == 1 and "your message goes" or turn.steer .. " messages go") .. " along with the next step",
+      hint = next(turn.running) and { "Alt+S", "now" } or nil,
+    })
   end
   if (s.queue or 0) > 0 and turn then
     add({
       key = "queue",
       state = "waiting",
-      text = s.queue == 1 and "your message, until the answer is done" or s.queue .. " messages, until the answer is done",
-      hint = { "Alt+S", "send now" },
+      text = (s.queue == 1 and "your message" or s.queue .. " messages")
+        .. (turn.subscription == "antigravity" and ", until the answer is done" or s.queue == 1 and " goes along with the next step" or " go along with the next step"),
+      hint = (turn.subscription == "antigravity" or next(turn.running)) and { "Alt+S", "now" } or nil,
     })
   end
   for _, n in ipairs(s.notes) do
     add(n)
   end
   s.notes = {}
+  -- What the answer does stands last, right above the input
+  if turn then
+    local stopping = commands.stopping(session)
+    local state, text, hint = doing(session, turn, now)
+    local tokens = (turn.down or 0) > 0 and meter.count(turn.down) .. " tokens" or ""
+    local n = #turn.steps
+    add({
+      key = "turn",
+      state = stopping and "stopping" or state,
+      text = stopping and "your message is sent then" or text,
+      at = turn.at,
+      steps = n > 0 and n .. (n == 1 and " step" or " steps") or "",
+      tokens = tokens,
+      hint = not stopping and { "Esc Esc", "stop" } or nil,
+      also = not stopping and hint or nil,
+    })
+  end
   return out
 end
 
@@ -134,22 +182,24 @@ local function follow(session, s, now)
     local line = s.lines[new.key]
     if not line then
       s.count = (s.count or 0) + 1
-      line = { born = now, nr = s.count, changed = now }
+      line = { nr = new.key == "turn" and math.huge or s.count, changed = now }
       s.lines[new.key] = line
     elseif line.state ~= new.state then
-      line.from, line.changed = line.state, now
+      line.changed = now
     end
     line.state, line.text, line.at, line.info, line.hint = new.state, new.text, new.at, new.info, new.hint
+    line.steps, line.tokens, line.also = new.steps, new.tokens, new.also
     line.took = nil
   end
   for key, line in pairs(s.lines) do
     local ends = STATES[line.state].ended
     if not present[key] and not ends then
-      local result = meter.result(session, key)
+      -- The chat itself tells how the answer ended
+      local result = key ~= "turn" and meter.result(session, key) or nil
       if result == "soon" then -- it may be on its way to the background
         present[key] = true
       elseif result then
-        line.from, line.changed, line.hint = line.state, now, nil
+        line.changed, line.hint, line.also = now, nil, nil
         line.state = result.state
         line.took = result.s
       else
@@ -171,57 +221,19 @@ end
 
 -- ---- Drawing
 
--- The old word turns into the new one from left to right, its colour with it
-local function tag(line, now)
-  local to = STATES[line.state]
-  local t = still and 1 or math.clamp((now - line.changed) / CHANGE, 0, 1)
-  local from = line.from and STATES[line.from] or nil
-  if t >= 1 or not from then
-    return { { ("%-" .. TAG .. "s"):format(to[1]), { fg = to[2], bold = true } } }
+-- Light runs through the word of what works right now
+local function word(state, now)
+  if still or not state.sweep then
+    return { { state[1], { fg = state[2], bold = true } } }
   end
-  local edge = math.floor(motion.out(t) * TAG)
-  local a, b = ("%-" .. TAG .. "s"):format(to[1]), ("%-" .. TAG .. "s"):format(from[1])
-  return {
-    { a:sub(1, edge), { fg = motion.mix(C.bright, to[2], t), bold = true } },
-    { edge < TAG and "▌" or "", { fg = C.bright } },
-    { b:sub(edge + 2), { fg = from[2] } },
-  }
-end
-
-local function body(line, text, now)
-  local state = STATES[line.state]
-  local since = now - line.changed
-  if still then
-    return { { text, state.ended and "dim" or "foreground" } }
-  end
-  -- A result runs through the line once, then the line steps back. A move to the background does the same in its colour.
-  local wave = (state.ended or line.from) and since < CHANGE
-  if not wave and not state.sweep then
-    local base = state.ended and C.dim or C.text
-    if state.breathe then
-      base = motion.mix(C.dim, C.text, 0.5 + 0.5 * math.sin(now / 900))
-    end
-    return { { text, { fg = base } } }
-  end
-  local spans, x, cells = {}, 0, math.max(utf8.len(text) or #text, 1)
-  local edge = wave and motion.out(since / CHANGE) * (cells + 12) or (now % 2200) / 2200 * (cells + 40) - 6
+  local spans, edge, x = {}, (now % 2400) / 2400 * (#state[1] + 18) - 4, 0
   local last, run
-  for _, code in utf8.codes(text) do
-    local color
-    if wave then
-      local behind = edge - x
-      color = behind <= 0 and C.text or motion.mix(state[2], state.ended and C.dim or C.text, behind / 12)
-    else
-      -- A white head with a tail in the colour of the state
-      local behind = edge - x
-      color = behind < 0 and motion.mix(C.bright, C.dim, -behind / 2)
-        or behind < 3 and motion.mix(C.bright, state[2], behind / 3)
-        or motion.mix(state[2], C.dim, (behind - 3) / 11)
-    end
+  for char in state[1]:gmatch(".") do
+    local color = motion.mix(C.bright, state[2], math.clamp(math.abs(edge - x) / 4, 0, 1))
     if color == last then
-      run[1] ..= utf8.char(code)
+      run[1] ..= char
     else
-      run = { utf8.char(code), { fg = color } }
+      run = { char, { fg = color, bold = true } }
       spans[#spans + 1], last = run, color
     end
     x += 1
@@ -229,45 +241,93 @@ local function body(line, text, now)
   return spans
 end
 
-local function draw(lines, width, now)
-  local out = {}
+local ICE, TEAL, LINE = { 164, 188, 255 }, { 123, 224, 207 }, { 58, 58, 67 }
+-- The line above the input: blue to teal to nothing, and light that runs along it while something works
+local function beam(width, now, works)
+  local line, last, run = {}, nil, nil
+  local head = works and not still and (now % 2600) / 2600 * (width + 30) or nil
+  for x = 0, width - 1 do
+    local u = x / width
+    local fade = math.max(0, u * 1.5 - 0.5)
+    local lit = head and math.max(0, 1 - math.abs(head - x) / 14) or 0
+    local rgb = {}
+    for i = 1, 3 do
+      local c = ICE[i] + (TEAL[i] - ICE[i]) * math.min(u * 1.8, 1)
+      c = works and c + (LINE[i] - c) * fade * (1 - lit) or LINE[i]
+      rgb[i] = math.floor((c + (255 - c) * lit * 0.55) / 4 + 0.5) * 4
+    end
+    local color = ("#%02x%02x%02x"):format(math.min(rgb[1], 255), math.min(rgb[2], 255), math.min(rgb[3], 255))
+    if color == last then
+      run[1] ..= "─"
+    else
+      run = { "─", { fg = color } }
+      line[#line + 1], last = run, color
+    end
+  end
+  return line
+end
+
+-- Where the chat and the input begin and end, in a window of this width. The same steps as in maki
+local function margins(cols)
+  if cols > 100 then
+    return 3, 4
+  elseif cols > 84 then
+    return 1, 2
+  end
+  return 0, 0
+end
+
+local function draw(lines, cols, now, board)
+  local out = { "" }
+  table.move(board, 1, #board, 2, out)
+  local left, right = margins(cols)
+  local width, pad = cols - left - right, (" "):rep(left)
   local shown = #lines > MAX and MAX - 1 or #lines
-  for i = 1, shown do
+  if shown < #lines then
+    out[#out + 1] = { { pad .. ("and %d more"):format(#lines - shown), "dim" } }
+  end
+  local works = false
+  for i = #lines - shown + 1, #lines do
     local line = lines[i]
     local state = STATES[line.state]
-    local mark = state[3]
-    if mark == "spin" then
-      mark = still and "▸" or SPIN[math.floor(now / 110) % #SPIN + 1]
-    end
-    -- A new line comes in from the left
-    local slide = still and 0 or math.floor((1 - motion.out(math.clamp((now - line.born) / 260, 0, 1))) * 8)
+    works = works or state.sweep
     local time = line.took and util.time(line.took) or line.at and util.time(math.max(now - line.at, 0) // 1000) or ""
-    local right = {}
-    if (line.info or "") ~= "" and width > 80 then
-      right[#right + 1] = { line.info .. "  ", "dim" }
+    local ends = {}
+    local function put(text, cells, style)
+      if text and text ~= "" then
+        ends[#ends + 1] = { ("   %" .. cells .. "s"):format(text), style }
+      end
     end
-    right[#right + 1] = { ("%7s"):format(time), { fg = line.took and state[2] or C.text } }
+    put(line.info, 0, "dim")
+    put(time, 3, line.key == "turn" and "foreground" or "dim")
     if width > 70 then
-      local key, does = table.unpack(line.hint or { "", "" })
-      right[#right + 1] = { "  " .. key .. " ", "keybind_key" }
-      right[#right + 1] = { does .. (" "):rep(math.max(18 - #key - #does, 0)), "dim" }
+      put(line.steps, 0, "dim")
+      put(line.tokens, 0, "dim")
     end
-    local used = 0
-    for _, r in ipairs(right) do
+    for _, h in ipairs({ line.also or false, line.hint or false }) do
+      if h and (h == line.hint or width > 96) then
+        ends[#ends + 1] = { "   " .. h[1], "foreground" }
+        ends[#ends + 1] = { " " .. h[2], "dim" }
+      end
+    end
+    local used = maki.ui.display_width(state[1]) + 2
+    for _, r in ipairs(ends) do
       used += maki.ui.display_width(r[1])
     end
-    local room = math.max(width - used - TAG - 6 - slide, 4)
-    local text = util.short(line.text, room - 1)
-    local spans = { { (" "):rep(1 + slide) }, { mark .. " ", { fg = state[2], bold = true } } }
-    table.move(tag(line, now), 1, 3, #spans + 1, spans)
-    table.move(body(line, text, now), 1, room, #spans + 1, spans)
-    spans[#spans + 1] = { (" "):rep(math.max(room - maki.ui.display_width(text), 1)) }
-    table.move(right, 1, #right, #spans + 1, spans)
-    out[i] = spans
+    local room = math.max(width - used, 0)
+    local text = room > 3 and util.short(line.text, room) or ""
+    local spans = { { pad } }
+    for _, w in ipairs(word(state, now)) do
+      spans[#spans + 1] = w
+    end
+    spans[#spans + 1] = { "  " .. text .. (" "):rep(room - maki.ui.display_width(text)), state.ended and "dim" or "foreground" }
+    table.move(ends, 1, #ends, #spans + 1, spans)
+    out[#out + 1] = spans
   end
-  if shown < #lines then
-    out[#out + 1] = { { ("   and %d more"):format(#lines - shown), "dim" } }
-  end
+  local last = { { pad } }
+  local light = beam(width, now, works)
+  table.move(light, 1, #light, 2, last)
+  out[#out + 1] = last
   return out
 end
 
@@ -287,6 +347,21 @@ local function place(session, rows, now)
     buf = maki.ui.buf()
     win = maki.ui.open_win(buf, { split = "panel", height = rows, border = "none", focus = false, session = session })
     owner, height = session, rows
+    local this = win
+    maki.async.spawn(function() -- a click on a worker opens it in the main window
+      while true do
+        local ev = this:recv()
+        if not ev or ev.type == "close" then
+          return
+        end
+        local id = ev.type == "click" and clicks[ev.row - 1] and clicks[ev.row - 1](ev.col)
+        if id then
+          maki.async.spawn(function()
+            require("nominal.inside").open(session, id)
+          end)
+        end
+      end
+    end)
   elseif rows > height then
     win:set_config({ height = rows })
     height, shrink_at = rows, nil
@@ -309,25 +384,34 @@ local function wake()
   maki.async.spawn(function()
     local ok, err = pcall(function()
       while true do
+        still = not shader.on()
         local session, size = maki.session.current(), maki.ui.terminal_size()
         if not session or not size or size.rows < 16 then
           return close()
         end
         local now = motion.clock()
         local lines = follow(session, strip(session), now)
-        if #lines == 0 then
-          return close()
-        end
-        place(session, math.min(#lines, MAX), now)
         -- The windows on the right take their part of the width
         local side = require("nominal.live").width(session) or meter.column(session) or 0
-        buf:set_lines(draw(lines, size.cols - side, now))
-        local fast = shrink_at ~= nil
+        local group = workers.wave(session)
+        local n = workers.count(group)
+        local board, who = {}, {}
+        local open = require("nominal.inside").shown(session)
+        if n.works > 0 or n.all > 0 and (open or now - n.to < LINGER) then
+          board, who = workers.board(group, size.cols - side, now, math.clamp((size.rows - 12) // 2, 3, 14), margins(size.cols - side), open)
+        end
+        if #lines == 0 and #board == 0 then
+          return close()
+        end
+        place(session, math.min(#lines, MAX) + 2 + #board, now)
+        clicks = who
+        buf:set_lines(draw(lines, size.cols - side, now, board))
+        local fast = shrink_at ~= nil or n.works > 0 and not shader.gpu()
         for _, l in ipairs(lines) do
           local st = STATES[l.state]
-          fast = fast or st.sweep or now - l.changed < CHANGE or now - l.born < 300
+          fast = fast or st.sweep
         end
-        maki.async.sleep(still and 500 or fast and FAST or SLOW)
+        maki.async.sleep(still and 500 or fast and FAST or n.works > 0 and 90 or SLOW)
       end
     end)
     ticking = false
@@ -338,6 +422,10 @@ local function wake()
   end)
 end
 M.wake = wake
+-- How many rows it takes
+function M.height(session)
+  return win and owner == session and height or 0
+end
 
 -- Something that has just happened, for a moment
 function M.tell(session, key, text)

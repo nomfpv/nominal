@@ -39,8 +39,9 @@ maki.setup({
   ui = {
     theme = "nominal",
     splash_animation = false, -- the first frame is there at once
+    typewriter_ms_per_char = 1, -- text is shown as fast as it comes, but still flows
     notifications = "notify",
-    thinking_lines = 1, -- the answer matters more; a click opens all of it
+    thinking_lines = 0, -- one quiet line, a click opens all of it. While it thinks, the strip tells the last thought
     tool_output_lines = { write = 30, bash = 5 }, -- edits are there to be read
   },
   agent = {
@@ -52,17 +53,19 @@ maki.setup({
   provider = { default_model = default, allowed_models = allowed },
   plugins = {
     bash = { background_on_timeout = true }, -- long commands go on in the background instead of being killed
-    task = { allow_model = true }, -- subagents on any model from /model
+    task = { allow_model = true, max_concurrent = 100000 }, -- subagents on any model from /model
   },
 })
 
 require("nominal.providers").setup(keys)
 require("nominal.budget")
+require("nominal.bar")
 require("nominal.commands").setup(keys)
 require("nominal.goal")
 require("nominal.agents").setup()
 require("nominal.live")
 require("nominal.view")
+require("nominal.clicks")
 require("nominal.changes")
 require("nominal.documents")
 require("nominal.menu")
@@ -70,6 +73,9 @@ require("nominal.guard")
 require("nominal.start")
 require("nominal.side")
 require("nominal.stage")
+require("nominal.overview")
+require("nominal.speed")
+require("nominal.project")
 
 local user = maki.fs.joinpath(maki.env.config_dir(), "lua", "user.lua")
 local ok, err = true, nil

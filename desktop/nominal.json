@@ -8,7 +8,7 @@
       "icon": "{{DIR}}\\nominal.png",
       "tabTitle": "Nominal",
       "suppressApplicationTitle": true,
-      "tabColor": "#191919",
+      "tabColor": "#0e0e10",
       "colorScheme": "Nominal",
       "font": {
         "face": "JetBrainsMono Nerd Font",
@@ -21,7 +21,7 @@
       },
       "padding": "28, 20, 20, 14",
       "cursorShape": "bar",
-      "cursorColor": "#FF8A47",
+      "cursorColor": "#A4BCFF",
       "opacity": 100,
       "useAcrylic": false,
       "intenseTextStyle": "all",
@@ -29,32 +29,32 @@
       "scrollbarState": "hidden",
       "closeOnExit": "graceful",
       "bellStyle": "taskbar",
-      "experimental.pixelShaderPath": ""
+      "experimental.pixelShaderPath": "{{GLOW}}"
     }
   ],
   "schemes": [
     {
       "name": "Nominal",
-      "black": "#191919",
-      "red": "#ff7b7b",
-      "green": "#a6d189",
-      "yellow": "#ecc27e",
-      "blue": "#8cbcf5",
-      "purple": "#d3a6e8",
-      "cyan": "#7fd4c1",
-      "white": "#c4c4c4",
-      "brightBlack": "#7c7c7c",
-      "brightRed": "#ff9b9b",
-      "brightGreen": "#bfe3a6",
-      "brightYellow": "#f5d6a0",
-      "brightBlue": "#abcff9",
-      "brightPurple": "#e2c1f1",
-      "brightCyan": "#a0e3d4",
+      "black": "#0e0e10",
+      "red": "#f0909a",
+      "green": "#86d6a5",
+      "yellow": "#e8cfa0",
+      "blue": "#a4bcff",
+      "purple": "#c9b3f5",
+      "cyan": "#7be0cf",
+      "white": "#b9b9c4",
+      "brightBlack": "#8e8e9a",
+      "brightRed": "#ffb0b8",
+      "brightGreen": "#a9e6c1",
+      "brightYellow": "#f5e2bf",
+      "brightBlue": "#c3d2ff",
+      "brightPurple": "#dccbff",
+      "brightCyan": "#a5f0e3",
       "brightWhite": "#ffffff",
-      "background": "#191919",
-      "foreground": "#e2e2e2",
-      "cursorColor": "#ff8a47",
-      "selectionBackground": "#5a4030"
+      "background": "#0e0e10",
+      "foreground": "#e9e9ee",
+      "cursorColor": "#a4bcff",
+      "selectionBackground": "#34406a"
     }
   ]
 }

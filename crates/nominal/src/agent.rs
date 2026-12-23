@@ -1,7 +1,8 @@
 //! `nominal agent`: runs an agent without a window for another one: nominal itself (Mistral, DeepSeek, ...), Claude or Gemini.
 //! Claude Code, Antigravity and nominal all use this command, so each can give work to the others.
 //! State per agent in ~/.nominal/agents: <id>.json, its steps in <id>.log. While it runs it holds a lock on <id>.lock, so a
-//! crashed one is never mistaken for a running one. `stop` leaves a <id>.stop file, which works the same on every system.
+//! crashed one is never mistaken for a running one. An agent of a chat (NOMINAL_CHAT) also leaves its id in chat-<chat>, which is
+//! where the chat finds its workers. Each one is a process of its own, so there is no limit to how many run. `stop` leaves a <id>.stop file, which works the same on every system.
 
 use crate::ask::{argument, one_line};
 use crate::cli::{self, Job, Kind, kill};
@@ -25,7 +26,7 @@ nominal agent show <id>              steps so far and the report
 nominal agent stop <id>              stop a running agent";
 
 /// No delegating further (Claude -> nominal -> Claude -> ...), nothing that waits for a human
-const NEVER: &str = "task,ask_agent,question,goal_set,goal_done,live_log,notify_user";
+const NEVER: &str = "task,workers,question,goal_set,goal_done,live_log,notify_user";
 const WRITES: &str = ",bash,write,edit,multiedit,edit_lines,insert_lines,code_execution,memory";
 
 struct Store(PathBuf);
@@ -46,11 +47,16 @@ impl Store {
         let id = a["id"].as_str().unwrap_or_default();
         let _ = crate::install::write(&self.file(id, "json"), format!("{a:#}").as_bytes());
     }
+    /// So the chat that wanted it can show it
+    fn belongs(&self, id: &str, chat: &str) {
+        let dir = self.0.join(format!("chat-{chat}"));
+        let _ = fs::create_dir_all(&dir).and_then(|()| fs::write(dir.join(id), ""));
+    }
     fn running(&self, id: &str) -> bool {
         File::open(self.file(id, "lock")).is_ok_and(|f| f.try_lock_shared().is_err())
     }
     fn load(&self, id: &str) -> Result<Value> {
-        if id.len() != 7 || !id.starts_with('n') || !id[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !is_id(id) {
             return Err(format!("not an agent id: {id}"));
         }
         let text = fs::read(self.file(id, "json")).map_err(|_| format!("no agent {id}"))?;
@@ -60,6 +66,10 @@ impl Store {
         }
         Ok(a)
     }
+}
+
+fn is_id(id: &str) -> bool {
+    id.len() == 7 && id.starts_with('n') && id[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub fn run(args: &[String]) -> Result<u8> {
@@ -255,6 +265,8 @@ fn brief(a: &Value) -> String {
 #[derive(Default)]
 struct Options<'a> {
     name: Option<&'a str>,
+    id: Option<&'a str>,
+    task_file: Option<&'a str>,
     cwd: Option<&'a str>,
     resume: Option<&'a str>,
     agent: Option<&'a str>,
@@ -274,6 +286,9 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
         let mut next = || it.next().ok_or(format!("{a} needs a value"));
         match a {
             "--name" => o.name = Some(next()?),
+            // Used by nominal's own window
+            "--id" => o.id = Some(next()?).filter(|i| is_id(i)),
+            "--task-file" => o.task_file = Some(next()?),
             "--cwd" => o.cwd = Some(next()?),
             "--agent" => o.agent = Some(next()?),
             "--model" => o.model = Some(next()?),
@@ -346,6 +361,7 @@ fn own(a: &Value, fast: bool) -> Result<Command> {
     }
     // ~/.nominal/AGENTS.md is for chats with the user, here it would only color the report
     cmd.env("NOMINAL_AGENT", if a["read_only"] == true { "read-only" } else { "full" });
+    cmd.env_remove("NOMINAL_CHAT");
     cmd.env("NOMINAL_NO_AGENTS_MD", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -359,6 +375,9 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     }
     let o = options(args)?;
     let mut task = o.task.join(" ");
+    if let Some(f) = o.task_file {
+        task = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+    }
     if task.is_empty() && !std::io::stdin().is_terminal() {
         std::io::stdin().read_to_string(&mut task).map_err(|e| e.to_string())?;
     }
@@ -381,7 +400,8 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         let mut seed = [0u8; 8];
         // Every RandomState has its own random seed
         seed.copy_from_slice(&std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), now()).to_le_bytes());
-        json!({"id": format!("n{:02x}{:02x}{:02x}", seed[0], seed[1], seed[2]), "cwd": cwd.to_string_lossy(), "read_only": o.read_only, "agent": o.agent})
+        let id = o.id.map_or_else(|| format!("n{:02x}{:02x}{:02x}", seed[0], seed[1], seed[2]), str::to_owned);
+        json!({"id": id, "cwd": cwd.to_string_lossy(), "read_only": o.read_only, "agent": o.agent})
     };
     let id = a["id"].as_str().unwrap_or_default().to_owned();
     let lock = OpenOptions::new().create(true).truncate(false).write(true).open(store.file(&id, "lock")).map_err(|e| e.to_string())?;
@@ -414,6 +434,7 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         ("report", json!("")),
         ("read", json!(0)),
         ("written", json!(0)),
+        ("context", json!(0)),
         ("step", json!("starting")),
     ] {
         a[k] = v;
@@ -444,7 +465,13 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     let mut log = OpenOptions::new().create(true).append(true).open(store.file(&id, "log")).map_err(|e| e.to_string())?;
     let mut child = cmd.spawn().map_err(|e| format!("could not start the agent: {e}"))?;
     sys::watch(&child);
+    a["seen"] = now().into();
     store.save(&a);
+    let chat: String = std::env::var("NOMINAL_CHAT").unwrap_or_default();
+    if !chat.is_empty() && chat.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        store.belongs(&id, &chat);
+        sys::step_back(&child);
+    }
     println!("agent {id} started in {}", cwd.display());
 
     if let Some(mut stdin) = child.stdin.take() {
@@ -477,6 +504,11 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     let mut done = false;
     let mut reader = cli::Reader::default();
     loop {
+        // A sign of life for those who can't look at the lock
+        if now() - a["seen"].as_u64().unwrap_or(0) > 4000 {
+            a["seen"] = now().into();
+            store.save(&a);
+        }
         match events.recv_timeout(Duration::from_millis(500)) {
             Ok(e) => {
                 let events = reader.read(kind.unwrap_or(Kind::Claude), e);
@@ -553,6 +585,10 @@ fn event(a: &mut Value, e: &Value, done: &mut bool) -> Vec<String> {
             if e["message"]["id"].is_null() && read(u) > 0 {
                 a["read"] = (n(a, "read") + read(u)).into();
                 a["written"] = (n(a, "written") + n(u, "output_tokens")).into();
+            }
+            // How full its context is: known while it works, for all of them
+            if read(u) > 0 {
+                a["context"] = (read(u) + n(u, "output_tokens")).into();
             }
             for c in e["message"]["content"].as_array().into_iter().flatten() {
                 if c["type"] == "tool_use" {

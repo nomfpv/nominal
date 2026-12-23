@@ -1,4 +1,4 @@
-min_maki_version = "0.8.1"
+min_maki_version = "0.8.2"
 providers = ["mistral-vibe", "mistral-api", "freepi", "claude-sub", "antigravity"]
 
 [permissions]

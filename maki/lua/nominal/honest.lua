@@ -26,7 +26,7 @@ maki.api.register_prompt_hint({
 -- Files the text names in `code marks` that are not there. Only what is clearly a path: a folder and an ending.
 function M.missing(text)
   local out, seen = {}, {}
-  text = text:gsub("```.-```", "") -- examples
+  text = ("\n" .. text):gsub("```.-```", ""):gsub("\n▸ [^\n]*", "") -- examples, and the tools claude used
   for name in text:gmatch("`([^`\n]+)`") do
     local path = name:gsub(":%d[%d:%-]*$", "")
     local clear = path:find("[/\\]") and path:find("[%w_%-]%.%a%w?%w?%w?%w?$") and not path:find("[%s*?<>|{}$\"'()%[%]=,;]")
@@ -87,7 +87,8 @@ function M.check(session)
       end
     end
   end
-  if unproved[session] then
+  local turn = meter.chat(session).last
+  if unproved[session] and not (turn and (turn.checked or ""):find("passed$")) then
     out[#out + 1] = "code changed, nothing run since"
     unproved[session] = nil -- said once
   end

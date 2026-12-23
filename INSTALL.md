@@ -9,6 +9,8 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 - [MCP servers](#mcp-servers)
 - [Your own additions](#your-own-additions)
 - [What is going on](#what-is-going-on)
+- [Workers](#workers)
+- [Quicker and better answers](#quicker-and-better-answers)
 - [Times and tokens](#times-and-tokens)
 - [Look and movement](#look-and-movement)
 - [Shorter chats (compact)](#shorter-chats-compact)
@@ -27,7 +29,7 @@ Run `Setup.cmd` (Windows) or `./install.sh` (Linux, macOS) in the folder of the 
 The installer:
 
 1. takes the programs of the release. In a cloned repository it builds them with Rust, or downloads the newest release if there is no Rust,
-2. downloads maki 0.8.1, checks its checksum and changes the name it shows to "miku" (folders keep the name maki),
+2. downloads its own build of maki 0.8.2, checks its checksum and changes the name it shows to "miku" (folders keep the name maki),
 3. writes nominal's settings into maki's folder (your own `init.lua` is kept as `init.lua.before-nominal`),
 4. sets up the terminal profile, the commands and the shortcuts,
 5. opens the key window if you have no key yet.
@@ -119,10 +121,10 @@ is used, and the status line shows it as a small bar.
 
 | Command | What it does |
 |---|---|
-| `nominal`, `ds` or `miku` | start in this terminal |
+| `nominal`, `ds` or `miku` | start in this folder. On Windows it opens as a Nominal tab (from another terminal: a window), because only that profile has the graphics. With `nominal glow off` it stays in this terminal. |
 | `nominal <folder>` | new window in that folder |
 | `nominal pop [folder]` | new window, default: this folder |
-| `nominal here` | same as `nominal` |
+| `nominal here` | start in this terminal, with simpler pictures if it is not the Nominal profile |
 | `nominal fast` | without thinking: faster, fewer tokens |
 | `nominal claude` | Claude Code with your subscription token. Without a token: nominal with your Claude key, or without one Claude Code with its own login. |
 | `nominal claude-api` | nominal with Claude chosen, using the API key |
@@ -132,7 +134,7 @@ is used, and the status line shows it as a small bar.
 | `nominal compact [k]` | show or set when long chats are summarized |
 | `nominal usage` | Mistral budget |
 | `nominal doctor` | check the installation |
-| `nominal update` | get the newest version |
+| `nominal update` | get the newest version. `nominal update off`: don't look for it by itself, `on`: do |
 | `nominal agent` | agents of any provider in the background |
 
 The same program also answers to `nominal-here`, `nominal-fast`, `nominal-usage`, `nominal-mcp`,
@@ -154,26 +156,42 @@ has the action "API keys".
 | `Tab` | switch between planning and building |
 | `Esc Esc` | stop the answer; when idle: go back to an earlier message |
 | `Alt+G`, `/go [remark]` | continue after a stop |
-| `Alt+S`, `Ctrl+X Ctrl+S` | send now: a running command moves to the background, an answer being written is stopped (on Linux and macOS it is not: press `Esc` twice first). Also for a message that already waits |
-| `Enter` while a command runs | sends, and the command moves to the background |
+| `Alt+S`, `Ctrl+X Ctrl+S` | send now: a running command moves to the background, so the model gets your message at once. Nothing is interrupted. Only Gemini with the Antigravity subscription hears nothing until its whole answer is done, so there the answer is stopped (on Linux and macOS it is not: press `Esc` twice first). Also for a message that already waits |
+| `Enter` while it works | your message goes along: the model gets it after the step it is at, nothing is interrupted (with the Antigravity subscription it waits for the end of the answer). With DeepSeek, Mistral, GLM and API keys a running command moves to the background for that |
 | `Ctrl+B` | move the running command to the background |
 | `/bg <command>` | your own command in the background |
 | `Ctrl+X`, `/tasks` | what runs in the background (`Ctrl+S` there stops one) |
 | `/goal <what>` | work on a goal until it is done (`/goal i` show, `p` pause, `r` resume, `s` stop) |
 | `Alt+V`, `/view [file]` | look at files and images |
+| `Alt+W`, `/workers` | look inside the workers: steps, reports, stop |
 | `Alt+L`, `/logs [file]` | the live output panel on the right |
-| `Alt+B`, `/side` | the column on the right: progress, times, tokens, your questions, changed files (window of 150 columns or more) |
+| `Alt+B`, `/side` | the column on the right, in turn: plan, changes and workers / everything (speed, times, tokens, limits, git, your questions) / hidden (window of 116 columns or more) |
+| `/speed` | how fast your models really are here, the fastest first. Enter switches to one |
+| `/effects` | light and movement: `on`, `off`, or `glow` for the pictures by the graphics card |
 | `Alt+R` | read the live output in a big window and scroll back |
 | `Ctrl+S` | insert a file into your message |
 | `!command`, `!!command` | run a command yourself; `!!` hides it from the model |
 | `/new`, `/clear` | new chat |
-| `/diff` | what changed in the files |
+| `/diff` | what changed in the files, with line numbers and the changed words marked. `Tab` next file, `e` opens it |
+| `Alt+Up`, `Alt+Down` | to your question before or after, then back to the end |
 | `/undo` | take back the model's file changes, message by message |
 | `Ctrl+P`, `/sessions`, `/resume` | earlier chats |
 | `/compact` | summarize this chat now |
 | `/mcp`, `/memory`, `/theme`, `/btw` | MCP servers, memory, colors, a side question |
 | `Ctrl+H`, `/help` | all shortcuts |
 | `/exit`, `/quit` | quit |
+
+These can be clicked:
+
+| Click on | What happens |
+|---|---|
+| a picture's name in the chat | it opens in your picture app. A picture an answer names is also shown below it: sharp in Windows Terminal 1.22 or newer, kitty, Ghostty, iTerm2 and others that draw pictures, elsewhere in coarse blocks |
+| a file's name, also like `src/shop.py:42` | the file opens at that line |
+| `copy` on a block of code | the code is in the clipboard |
+| the line below an answer (`✓ 19s · 2 files +4 -1`) | all changes |
+| a changed file, a question or "Git" in the column on the right | its changes, its place in the chat, all changes |
+| a worker, on the board above the input, in the chat or in the column on the right | it opens in place of the chat, `Esc` or "Main chat" goes back |
+| your question at the top edge, `↓ 39 lines` at the bottom | to the question, to the end |
 
 The model can also search the web, read web pages, PDFs and video subtitles, keep a todo list, ask you questions, start subagents
 on any of your models, send you a desktop notification, and ask Claude Code or Antigravity (`agy`) for help
@@ -219,12 +237,15 @@ Above the input there is a line for everything that is going on, for as long as 
 
 | It says | That is |
 |---|---|
-| `working` | the answer being written |
+| `waiting for model` | the model was asked and has not begun yet |
+| `thinking` | what it thinks, or how much |
+| `preparing` | it writes a step: which file, and how many lines so far |
+| `writing` | it writes to you |
+| `working` | the answer as a whole, while a tool runs |
 | `running` | a command or tool in it |
 | `in the background` | a command that goes on while you chat |
-| `worker` | a subagent |
-| `waiting` | messages you sent, until the answer is done |
-| `stopping` | the answer is stopped, then your message goes out |
+| `waiting` | messages you sent: they go along with the next step, or wait until the answer is done |
+| `stopping` | the answer is stopped, then your message goes out (Antigravity only) |
 | `summarizing` | a long chat is made shorter |
 | `goal`, `goal paused` | `/goal` and its round |
 | `plan mode` | the model only reads and plans |
@@ -233,20 +254,89 @@ Above the input there is a line for everything that is going on, for as long as 
 A command that changes its state keeps its line: the word changes in place. Light runs through what works right now, what is in
 the background breathes slowly, what waits stands still.
 
+## Workers
+
+A worker is an agent of its own with its own tools. Ask for them: "let 3 workers review this", "one worker for each file, 20 of
+them". On its own a model starts at most 4 at a time; if you ask for more, as many run as you ask for. What is left is the limit
+of your provider and the memory of your computer (every worker is a program of its own).
+
+From the moment they start there is a board above the input: how many are done, and for each one its state, its model, what it
+does right now, its tools, tokens and time. With many workers each one gets a small tile, those that work first. It is the same
+for workers of every provider, for those that Claude or Gemini start themselves, and for Claude's own subagents.
+
+**Click a worker** and it opens where the chat was: its task, what it says, every step as it happens, its report. `Tab` and
+`Shift+Tab` go to the next one, `Esc` or a click on "Main chat" goes back. The main chat works on in the meantime.
+
+`Alt+W` or `/workers` shows all of them at once: left all workers of the chat, right the chosen one with its task, every step as it happens,
+and its report or what went wrong.
+
+| Key there | Does |
+|---|---|
+| `↑` `↓` | choose a worker |
+| `PgUp` `PgDn` | scroll what it did |
+| `Tab` | all, working, failed, done |
+| `Enter` | open this one in place of the chat |
+| `x`, `X` twice | stop this one, stop all |
+| `Esc` | close |
+
+You can go on chatting while they work: send a message, or press `Ctrl+B`, and they go on in the background. Their reports arrive
+on their own. In plan mode workers only read too. Subagents of Claude itself stop together with its answer.
+
+## Quicker and better answers
+
+Three things happen by themselves, with every model, on your own computer and without a second model:
+
+- **A head start.** The first message of a chat takes along a short map of the project and the places in the code it seems to be
+  about, so the model doesn't have to look for them step by step. Files with secrets (`.env`, keys) are left out, and so is
+  everything when you start in your home folder.
+- **A check of its own work.** When the model changed code and is about to finish, the fitting check runs: `cargo check`, `tsc` of
+  the project, `node --check`, `ruff` or Python's own syntax check, `go vet`, `bash -n`, JSON and TOML, and short tests that it ran
+  here before. If something is broken, the model gets the errors and repairs them, at most twice for each message. If all is well,
+  the model isn't asked again and it costs nothing.
+- **Remembered commands.** Which build and test commands work in a project, and how long they take, is kept in
+  `~/.nominal/learned` for the next chat.
+
+The map and the errors are part of the chat, so they count as normal tokens. `NOMINAL_PROJECT=off` as an environment variable
+turns all three off.
+
 ## Times and tokens
 
 The side column shows how long everything takes and what it needs: the answer, each tool in it, workers, each of
 your questions, and the whole chat. In a smaller window the status line shows the answer's. `↑` is what the
 model read, over all its steps and with what came from the cache, `↓` what it wrote. `~` is an estimate from the size of the
-output. For a worker it is how full its context is.
+output. For a worker that still works it is how full its context is, then all it used.
+
+**Speed** is measured with every answer on your own connection, in tokens a second, and `/speed` compares your models with it.
+With a Claude or Antigravity subscription it counts only the time in which text comes. With API keys the wait for the first
+word is in it too, so the number is lower.
+
+A Claude subscription answers sooner: its program starts when you begin to type, so it is ready when you press Enter. It is sent
+nothing before that and costs no tokens. If no message comes, it is closed after ten minutes.
 
 ## Look and movement
 
 The side column checks every answer: files it names that are not on the disk, and code that was changed with nothing run since.
 In a smaller window the same note appears for a moment in the status line.
 
-All movement is over in less than half a second and never holds up a key. Set the variable `NOMINAL_STILL` to `1` to start
-without the logo's entrance.
+The light on the start screen, in the side column and above the input is calculated live. Its colors say what goes on:
+
+| Light | Meaning |
+|---|---|
+| dim blue | waiting for the model |
+| ice blue into teal | thinking |
+| bright ice blue, faster with more tokens a second | writing |
+| teal, with sparks | a tool runs |
+| green | done |
+| red | failed or stopped |
+
+It runs next to everything else and never holds up a key, an answer or a command. A slow computer gets fewer frames. When nothing
+goes on it stands still, on the start screen after a minute without a key. `/effects off` turns it off for good, the variable
+`NOMINAL_STILL=1` for one start.
+
+In the Nominal profile of Windows Terminal the graphics card draws all this at full resolution: a mosaic behind a logo of liquid
+silver, a card with light on its border, a beam above the input. Text is never touched. As with every moving shader, Windows
+Terminal then redraws its window all the time. That costs a good graphics card next to nothing, a laptop some battery.
+`nominal glow off` turns it off, then the same places are drawn with characters, as in every other terminal.
 
 Another terminal font: change it in the settings of Windows Terminal or Konsole for the profile "Nominal". Installs keep it on
 Windows. The key window takes `body.ttf` and `head.ttf` from `%LOCALAPPDATA%\nominal\fonts` (Linux, macOS:
@@ -265,6 +355,7 @@ nominal compact 200      # at most 200k, for new chats
 ## Workers from other providers
 
 Every model can give work to the other providers. Just ask for it: "let Gemini review this", "start two Claude workers".
+How you see them: [Workers](#workers).
 This works in nominal with every model, and in Claude Code and Antigravity themselves, for which the installer adds a small
 plugin. A worker can't start workers. By hand:
 
@@ -282,6 +373,10 @@ nominal agent stop <id>
 `--read-only` leaves only tools that read: no file changes, no commands, no MCP servers.
 
 ## Update
+
+nominal looks for a new version on GitHub once a day, in the background. Installed from a release, it checks the checksum and
+installs it for the next start. Installed from a cloned repository, it only tells you, so nothing touches your work there.
+`nominal update off` ends this. By hand it is:
 
 ```
 nominal update
@@ -321,6 +416,8 @@ The plugins: `claude plugin uninstall nominal@nominal` and `agy plugin uninstall
 
 - The time zone inside nominal is set to China (`Asia/Shanghai`), so commits it makes do not show your real one.
 - Your prompts, and the files the model reads, go to the provider of the model you use.
+- With the first message of a chat goes a list of the project's files and a few matching lines of code
+  (see [Quicker and better answers](#quicker-and-better-answers)).
 - Web search terms go to [Exa](https://exa.ai). PDFs and videos are fetched from their own sites by your computer.
 - maki's telemetry is off unless you turn it on (the `MAKI_ENABLE_TELEMETRY` variable).
 - maki may ask GitHub at start whether there is a newer maki. nominal stays on its own tested version.

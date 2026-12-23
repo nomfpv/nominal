@@ -1,9 +1,10 @@
--- How long everything takes and how many tokens it needs: each answer, each tool, each subagent and the whole chat. The side
--- column shows it, and the status bar where the window is too narrow for the column.
+-- How long everything takes and how many tokens it needs: each answer, each tool, each subagent and the whole chat. The live
+-- line above the input and the details on the right side show it.
 -- Tokens: ↑ is all the model read, over every step and with what came from the cache, ↓ is what it wrote.
 local util = require("nominal.util")
 local motion = require("nominal.motion")
 local changes = require("nominal.changes")
+local info = require("nominal.info")
 local M = {}
 
 M.SHELLS = { bash = true, Bash = true, PowerShell = true }
@@ -31,6 +32,7 @@ local function bridge_file(session, what)
   local name = session:gsub("[^%w%-]", ""):sub(1, 80)
   return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "bridge", what .. "-" .. name)
 end
+M.bridge_file = bridge_file
 local function bridge(session)
   return util.read_json(bridge_file(session, "spent") .. ".json") or {}
 end
@@ -49,6 +51,11 @@ local function spent(session, subscription)
   return (u.input_tokens or 0) + (u.cache_read_input_tokens or 0) + (u.cache_creation_input_tokens or 0), u.output_tokens or 0
 end
 
+-- Messages that claude has got but not taken yet
+function M.steer(session)
+  return bridge(session).steer or 0
+end
+
 -- What claude runs in the background, as the bridge last saw it
 local function inside(c, b)
   local before = c.inside
@@ -57,8 +64,12 @@ local function inside(c, b)
     local id = t.id or "inside-" .. i
     c.inside[id] = { id = id, name = t.what or t.name or "command", at = t.at or motion.clock(), inside = true }
   end
+  -- Workers are done and claude reads what they found, without a new message
+  if b.own == 1 then
+    c.inside.own = before.own or { id = "own", name = "Claude reads the results", at = motion.clock(), inside = true }
+  end
   for id, t in pairs(before) do
-    if not c.inside[id] then
+    if not c.inside[id] and id ~= "own" then
       local how = (b.ended or {})[id]
       c.results[id] = { state = how == "failed" and "failed" or how == "stopped" and "stopped" or "done", s = (motion.clock() - t.at) / 1000 }
     end
@@ -105,12 +116,22 @@ function M.job(session, id, name, state)
 end
 
 local function update(session, now)
+  if not now.up0 then
+    return -- it has just begun
+  end
   local up, down, b = spent(session, now.subscription)
   now.up, now.down = math.max(up - now.up0, 0), math.max(down - now.down0, 0)
   if b and (b.started or 0) >= now.at - 1000 then -- else it hasn't begun yet
     local c = M.chat(session)
     now.running, now.steps, now.context = {}, b.steps or {}, b.context
+    local pace = b.pace or {}
+    -- tonumber: what isn't known yet is null, and that isn't nil here
+    now.steer = b.steer or 0
+    now.doing, now.lines = pace.doing or "", tonumber(pace.lines) or 0
+    now.phase, now.rate, now.first, now.measured = pace.phase, tonumber(pace.rate), tonumber(pace.first), pace.measured
+    now.down += pace.writing or 0 -- of the step going on, the real number follows
     inside(c, b)
+    c.todo = b.todo or {}
     for _, s in ipairs(now.steps) do
       if s.id then
         c.results[s.id] = { state = s.failed and "failed" or "done", s = s.ms / 1000 }
@@ -149,6 +170,29 @@ function M.sum(t)
   return util.trim(util.time(t.s or 0) .. "  " .. M.tokens(t.up, t.down))
 end
 
+-- What the answer does right now, for the lights: a state of the shader, and tokens a second
+function M.phase(session)
+  local now = M.chat(session).now
+  if not now then
+    return nil
+  elseif next(now.running) then
+    return "tool", now.rate
+  elseif now.subscription then
+    return now.phase ~= "tool" and now.phase or "waiting", now.rate
+  end
+  local known = info.speed(now.model)
+  return now.phase or "waiting", now.rate or known and known.rate
+end
+
+-- The list of what is to do, with how many are done
+function M.todo(session)
+  local list, done = M.chat(session).todo or {}, 0
+  for _, t in ipairs(list) do
+    done += t.state == "completed" and 1 or 0
+  end
+  return list, done
+end
+
 -- The whole chat: only the time in which it worked
 function M.total(session)
   local all = { s = 0, up = 0, down = 0 }
@@ -158,40 +202,35 @@ function M.total(session)
   return all
 end
 
--- ---- The status bar
-
-local function segment(session, text)
-  if M.column(session) or not text then
-    maki.ui.status_segment({ id = "time", session = session, remove = true })
-  else
-    maki.ui.status_segment({ id = "time", session = session, text = text })
-  end
-end
-
+M.update = update
 local function watch(session, now)
   maki.async.spawn(function()
     local c = M.chat(session)
     while c.now == now do
       update(session, now)
       now.s = (motion.clock() - now.at) / 1000
-      segment(session, nil) -- the strip above the input has it while it runs
-      maki.async.sleep(now.subscription and 400 or 1000)
+      maki.async.sleep(now.subscription and 120 or 1000)
     end
   end)
 end
 
 -- After an answer claude stays open and may still run commands in the background. When one ends it says so by itself, and
 -- the chat is woken up to show that. The bridge answers this message, it costs nothing.
+local QUIET = 600 -- seconds without anything in the background. It only reads a small file, so it may well take long.
 local function stay(session)
   maki.async.spawn(function()
     local c = M.chat(session)
     local last, quiet = c.last, 0
-    while c.last == last and chats[session] == c and quiet < 30 do
+    while c.last == last and chats[session] == c and quiet < QUIET do
       local b = bridge(session)
       inside(c, b)
-      quiet = not next(c.inside) and quiet + 1 or 0
+      local works = next(c.inside) ~= nil
+      for _, w in pairs(b.workers or {}) do
+        works = works or not tonumber(w.ended)
+      end
+      quiet = works and 0 or quiet + 1
       if b.news == 1 and util.status(session) == "idle" then
-        maki.session.notify("A command in the background has ended.", { session = session, wake = true, display = "▸ a background command ended" })
+        maki.session.notify("A command in the background has ended.", { session = session, wake = true, display = "▸ news from the background" })
         break
       end
       maki.async.sleep(1000)
@@ -227,13 +266,21 @@ local function on(events, fn)
 end
 
 on("TurnStart", function(session, c, data)
+  -- First of all the turn is there: while this asks for the model, the first tool may start already
+  local now = { at = motion.clock(), s = 0, up = 0, down = 0, steps = {}, running = {}, tools = 0, text = util.short(data.text, 120) }
+  now.model, now.asked, now.tokens, now.seconds = "", now.at, 0, 0
+  c.now, c.last, c.agents = now, nil, {}
+  c.results.turn = nil
+  for id in pairs(c.calls) do
+    if c.results[id] then
+      c.calls[id] = nil
+    end
+  end
   local model = maki.session.read({ session = session })
   local spec = model and model.model or ""
-  local now = { at = motion.clock(), s = 0, up = 0, down = 0, steps = {}, running = {}, tools = 0, text = util.short(data.text, 120) }
+  now.model = spec
   now.subscription = spec:match("^(claude%-sub)/") or spec:match("^(antigravity)/")
   now.up0, now.down0 = spent(session, now.subscription)
-  c.now, c.last, c.agents, c.calls = now, nil, {}, {}
-  c.results.turn = nil
   watch(session, now)
 end)
 
@@ -254,12 +301,61 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
   return prev(input, ctx)
 end)
 
+-- The answer as it comes, from nominal's own maki. For the subscriptions the bridge knows this
+local function file_in(input)
+  local raw = input:match('"path"%s*:%s*"(.-[^\\])"') or input:match('"file_path"%s*:%s*"(.-[^\\])"')
+  if not raw then
+    return nil
+  end
+  local path = raw:gsub("\\(.)", "%1"):gsub("\\", "/")
+  local cwd = (maki.uv.cwd() or ""):gsub("\\", "/")
+  if cwd ~= "" and path:sub(1, #cwd + 1):lower() == cwd:lower() .. "/" then
+    path = path:sub(#cwd + 2)
+  end
+  return path
+end
+
+on("Streaming", function(_, c, data)
+  local now, text = c.now, data.text or ""
+  if not now or now.subscription then
+    return
+  elseif data.kind == "thinking" then
+    now.thought = ((now.phase == "thinking" and now.thought or "") .. text):sub(-400):gsub("^[\128-\191]+", "")
+    local thought = util.trim(now.thought)
+    now.doing = util.short(thought:match("[%.\n]%s*([^%.\n]+[%.\n]*)$") or thought, 160)
+    now.phase, now.lines = "thinking", 0
+  elseif data.kind == "text" then
+    if text:find("%S") then -- some send empty pieces beside their thoughts
+      now.phase, now.doing, now.lines = "writing", "", 0
+    end
+  elseif data.kind == "tool" then
+    now.phase, now.doing, now.lines = "preparing", data.tool or "", 0
+    now.call = { id = data.tool_id, name = data.tool or "", input = "", rest = "" }
+  elseif data.kind == "input" and now.call and now.call.id == data.tool_id then
+    local call = now.call
+    if not call.file and #call.input < 4000 then
+      call.input ..= text
+      call.file = file_in(call.input)
+      if call.file then
+        now.doing = call.name .. " " .. call.file
+      end
+    end
+    -- Line ends stand in JSON as \n. A backslash at the very end belongs to the next piece
+    local piece = (call.rest .. text):gsub("\\\\", "")
+    call.rest = piece:sub(-1) == "\\" and "\\" or ""
+    local _, n = piece:gsub("\\n", "")
+    call.breaks = (call.breaks or 0) + n
+    now.lines = call.breaks > 0 and call.breaks + 1 or 0
+  end
+end)
+
 on("ToolStart", function(_, c, data)
   if c.now then
     c.now.running[data.tool_id] = { name = data.tool, what = c.calls[data.tool_id], at = motion.clock() }
   end
 end)
 
+local EDITS = { write = true, edit = true, multiedit = true, edit_lines = true, insert_lines = true }
 on("ToolDone", function(_, c, data)
   local now = c.now or c.last
   if not now then
@@ -267,6 +363,20 @@ on("ToolDone", function(_, c, data)
   end
   local started = now.running[data.tool_id]
   now.running[data.tool_id] = nil
+  now.asked = motion.clock() -- the model goes on from here
+  if not now.subscription then
+    now.phase, now.doing, now.lines = "waiting", "", 0
+  end
+  local todos = data.tool == "todo_write" and not data.is_error and type(data.input) == "table" and data.input.todos
+  if type(todos) == "table" then
+    c.todo = {}
+    for _, t in ipairs(todos) do
+      if type(t) == "table" and t.status ~= "cancelled" then
+        c.todo[#c.todo + 1] = { text = tostring(t.content or ""), state = t.status }
+      end
+    end
+  end
+  now.edited = now.edited or not data.is_error and EDITS[data.tool]
   local ms = data.duration_ms or started and motion.clock() - started.at
   if ms then
     local what = argument(data.input or {})
@@ -284,7 +394,18 @@ on("TurnComplete", function(session, c, data)
   if agent then
     agent.tokens = data.context_size or agent.tokens
   elseif c.now then
-    update(session, c.now)
+    local now, before = c.now, c.now.counted or 0
+    update(session, now)
+    if not now.subscription then
+      local s = (motion.clock() - now.asked) / 1000
+      if s > 0.25 and now.down - before > 10 then
+        now.tokens, now.seconds = now.tokens + now.down - before, now.seconds + s
+        now.rate, now.measured = now.tokens / now.seconds, true
+      end
+      now.counted = now.down
+      now.phase, now.doing, now.lines = "waiting", "", 0
+      now.asked = motion.clock()
+    end
   end
 end)
 
@@ -293,7 +414,7 @@ on("TaskStatusChanged", function(_, c, data)
   if c.moved[data.id] or (data.plugin and c.calls[data.id]) then
     local b = c.moved[data.id]
     if data.status == "working" then
-      c.moved[data.id] = b or { id = data.id, name = data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock() }
+      c.moved[data.id] = b or { id = data.id, name = data.name == c.calls[data.id] and data.name or data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock() }
       c.results[data.id] = nil
     elseif b then
       c.moved[data.id] = nil
@@ -319,6 +440,32 @@ on("TaskStatusChanged", function(_, c, data)
   end
 end)
 
+-- One line below an answer that did something: how long, which changes. A click opens the changes.
+local results = 0
+local function result(session, now, state)
+  if #now.steps == 0 and now.s < 20 then
+    return -- a plain answer needs no summary
+  end
+  results += 1
+  local id = ("result-%d-%d"):format(motion.clock() // 1, results)
+  maki.async.spawn(function()
+    local parts = { util.time(now.s) }
+    local files, plus, minus = 0, 0, 0
+    local ok, changed = pcall(changes.count, session)
+    for _, n in pairs(now.wrote and ok and changed or {}) do
+      files, plus, minus = files + 1, plus + n[1], minus + n[2]
+    end
+    if files > 0 then
+      parts[#parts + 1] = ("%d file%s  +%d -%d"):format(files, files == 1 and "" or "s", plus, minus)
+    end
+    if #now.steps > 0 then
+      parts[#parts + 1] = ("%d step%s"):format(#now.steps, #now.steps == 1 and "" or "s")
+    end
+    parts[#parts + 1] = now.checked
+    maki.ui.chat_item({ id = id, session = session, label = "result", title = table.concat(parts, "    ") .. (files > 0 and "    click for the changes" or ""), status = state })
+  end)
+end
+
 local function finish(session, c, data)
   local now = c.now
   if not now then
@@ -327,13 +474,18 @@ local function finish(session, c, data)
   update(session, now)
   now.s = (motion.clock() - now.at) / 1000
   now.running = {}
+  if now.measured and now.rate and (now.model or "") ~= "" then
+    info.measured(now.model, now.rate, now.first)
+  end
   c.now, c.last = nil, now
+  now.checked, c.checked = c.checked, nil -- from project.lua, which may be ahead of the events
   c.results.turn = { state = not data.reason and (data.status and "stopped" or "failed") or data.reason == "cancelled" and "stopped" or "done", s = now.s }
+  now.wrote = (now.changed or 0) > 0 or now.edited
+  result(session, now, c.results.turn.state == "stopped" and "cancelled" or c.results.turn.state)
   c.turns[#c.turns + 1] = { text = now.text, s = now.s, up = now.up, down = now.down }
   if #c.turns > KEEP then
     table.remove(c.turns, 1)
   end
-  segment(session, M.sum(now))
   if now.subscription == "claude-sub" then
     stay(session)
   end

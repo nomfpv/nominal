@@ -7,7 +7,9 @@ mod cli;
 mod install;
 mod launch;
 mod mcp;
+mod project;
 mod sys;
+mod update;
 mod usage;
 
 use nominal_keys::{KEYS, Source};
@@ -19,7 +21,8 @@ pub type Result<T> = std::result::Result<T, String>;
 
 const HELP: &str = "\
 Start
-  nominal                   here in this terminal (short: ds)
+  nominal                   in this folder (short: ds). In Windows Terminal it opens its own tab, for the graphics
+  nominal here              in this tab, whatever it looks like
   nominal <folder>          in a new window, in that folder
   nominal pop               in a new window, in this folder
   nominal fast              without thinking: faster, fewer tokens
@@ -33,19 +36,35 @@ Set up
   nominal key               the same as text: key set <name>, key remove <name>
   nominal mcp               MCP servers: list, add, add-http, remove
   nominal compact <k>       summarize long chats before they reach this many thousand tokens (default 400)
+  nominal glow              pictures by the graphics card in Windows Terminal: on, off
 
 Look after it
   nominal usage             how much Mistral budget is left
   nominal doctor            check that everything works
-  nominal update            get the newest version
+  nominal update            get the newest version. It also comes by itself: update off, update on
   nominal claude            Claude Code itself, with your Claude subscription
   nominal agent             agents of any provider for another agent: run, models, list, show, stop
 
 Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
-const COMMANDS: [&str; 14] =
-    ["fast", "claude", "claude-api", "pop", "setup", "key", "compact", "usage", "mcp", "agent", "install", "update", "doctor", "help"];
+const COMMANDS: [&str; 15] = [
+    "fast",
+    "claude",
+    "claude-api",
+    "pop",
+    "setup",
+    "key",
+    "compact",
+    "glow",
+    "usage",
+    "mcp",
+    "agent",
+    "install",
+    "update",
+    "doctor",
+    "help",
+];
 
 /// The command somebody probably meant: one letter wrong, missing, too much, or two swapped
 fn meant(typed: &str) -> Option<&'static str> {
@@ -87,18 +106,25 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
     let mut rest = || args.split_off(1);
     match first.as_str() {
         "here" => launch::start(launch::Mode::Normal, rest()),
-        "fast" => launch::start(launch::Mode::Fast, rest()),
+        "fast" => {
+            let args = rest();
+            if args.is_empty() && launch::moved(launch::Mode::Fast)? {
+                return Ok(0);
+            }
+            launch::start(launch::Mode::Fast, args)
+        }
         "claude" => launch::claude(rest(), false),
         "claude-api" => launch::claude(rest(), true),
         "pop" => launch::pop(rest().first().map(Into::into)),
         "setup" => launch::setup(),
         "key" => key(&sys::strings(rest())?),
         "compact" => compact(&sys::strings(rest())?),
+        "glow" => install::glow(&sys::strings(rest())?),
         "usage" => usage::show(),
         "mcp" => mcp::run(rest()),
         "agent" => agent::run(&sys::strings(rest())?),
         "install" => install::run(&sys::strings(rest())?),
-        "update" => install::update(),
+        "update" => update::run(&sys::strings(rest())?),
         "doctor" => install::doctor(),
         "help" | "--help" | "-h" => {
             print!("{}", launch::banner());
@@ -107,12 +133,18 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         }
         // Used by the plugins
         "_bridge" => bridge::run(),
-        "_ask" => ask::run(&sys::strings(rest())?),
+        "_start" => project::start(&sys::strings(rest())?),
+        "_check" => project::check(&sys::strings(rest())?),
+        "_learn" => project::learn_from(&sys::strings(rest())?),
+        "_update" => update::check(),
         "_notify" => sys::notify(&sys::strings(rest())?),
         "_stop" => sys::press_esc_twice(),
         "_pixels" => pixels(&sys::strings(rest())?),
         "_open" => sys::open(&sys::strings(rest())?),
         _ => {
+            if args.is_empty() && launch::moved(launch::Mode::Normal)? {
+                return Ok(0);
+            }
             if args.len() == 1 && !first.starts_with('-') && std::path::Path::new(&args[0]).is_dir() {
                 return launch::pop(Some((&args[0]).into()));
             }

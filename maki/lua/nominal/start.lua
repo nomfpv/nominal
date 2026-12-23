@@ -1,5 +1,10 @@
--- The start screen of an empty chat: the logo and the few keys to know. It never takes keys, and goes once the chat begins.
+-- The start screen of an empty chat: the logo in its own light (nominal.shader), the few keys to know, and what you start with.
+-- It never takes keys: you can type from the first frame, and every key sends a ring through the light. It goes once the chat
+-- begins, and rests after a while without keys.
+local util = require("nominal.util")
 local motion = require("nominal.motion")
+local shader = require("nominal.shader")
+local info = require("nominal.info")
 local M = {}
 
 local LOGO = {
@@ -18,49 +23,61 @@ local HINTS = {
   { "Alt+V", "files", "look at code and pictures" },
   { "Esc Esc", "stop", "interrupt the answer" },
 }
+local BELOW = #HINTS + 2 -- rows for them
+local ENTRANCE = 900 -- ms. Only the light takes that long: keys work before it
+local AWAKE = 60 -- seconds without a key until the light stands still
+
+-- The logo as pixels, two in each cell
+local PIXELS = {}
+for n, line in ipairs(LOGO) do
+  local top, bottom, x = {}, {}, 0
+  for _, code in utf8.codes(line) do
+    local c = utf8.char(code)
+    local kind = n == 1 and x < DOT + 2 and 2 or 1
+    x += 1
+    top[x] = (c == "█" or c == "▀") and kind or 0
+    bottom[x] = (c == "█" or c == "▄") and kind or 0
+  end
+  PIXELS[n * 2 - 1], PIXELS[n * 2] = top, bottom
+end
 
 local win, size
-local greeted = false
+local begun -- when this start screen came for the first time
+local touched = 0
+local waves = {}
 
--- The lines: logo and keys share one left edge. t is how far the entrance is: a light runs over the letters from left to right
--- and the dot of the i lands last. The keys are there from the first frame.
-local function draw(cols, height, t)
-  local lines = {}
-  local left = (" "):rep(math.max((cols - WIDTH) // 2, 0))
-  local edge = motion.out(math.clamp(t / 0.75, 0, 1)) * (WIDTH + 14)
-  local landed = t >= 0.8
-  for n, line in ipairs(LOGO) do
-    local spans, x = { { left } }, 0
-    for _, code in utf8.codes(line) do
-      local char, behind = utf8.char(code), edge - x
-      local dot = n == 1 and (x == DOT or x == DOT + 1)
-      if char == " " or behind <= 0 or (dot and not landed) then
-        spans[#spans + 1] = { " " }
-      elseif dot then
-        spans[#spans + 1] = { char, { fg = motion.mix(motion.COLORS.bright, motion.COLORS.accent, (t - 0.8) / 0.2) } }
-      else
-        spans[#spans + 1] = { char, { fg = motion.mix(motion.COLORS.accent, motion.COLORS.bright, behind / 14) } }
-      end
-      x += 1
+-- What you start with, next to the keys
+local function facts()
+  local out = {}
+  local model = maki.model.get() or {}
+  local spec = model.spec or ""
+  out[1] = { "model", info.name(spec) .. (model.thinking_shown and model.supports_thinking and " · " .. tostring(model.thinking_shown) or "") }
+  local s = info.speed(spec)
+  if s then
+    out[#out + 1] = { "speed", ("%d tokens a second"):format(s.rate + 0.5) .. (s.first and (", starts after %.1fs"):format(s.first / 1000) or "") }
+  end
+  local folder = maki.fs.basename(maki.uv.cwd() or "")
+  local g = info.git()
+  out[#out + 1] = { "folder", folder .. (g and " · " .. g.branch .. (g.files > 0 and " · " .. g.files .. " changed" or "") or "") }
+  for _, l in ipairs(info.limits(spec)) do
+    out[#out + 1] = { l[1]:lower(), ("%d%% used"):format(l[2] * 100 + 0.5) .. (l.left and ", again in " .. info.span(l.left) or l.note and ", " .. l.note or "") }
+  end
+  return out
+end
+
+local function keys(cols)
+  local lines, wide = {}, cols >= 130
+  local known = wide and facts() or {}
+  local left = (" "):rep(math.max((cols - (wide and 116 or WIDTH)) // 2, 0))
+  for i, h in ipairs(HINTS) do
+    local line = { { left .. ("%-9s"):format(h[1]), "keybind_key" }, { ("%-8s"):format(h[2]), "bold" }, { ("%-46s"):format(h[3]), "dim" } }
+    if known[i] then
+      line[4] = { ("%-8s"):format(known[i][1]), "dim" }
+      line[5] = { util.short(known[i][2], 44), "foreground" }
     end
-    lines[n] = spans
+    lines[i] = line
   end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = ""
-  for _, h in ipairs(HINTS) do
-    lines[#lines + 1] = {
-      { left .. ("%-9s"):format(h[1]), "keybind_key" },
-      { ("%-8s"):format(h[2]), "bold" },
-      { h[3], "dim" },
-    }
-  end
-  local top = (height - #lines) // 2
-  for _ = 1, top do
-    table.insert(lines, 1, "")
-  end
-  while #lines < height do
-    lines[#lines + 1] = ""
-  end
+  table.insert(lines, 1, "")
   return lines
 end
 
@@ -69,6 +86,17 @@ function M.hide()
     win:close()
     win = nil
   end
+end
+
+-- The logo without any light
+local function plain(cols, rows)
+  local lines = {}
+  local top, left = math.max(math.floor(rows * 0.55) - #LOGO, 0), (" "):rep((cols - WIDTH) // 2)
+  for i = 1, rows do
+    local l = LOGO[i - top]
+    lines[i] = not l and "" or i == top + 1 and { { left .. l:sub(1, DOT) }, { "██", "accent" }, { (l:sub(DOT + 7):gsub("%s+$", "")), "bold" } } or { { left .. l, "bold" } }
+  end
+  return lines
 end
 
 local function empty()
@@ -82,24 +110,77 @@ local function show()
     return
   end
   -- In place of maki's greeting. A split, not a float: maki's own windows (/model, /usage, /help) then open over it.
-  local height = term.rows - 6
-  local buf = maki.ui.buf()
-  buf:set_lines(draw(term.cols, height, greeted and 1 or 0))
-  size = term.cols .. "x" .. term.rows
+  local cols, height = term.cols, term.rows - (term.rows >= 34 and 7 or 6) -- a tall window has air above the bottom bar
+  local rows = height - BELOW
+  size = cols .. "x" .. term.rows
+  local w, h = cols, rows * 2
+  local fb = buffer.create(w * h * 3)
+  local spec = (maki.model.get() or {}).spec
+  local o = {
+    logo = PIXELS, dot = DOT, waves = waves, light = table.clone(shader.light(spec)),
+    lx = (cols - WIDTH) // 2, ly = math.max(math.floor(h * 0.62) - #PIXELS, 2),
+  }
+  begun = begun or motion.clock()
+  touched = motion.clock()
+  local buf, text = maki.ui.buf(), keys(cols)
+  local shown, power, drawn = spec, 0, motion.clock()
+  local function frame(now)
+    o.t = now / 1000 % 10000
+    o.open = shader.on() and math.clamp((now - begun) / ENTRANCE, 0, 1) or 1
+    local lines
+    if shader.gpu() then
+      -- Comes up at the start and with another model, then the graphics card goes on alone: nothing more is sent
+      power += ((shown == spec and 1 or 0) - power) * (1 - 0.02 ^ (math.min(now - drawn, 100) / 1000 * (shown == spec and 1 or 4)))
+      if power < 0.08 and shown ~= spec then
+        shown = spec
+      end
+      drawn = now
+      lines = shader.area(shader.HERO, shader.family(shown), power, w, rows)
+    elseif shader.on() then
+      shader.hero(fb, w, h, o)
+      lines = shader.rows(fb, w, h)
+    else
+      lines = plain(cols, rows)
+    end
+    table.move(text, 1, #text, #lines + 1, lines)
+    buf:set_lines(lines)
+  end
+  frame(motion.clock())
   win = maki.ui.open_win(buf, { split = "above", height = height, border = "none", focus = false })
   local mine = win
-  if not greeted then -- once per start, not after every /clear or resize
-    greeted = true
-    maki.async.spawn(function()
-      motion.play(420, function(t)
-        if win ~= mine or not mine:is_open() then
-          return false
-        end
-        buf:set_lines(draw(term.cols, height, t))
-      end)
-    end)
+  local function fresh()
+    text = keys(cols)
+    if win == mine and not shader.on() then
+      frame(motion.clock())
+    end
   end
-  local shrunk = 0
+  info.ask_git(fresh)
+
+  maki.async.spawn(function() -- the light
+    local last = motion.clock()
+    while win == mine and mine:is_open() do
+      local now = motion.clock()
+      if shader.on() and mine:is_visible() and (now - touched < AWAKE * 1000 or #waves > 0) then
+        for i = #waves, 1, -1 do
+          local age = (now - waves[i].at) / 1000
+          waves[i].r, waves[i].k = age * 62, waves[i].power * (1 - age / 1.3)
+          if age > 1.3 then
+            table.remove(waves, i)
+          end
+        end
+        shader.blend(o.light, shader.light(spec), math.min((now - last) / 350, 1))
+        frame(now)
+        if util.env("NOMINAL_TIMING") then
+          maki.log.info(("frame %.1f ms"):format(motion.clock() - now))
+        end
+      end
+      last = now
+      -- What the graphics card draws needs no frames from here, once it is there
+      maki.async.sleep(shader.gpu() and shown == spec and power > 0.99 and 200 or shader.rest(motion.clock() - now, 33))
+    end
+  end)
+
+  local shrunk, looked = 0, 0
   maki.async.spawn(function()
     -- A command, a "!" line or a background job can fill the chat without a turn
     while win == mine and mine:is_open() do
@@ -112,11 +193,20 @@ local function show()
       elseif now and now.cols .. "x" .. now.rows ~= size then
         return show()
       end
+      looked += 1
+      if looked % 10 == 0 then
+        local new = (maki.model.get() or {}).spec
+        if new ~= spec then -- the light turns into that of the new model
+          spec, touched = new, motion.clock()
+          waves[#waves + 1] = { x = cols / 2, at = touched, power = 1.5, r = 0, k = 0 }
+        end
+        fresh()
+      end
       -- A message of several lines needs the room
       local st = maki.ui.input()
       local extra = -1
       for line in ((st and st.text or "") .. "\n"):gmatch("([^\n]*)\n") do
-        extra += 1 + maki.ui.display_width(line) // math.max(term.cols - 4, 1)
+        extra += 1 + maki.ui.display_width(line) // math.max(cols - 12, 1)
       end
       -- The list of commands opens in what is left between this and the input: give it all of that
       if st and st.text:find("^/%S*$") then
@@ -130,11 +220,40 @@ local function show()
   end)
 end
 
+maki.api.create_autocmd("InputChanged", {
+  callback = function(ev)
+    if win and not ev.data.cursor_only and shader.on() then
+      touched = motion.clock()
+      if #waves < 5 then
+        local term = maki.ui.terminal_size()
+        local x = math.min(4 + maki.ui.display_width(ev.data.text or ""), term and term.cols or 80)
+        waves[#waves + 1] = { x = x, at = touched, power = 0.8, r = 0, k = 0 }
+      end
+    end
+  end,
+})
 maki.api.create_autocmd("SessionFocusChanged", {
   callback = function()
     maki.async.spawn(show)
   end,
 })
 maki.api.create_autocmd("TurnStart", { callback = M.hide })
+
+-- The launcher looks for new versions in the background (update.rs). What it found is said once.
+maki.async.spawn(function()
+  local file = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "update.json")
+  local new = util.read_json(file)
+  if not new or not new.version or new.told then
+    return
+  end
+  maki.async.sleep(1500) -- after the entrance
+  if new.state == "installed" then
+    maki.ui.flash("nominal " .. new.version .. " is installed")
+  else
+    maki.ui.flash("nominal " .. new.version .. " is out. Get it with: nominal update")
+  end
+  new.told = true
+  util.write_json(file, new)
+end)
 
 return M

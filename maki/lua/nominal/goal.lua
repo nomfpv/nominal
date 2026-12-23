@@ -166,6 +166,7 @@ local function read_answer(session, g)
     end
     return not goal
   end
+  text = text:gsub("```.-```", "") -- what a program printed is not the model's word
   local summary = text:match("\n[%*%s]*GOAL DONE:%s*([^\n]*)")
   if summary then
     finish(session, summary)
@@ -232,19 +233,22 @@ maki.api.create_autocmd("SessionStatusChanged", {
       return
     end
     settled(session)
-    -- Esc Esc on a turn the goal woke up ends it without TurnEnd
+    -- Esc Esc on a turn the goal woke up ends it without TurnEnd. A quick next round may be over by the time this looks, with
+    -- its TurnEnd still on the way: that is another turn, and nobody has stopped it.
+    local turns = run(session).turns
     maki.defer_fn(function()
       local r = run(session)
-      if r.turn and not r.reason and util.status(session) == "idle" then
+      if r.turn and r.turns == turns and not r.reason and util.status(session) == "idle" then
         r.reason = "cancelled"
         settled(session)
       end
-    end, 300)
+    end, 1000)
   end,
 })
 maki.api.create_autocmd("TurnStart", {
   callback = function(ev)
-    run(ev.data.session_id).turn = true
+    local r = run(ev.data.session_id)
+    r.turn, r.turns = true, (r.turns or 0) + 1
     stop_timer(ev.data.session_id) -- the user wrote while a retry was pending
     status(ev.data.session_id)
   end,

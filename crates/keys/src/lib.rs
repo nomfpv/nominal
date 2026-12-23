@@ -81,14 +81,14 @@ pub fn get(key: &Key) -> Option<(String, Source)> {
         return Some((v, Source::Stored));
     }
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-    if let Some(v) = env(key.var) {
+    if let Some(v) = env(key.var).or_else(|| store::of_user(key.var)) {
         return Some((v, Source::Env));
     }
     // Also next to a separate API key: the request says which budget pays, not the key
     if key.id != "vibe" {
         return None;
     }
-    store::read(LEGACY).map(|v| (v, Source::Stored)).or_else(|| env(LEGACY).map(|v| (v, Source::Env)))
+    store::read(LEGACY).map(|v| (v, Source::Stored)).or_else(|| env(LEGACY).or_else(|| store::of_user(LEGACY)).map(|v| (v, Source::Env)))
 }
 
 /// What is wrong with a pasted key, if anything. Never contains the key itself.
@@ -130,6 +130,7 @@ mod store {
     use std::{fs, io, ptr, slice};
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 
     /// One file per key. `NOMINAL_KEY_STORE` keeps the tests away from the real keys.
     fn file(var: &str) -> Option<PathBuf> {
@@ -161,6 +162,30 @@ mod store {
         }
     }
 
+    /// A variable from the user's settings in Windows. An agent started inside another one does not get the keys any more,
+    /// because they are kept from everything a model runs.
+    pub fn of_user(var: &str) -> Option<String> {
+        if std::env::var_os("NOMINAL_KEY_STORE").is_some() {
+            return None;
+        }
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let (key, name, mut text, mut size) = (wide("Environment"), wide(var), [0u16; 2048], 4096u32);
+        // SAFETY: both names end with a zero, and `size` is the size of `text` in bytes.
+        let failed = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                text.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        let end = text.iter().position(|c| *c == 0)?;
+        (failed == 0).then(|| String::from_utf16_lossy(&text[..end])).filter(|v| !v.trim().is_empty())
+    }
+
     pub fn read(var: &str) -> Option<String> {
         let plain = crypt(&fs::read(file(var)?).ok()?, false).ok()?;
         String::from_utf8(plain).ok().filter(|v| !v.is_empty())
@@ -190,6 +215,11 @@ mod store {
     use std::fs;
     use std::io::{self, Write};
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    /// Only Windows keeps such variables where they can be looked up
+    pub fn of_user(_: &str) -> Option<String> {
+        None
+    }
     use std::path::PathBuf;
 
     fn file() -> Option<PathBuf> {

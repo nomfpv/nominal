@@ -10,17 +10,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 // The colours of the theme (maki/themes/nominal.toml)
-const BG: Color32 = Color32::from_rgb(25, 25, 25);
-const CARD: Color32 = Color32::from_rgb(32, 32, 32);
-const FIELD: Color32 = Color32::from_rgb(19, 19, 19);
-const LINE: Color32 = Color32::from_rgb(58, 58, 58);
-const BUTTON: Color32 = Color32::from_rgb(52, 52, 52);
-const TEXT: Color32 = Color32::from_rgb(226, 226, 226);
-const DIM: Color32 = Color32::from_rgb(160, 160, 160);
-const LINK: Color32 = Color32::from_rgb(140, 188, 245);
-const GREEN: Color32 = Color32::from_rgb(166, 209, 137);
-const ACCENT: Color32 = Color32::from_rgb(255, 138, 71);
-const RED: Color32 = Color32::from_rgb(255, 123, 123);
+const BG: Color32 = Color32::from_rgb(14, 14, 16);
+const CARD: Color32 = Color32::from_rgb(24, 24, 28);
+const FIELD: Color32 = Color32::from_rgb(14, 14, 16);
+const LINE: Color32 = Color32::from_rgb(58, 58, 67);
+const BUTTON: Color32 = Color32::from_rgb(46, 46, 54);
+const TEXT: Color32 = Color32::from_rgb(233, 233, 238);
+const DIM: Color32 = Color32::from_rgb(185, 185, 196);
+const LINK: Color32 = Color32::from_rgb(164, 188, 255);
+const GREEN: Color32 = Color32::from_rgb(134, 214, 165);
+const ACCENT: Color32 = Color32::from_rgb(164, 188, 255);
+const RED: Color32 = Color32::from_rgb(240, 144, 154);
 
 /// Set when the user's own fonts are there. Those may be pixel fonts, which are only sharp at the size they were drawn for.
 static OWN_FONTS: AtomicBool = AtomicBool::new(false);
@@ -266,7 +266,7 @@ fn pill(ui: &mut egui::Ui, source: Option<Source>) {
     });
 }
 
-/// The wordmark of the terminal, drawn as squares: white, with the orange dot on its i
+/// The wordmark of the terminal, drawn as squares: white, with the blue dot on its i
 fn logo(ui: &mut egui::Ui) {
     const PX: f32 = 3.0;
     let art: Vec<Vec<char>> = include_str!("../../../desktop/banner.txt").lines().map(|l| l.chars().collect()).collect();

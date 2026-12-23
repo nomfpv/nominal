@@ -151,6 +151,8 @@ pub fn command(kind: Kind, job: &Job) -> Result<(Command, String)> {
         if let Some(t) = launch::stored("claude-token") {
             cmd.env("CLAUDE_CODE_OAUTH_TOKEN", t);
         }
+        // As many subagents at once as it wants; its own default is 64, and 16 in a workflow
+        cmd.env("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", "100000").env("CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS", "256");
         cmd.args(["-p", "--verbose", "--output-format", "stream-json", "--model", model]);
         if job.partial {
             cmd.arg("--include-partial-messages");

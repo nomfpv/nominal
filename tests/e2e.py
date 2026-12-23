@@ -19,6 +19,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
+from itertools import chain
 from pathlib import Path
 
 import pyte
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
 COLS, ROWS = 140, 40
 
-ESC, ENTER, BACKSPACE = "\x1b", "\r", "\x7f"
+ESC, ENTER, BACKSPACE, DOWN = "\x1b", "\r", "\x7f", "\x1b[B"
 CTRL_S, CTRL_X, CTRL_C = "\x13", "\x18", "\x03"
 
 
@@ -167,10 +168,10 @@ class Box:
                 path.write_text(text, "utf-8")
 
     def env(self):
-        env = {k: v for k, v in os.environ.items() if not any(s in k.upper() for s in SECRET) and k != "TZ"}
+        env = {k: v for k, v in os.environ.items() if not any(s in k.upper() for s in SECRET) and k not in ("TZ", "WT_SESSION")}
         env["PATH"] = str(self.bin) + os.pathsep + env.get("PATH", env.get("Path", ""))
         env.pop("Path", None)
-        for k in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"):
+        for k in ("SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT", "WT_PROFILE_ID"):
             env.pop(k, None)
         if WINDOWS:
             env["USERPROFILE"] = env["HOME"] = str(self.home)
@@ -225,6 +226,8 @@ class Maki:
         e.update(NOMINAL_KEYS=" ".join(keys), NOMINAL_COMPACT_K="400", NOMINAL_FAST="", MAKI_DISABLE_UPDATE="1",
                  NOMINAL_BIN=nominal_path(), TZ="CST-8" if WINDOWS else "Asia/Shanghai",
                  MISTRAL_VIBE_BASE_URL=self.mock.url, MISTRAL_API_BASE_URL=self.mock.url, FREEPI_BASE_URL=self.mock.url,
+                 # its own tests turn it on: it adds text to the first message
+                 NOMINAL_PROJECT="off",
                  # nothing of the built-in providers may reach the network either
                  ANTHROPIC_BASE_URL=self.mock.url[: -len("/v1")], GEMINI_BASE_URL=self.mock.url, GOOGLE_BASE_URL=self.mock.url)
         e.update(env or {})
@@ -251,9 +254,19 @@ class Maki:
         return self.wait(lambda: text not in self.screen(), timeout)
 
     def ready(self):
-        ok = self.wait(lambda: "[BUILD]" in self.screen(), 30)
+        ok = self.wait(lambda: "Build  │" in self.screen(), 30)
         time.sleep(0.6)  # keys bound after the start
         return ok
+
+    def click(self, text, dx=1, pause=0.4, start=0):
+        """Clicks the last place on the screen where the text stands. Returns whether there is one."""
+        for y, line in reversed(list(enumerate(self.term.lines()))):
+            if text in line[start:]:
+                at = "%d;%d" % (line.index(text, start) + 1 + dx, y + 1)
+                self.key(ESC + "[<0;%sM" % at, 0.05)
+                self.key(ESC + "[<0;%sm" % at, pause)
+                return True
+        return False
 
     def key(self, key, pause=0.15):
         self.term.write(key)
@@ -277,8 +290,8 @@ class Maki:
 
     def input_line(self):
         for line in reversed(self.term.lines()):
-            if line.startswith("\u276f"):
-                return line[1:].strip()
+            if line.strip().startswith("\u276f"):
+                return line.strip()[1:].split("│")[0].strip()
         return ""
 
     def problems(self):
@@ -399,8 +412,12 @@ def main():
     names = [t.__name__ for t in tests]
     names.sort(key=lambda n: next((i for i, s in enumerate(SLOW_FIRST) if n.startswith(s)), len(SLOW_FIRST)))
     jobs = int(os.environ.get("NOMINAL_E2E_JOBS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
+    # It takes the whole processor for a moment, and the others would wait for a key too long
+    alone = [n for n in names if n == "many_workers"]
+    names = [n for n in names if n not in alone]
     with ProcessPoolExecutor(jobs) as pool:
-        for name, results, seconds in pool.map(run_named, names):
+        first = [pool.submit(run_named, n).result() for n in alone]
+        for name, results, seconds in chain(first, pool.map(run_named, names)):
             for ok, what, detail in results:
                 passed, failed = passed + ok, failed + (not ok)
                 print("%s %s: %s" % ("PASS" if ok else "FAIL", name, what))
@@ -413,7 +430,7 @@ def main():
 
 # ---------------------------------------------------------------- tests
 
-LOGO = "\u2588\u2588\u2584\u2580\u2580\u2588\u2588\u2584"
+LOGO = "everything nominal can do"  # the logo itself is a picture made of colors
 BACK, DOWN, UP, F1 = BACKSPACE, ESC + "[B", ESC + "[A", ESC + "OP"
 
 
@@ -459,7 +476,9 @@ def side_column(check):
         m.ready()
         check("You asked" not in m.screen(), "not on the start screen", m.screen())
         m.send("change it")
-        check(m.wait("miku>") and "maki" not in m.screen().lower(), "answers come from miku", m.screen())
+        check(m.wait("done tool") and "maki" not in m.screen().lower(), "the other name is nowhere", m.screen())
+        check(m.wait("Changes") and "You asked" not in m.screen(), "only the changes at first", m.screen())
+        m.send("/side all")
         check(m.wait("You asked") and m.wait("Changed files") and m.wait("Done in"), "questions, files and state", m.screen())
         check("new.rs" in m.screen().split("Changed files")[1], "the changed file is listed", m.screen())
         check(m.wait("1.0k of"), "tokens in the chat", m.screen())
@@ -480,7 +499,9 @@ def side_column(check):
         m.key(alt("b"), 0.5)
         check(m.gone("You asked"), "Alt+B hides it", m.screen())
         m.key(alt("b"), 0.5)
-        check(m.wait("You asked"), "and brings it back", m.screen())
+        check(m.wait("Changes") and "You asked" not in m.screen(), "then the calm one comes back", m.screen())
+        m.key(alt("b"), 0.5)
+        check(m.wait("You asked"), "and all details", m.screen())
         system = system_text(m.main_chats()[0]["body"])
         check("Facts before claims" in system, "the model is asked for proof", system[-1500:])
         check(not m.problems(), "no warnings", m.problems())
@@ -501,6 +522,7 @@ def times(check):
         # Titles are asked for without tools
         turns = lambda: [c for c in cli_calls(box) if "--input-format" in c["args"]]
         answers = lambda n: m.wait(lambda: m.screen().count("Claude answers") >= n, 15)
+        m.send("/side all")
         m.send("do steps")
         check(m.wait("Claude answers") and m.wait("Done in"), "answered", m.screen())
         side = lambda: "\n".join(l[118:] for l in m.term.lines())
@@ -508,13 +530,13 @@ def times(check):
         check(m.wait(lambda: re.search(r"\u2713 Bash count sheep +1\.\ds  ~2\.0k", side())), "time and size of a tool", side())
         check(m.wait(lambda: re.search(r"do steps +\d[\d.]*s", side())), "time next to the question", side())
         m.send("holdtool")
-        check(m.wait(lambda: re.search(r"running +Bash sleep long +[1-9]s +Ctrl\+B background", m.screen())), "a running tool counts up, with the key for it", m.screen())
-        check(re.search(r"working +holdtool .*[1-9]s +Esc Esc stop", m.screen()), "above it the answer it belongs to", m.screen())
+        check(m.wait(lambda: re.search(r"Running +sleep long +[1-9]s .*Ctrl\+B background", m.screen())), "a running tool counts up, with the key for it", m.screen())
+        check(re.search(r"Running .*Esc Esc stop", m.screen()), "and the key that stops the answer", m.screen())
         m.key("\x02", 0.1)
         check(m.wait("Moved to the background"), "Ctrl+B says what it did", m.screen())
-        check(answers(2) and m.wait(lambda: re.search(r"in the background +sleep long +[1-9]s", m.screen())), "the answer goes on and the line says where the command is", m.screen())
-        check("goes on in the background" in m.screen(), "the chat says it next to the command", m.screen())
-        check(m.wait(lambda: re.search(r"done +sleep long", m.screen()), 15), "the line says that it is done", m.screen())
+        check(answers(2) and m.wait(lambda: re.search(r"In the background +sleep long +[1-9]s", m.screen())), "the answer goes on and the line says where the command is", m.screen())
+        check(re.search(r"Run +sleep long +in the background", m.screen()), "the chat says it next to the command", m.screen())
+        check(m.wait(lambda: re.search(r"Done +sleep long", m.screen()), 15), "the line says that it is done", m.screen())
         check(m.wait("Long sleep is over.", 15), "its end is told without asking", m.screen())
         calls = turns()
         check(len(calls) == 2, "and that asks claude for nothing", len(calls))
@@ -529,6 +551,346 @@ def times(check):
 
 
 @test
+def progress(check):
+    """What claude does is said while it does it, and what came out of its tools is in the chat"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("longfile")
+    check(m.wait(lambda: re.search(r"Thinking +the prices are wrong", m.screen())), "what it thinks", m.screen())
+    check(m.wait(lambda: re.search(r"Preparing +Write src/long\.py +\d+ lines", m.screen())), "the file it writes, while it writes it", m.screen())
+    check(re.search(r"Write +src/long\.py", m.screen()) and "+ new price" not in m.screen(), "the chat names it before it is done", m.screen())
+    check(m.wait("Claude answers") and "- old price" in m.screen() and "+ new price" in m.screen(), "then the changed lines", m.screen())
+    once = m.wait(lambda: len(re.findall(r"Write +src/long\.py", m.screen())) == 1, 0.6)  # the strip follows a tick later
+    check(once, "named once", m.screen())
+    check("no rule for prices" in m.screen(), "why a command failed", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def progress_api(check):
+    """The same for a model with an API key: maki tells what arrives"""
+    def script(body):
+        if not body.get("tools"):
+            return reply("title")
+        if tool_results(body):
+            return reply(chunks=["All ", "is ", "written. "] * 5, chunk_delay=0.2, delay=1.0)
+        text = "".join("line %d \\ of the file\n" % i for i in range(60))
+        return reply(thoughts=["First. ", "The prices ", "are wrong"], chunk_delay=0.5, tool_delay=0.05,
+                     tools=[("write", {"path": "src/long.py", "content": text})])
+
+    m = check.maki(script, launcher=True)
+    m.ready()
+    m.send("write a long file")
+    check(m.wait(lambda: re.search(r"Thinking +The prices are wrong", m.screen())), "what it thinks", m.screen())
+    check(m.wait(lambda: re.search(r"Preparing +write src/long\.py +\d+ lines", m.screen())), "the file it writes, while it writes it", m.screen())
+    seen = lambda: int((re.search(r"long\.py +(\d+) lines", m.screen()) or [0, 0])[1])
+    first = seen()
+    check(m.wait(lambda: seen() > first), "the lines count up", m.screen())
+    check(m.wait(lambda: re.search(r"Waiting for the model +.*1 step ", m.screen())), "it waits for the model", m.screen())
+    check(m.wait(lambda: re.search(r"Writing +.*1 step ", m.screen())), "it writes the answer", m.screen())
+    check((m.box.work / "src/long.py").read_text().count("\n") == 60, "the file is there")
+    check(not m.problems(), "no warnings", m.problems())
+
+
+TASKS_CLI = r"""import json, sys, time
+sys.stdout.reconfigure(encoding="utf-8"); sys.stdin.reconfigure(encoding="utf-8")
+def out(e): print(json.dumps({"session_id": "s", "parent_tool_use_id": None, **e}), flush=True)
+def tool(id, name, inp, result, extra=None):
+    out({"type": "assistant", "message": {"id": "m" + id, "content": [{"type": "tool_use", "id": id, "name": name, "input": inp}]}}); time.sleep(.1)
+    out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": result}]}, "tool_use_result": extra or {}})
+for line in sys.stdin:
+    m = json.loads(line)
+    if m["type"] != "user": continue
+    out({"type": "system", "subtype": "init"}); out({"type": "user", "isReplay": True, "message": m["message"]})
+    if "--tools" not in sys.argv:
+        for i, t in enumerate(("Paint the fence", "Feed the cat")): tool("c%d" % i, "TaskCreate", {"subject": t}, "Task #%d created successfully" % (i + 1))
+        tool("u1", "TaskUpdate", {"taskId": "1", "status": "completed"}, "ok"); tool("u2", "TaskUpdate", {"taskId": "2", "status": "in_progress"}, "ok")
+        tool("e1", "Edit", {"file_path": "shop.py"}, "ok", {"filePath": "shop.py", "originalFile": "old", "structuredPatch": [{"oldStart": 40, "newStart": 41, "lines": [" a = 1", "-price = 100", "+price = 250"]}]})
+        time.sleep(3); tool("u3", "TaskUpdate", {"taskId": "2", "status": "completed"}, "ok")
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Both are done."}}})
+    out({"type": "result", "is_error": False, "result": "Both are done."})
+"""
+
+
+@test
+def tasks(check):
+    """Claude's own list: in the side column, in the strip of a narrow window, and never as steps in the chat"""
+    global COLS
+    old = COLS
+    for COLS in (178, 110):
+        try:
+            box = Box({"work/shop.py": "price = 250\n"})
+            box.program("claude", TASKS_CLI)
+            m = check.maki(box=box, keys=(), launcher=True)
+            m.ready()
+            m.send("do both")
+            if COLS > 150:
+                check(m.wait(lambda: re.search(r"Plan +1 of 2", m.screen()) and re.search("\u25cf +Feed the cat", m.screen())), "the column has the list", m.screen())
+                check(re.search("\u2713 +Paint the fence", m.screen()), "what is done is ticked off", m.screen())
+            else:
+                check(m.wait(lambda: re.search(r"Now +Feed the cat +1 of 2", m.screen())), "the strip has it in a narrow window", m.screen())
+            check(m.wait("42 + price = 250") and "41 - price = 100" in m.screen(), "a diff has the line numbers of the file", m.screen())
+            check(m.wait("Both are done.") and "TaskUpdate" not in m.screen() and "TaskCreate" not in m.screen(), "the list makes no steps", m.screen())
+            check(m.wait(lambda: re.search(r"\u2713 \d+(\.\d)?s +1 file", m.screen())), "the result stands below the answer", m.screen())
+            check(not m.problems(), "no warnings", m.problems())
+        finally:
+            COLS = old
+
+
+def red_picture(width, height):
+    import struct, zlib
+
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = (b"\0" + b"\xff\0\0" * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+
+@test
+def clicks(check):
+    """Files, pictures, code and results open with a click"""
+    global COLS
+    old, COLS = COLS, 178
+    try:
+        rows = "\n\n".join("paragraph %d" % i for i in range(60))
+        rules = {
+            "where": reply("Look at src/shop.py:42 and the chart plot.png now.\n\n```python\nprint(1)\nprint(2)\n```"),
+            "change": [("edit", {"path": "src/shop.py", "old_string": "line 7\n", "new_string": "line seven\n"})],
+            "long": reply(rows),
+        }
+        box = Box({"work/src/shop.py": "".join("line %d\n" % i for i in range(1, 90))})
+        (box.work / "plot.png").write_bytes(red_picture(60, 40))
+        program = box.program("fake-nominal", FAKE_NOMINAL)
+        calls = lambda: "".join(p.read_text() for p in box.bin.glob("calls.txt"))
+        m = check.maki(answering(rules), box=box, env={"NOMINAL_BIN": str(program)})
+        m.ready()
+        m.send("where is it")
+        red = lambda: any(c.bg == "ff0000" or c.fg == "ff0000" for y in range(ROWS) for c in m.term.screen.buffer[y].values())
+        check(m.wait(red) and m.wait("copy"), "the picture is drawn below the answer", m.screen())
+        check(m.click("src/shop.py:42", 3) and m.wait("42  line 42"), "a click on a path opens the file at its line", m.screen())
+        m.key(ESC, 0.5)
+        m.click("plot.png", 2)
+        check(m.wait(lambda: "_open" in calls() and "plot.png" in calls()), "a click on a picture opens it on the desktop", calls())
+        m.click("copy ")
+        check(m.wait("Copied 2 lines"), "a click copies the code", m.screen())
+        m.send("change it")
+        check(m.wait("click for the changes") and m.wait("Changes"), "the result of the answer", m.screen())
+        check(m.wait(lambda: re.search(r"src/shop\.py +\+1 -1", m.screen())), "the column counts the lines", m.screen())
+        m.click("click for the changes")
+        check(m.wait("1 file changed") and m.wait("7 + line seven"), "a click on it shows the changes", m.screen())
+        m.key(ESC, 0.5)
+        m.click("src/shop.py", start=138)
+        check(m.wait("1 file changed"), "and so does one on the file in the column", m.screen())
+        m.key(ESC, 0.5)
+        m.send("long one")
+        check(m.wait("paragraph 59"), "a long answer", m.screen())
+        check(m.wait(lambda: m.term.lines()[0].strip().startswith("\u276f long one")), "its question stays on top", m.screen())
+        m.key(ESC + "[5~", 0.5)
+        check(m.wait(lambda: re.search(r"\u2193 \d+ lines", m.screen())), "the way back is shown", m.screen())
+        m.click("\u2193 ")
+        check(m.wait("paragraph 59") and m.wait(lambda: not re.search(r"\u2193 \d+ lines", m.screen())), "a click goes to the end", m.screen())
+        m.key(ESC + "[1;3A", 0.5)
+        check(m.wait("paragraph 0") and "long one" in m.screen(), "Alt+Up goes to the question", m.screen())
+        m.key(ESC + "[1;3A", 0.5)
+        check(m.wait("change it"), "and to the one before", m.screen())
+        m.key(ESC + "[1;3B", 0.3)
+        m.key(ESC + "[1;3B", 0.5)
+        check(m.wait("paragraph 59"), "Alt+Down goes to the end again", m.screen())
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        COLS = old
+
+
+@test
+def steering(check):
+    """A message sent while Claude works goes into that work: nothing is stopped and no new answer begins"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    turns = lambda: [c for c in cli_calls(box) if "--input-format" in c["args"]]
+    for name, key in (("Enter", ENTER), ("Alt+S", alt("s"))):
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        n = len(turns())
+        m.send("twosteps please")
+        check(m.wait("step one"), name + ": it works", m.screen())
+        m.type("use blue")
+        m.key(key, 0.1)
+        check(m.wait("goes along with the next step", 2) and m.input_line() in ("", "Add something while it works"), name + ": the line says where the message is", m.screen())
+        check(m.wait("Heard: use blue", 6) and "you use blue" in m.screen().replace("*", ""), name + ": it is taken after the step and stands in the chat", m.screen())
+        check(m.wait("step two") and m.wait("Claude answers"), name + ": the work goes on", m.screen())
+        check("ancelled" not in m.screen() and len(turns()) == n + 1, name + ": nothing was interrupted, it is one answer", m.screen())
+        m.send("flowing words")
+        m.wait("some words")
+        m.send("late one")
+        check(m.wait(lambda: turns()[-1]["prompt"].strip() == "late one", 10) and m.wait("late one"), name + ": sent while it writes, it is answered next", turns()[-1]["prompt"])
+        check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 8), name + ": then it is done", m.screen())
+        check(not m.problems(), name + ": no warnings", m.problems())
+        m.close()
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("slowly")
+    m.wait("part5", 20)
+    m.send("never mind")
+    m.wait("goes along", 3)
+    m.esc_esc()
+    check(m.wait(lambda: m.input_line() == "never mind", 8), "after Esc Esc the message is back in the input", m.screen())
+    m.clear_input()
+    m.send("selfmade")
+    check(m.wait("Nested one", 8) and m.wait("1 working"), "a subagent that another one started is on the board", m.screen())
+    time.sleep(2)
+    check("1 working" in m.screen(), "also when the answer is over", m.screen())
+
+
+@test
+def speed(check):
+    """Claude is started while the user types, its speed is measured and shown"""
+    global COLS
+    old, COLS = COLS, 178
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    file = box.bin / "starts.jsonl"
+    starts = lambda: [json.loads(l) for l in file.read_text("utf-8").splitlines()] if file.exists() else []
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        check(not starts(), "no claude before somebody types", starts())
+        m.send("/side all")
+        time.sleep(0.5)
+        known = len(starts())
+        m.type("flowing text please")
+        check(m.wait(lambda: len(starts()) == 1, 5) and known <= 1, "claude starts while the message is typed", starts())
+        check(not cli_calls(box), "and is asked nothing yet", cli_calls(box))
+        m.key(ENTER)
+        side = lambda: "\n".join(l[118:] for l in m.term.lines())
+        check(m.wait(lambda: re.search(r"Writing", side()) and re.search(r"Speed  \d+ tok/s", side())), "says that it writes, and how fast", side())
+        check(m.wait("Done in"), "answered", m.screen())
+        calls = [c for c in cli_calls(box) if "--input-format" in c["args"]]
+        check(len(calls) == 1 and len(starts()) == 1 and calls[0]["pid"] == starts()[0]["pid"], "by the one that was started before", (len(calls), starts()))
+        check(m.wait(lambda: re.search(r"5 hours  37% used", side()) and re.search(r"7 days  12% used", side())), "what is used of the limits", side())
+        check("Opus 5.6" in side(), "the model by its name", side())
+        m.type("one more")
+        time.sleep(1)
+        check(len(starts()) == 1, "no second one while the first is open", starts())
+        m.clear_input()
+        m.send("/speed")
+        check(m.wait(lambda: re.search(r"Opus 5\.6 +\S+ +\d+ tok/s", m.screen())), "/speed lists the measured models", m.screen())
+        check(not any("fastMode" in a for x in starts() for a in x["args"]), "never in the mode that costs extra", starts())
+        m.key(ESC, 0.7)
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        COLS = old
+
+
+@test
+def graphics_card(check):
+    """In the Nominal profile of Windows Terminal nominal only marks where the pictures go, and sends nothing for them after that"""
+    m = check.maki(script=answering({"hello": reply("Hi there.")}), env={"WT_PROFILE_ID": "{D33B5EEC-0DE0-4C1A-9F1E-7A1B5E0C4D01}"})
+    m.ready()
+    def marked(area):
+        with m.term.lock:
+            return sum(c.bg.startswith(area) and len(c.bg) == 6 for row in m.term.screen.buffer.values() for c in row.values())
+    check(m.wait(lambda: marked("01") > COLS * 8), "the start screen is marked", marked("01"))
+    check(m.wait(LOGO), "with the keys below", m.screen())
+    time.sleep(3)
+    before = len(m.term.raw)
+    time.sleep(1.5)
+    drawn = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", "".join(m.term.raw[before:])).strip()
+    check(not drawn, "then nothing is sent for it", repr(drawn[:200]))
+    m.send("hello")
+    check(m.wait("Hi there.") and m.wait(lambda: marked("01") == 0, 3), "the start screen is gone", marked("01"))
+    m.send("/effects off")
+    check(m.wait("nothing moves by itself"), "/effects off", m.screen())
+    m.send("hello again")
+    check(m.wait(lambda: m.screen().count("Hi there.") >= 2) and marked("03") == 0, "no marks without effects", marked("03"))
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def small_window(check):
+    """The side column fits into a normal window, and effects can be turned off"""
+    global COLS
+    old, COLS = COLS, 120
+    try:
+        m = check.maki(answering({"hello": reply("Hi there.")}))
+        m.ready()
+        m.send("/side all")
+        m.send("hello")
+        side = lambda: "\n".join(l[84:] for l in m.term.lines())
+        check(m.wait(lambda: "Done in" in side() and "Context" in side() and "You asked" in side()), "the side column shows at 120 columns", m.screen())
+        check(m.wait(lambda: "Hi there." in m.screen()), "next to the chat", m.screen())
+        m.send("/effects off")
+        check(m.wait("nothing moves by itself"), "/effects off", m.screen())
+        m.send("hello again")
+        check(m.wait(lambda: m.screen().count("Hi there.") >= 2) and m.wait("Done in"), "everything works without them", m.screen())
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        COLS = old
+
+
+@test
+def glow(check):
+    """nominal glow changes only the profile of nominal"""
+    if not WINDOWS:
+        return check(True, "only for Windows Terminal")
+    import subprocess
+    box = Box({})
+    try:
+        env = dict(box.env(), LOCALAPPDATA=str(box.work / "local"))
+        frag = box.work / "local/Microsoft/Windows Terminal/Fragments/Nominal/nominal.json"
+        frag.parent.mkdir(parents=True)
+        (box.work / "glow.hlsl").write_text("x")
+        profile = {"profiles": [{"name": "Nominal", "icon": str(box.work / "nominal.png"), "experimental.pixelShaderPath": ""}]}
+        frag.write_text(json.dumps(profile))
+        own = box.work / "local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+        own.parent.mkdir(parents=True)
+        own.write_text("{ /* mine */ }")
+        os.utime(own, (1, 1))
+        run = lambda *a: subprocess.run([nominal_path(), "glow", *a], env=env, capture_output=True, text=True)
+        path = lambda: json.loads(frag.read_text())["profiles"][0]["experimental.pixelShaderPath"]
+        r = run("on")
+        check(r.returncode == 0 and path().endswith("glow.hlsl"), "on", (r.stdout, r.stderr, path()))
+        check(own.read_text() == "{ /* mine */ }" and own.stat().st_mtime > 1000, "Windows Terminal is told, its settings stay as they are")
+        r = run("off")
+        check(r.returncode == 0 and path() == "", "off", (r.stdout, r.stderr, path()))
+    finally:
+        box.remove()
+
+
+@test
+def own_tab(check):
+    """nominal typed in another profile opens where the graphics are, and only then"""
+    if not WINDOWS:
+        return check(True, "only for Windows Terminal")
+    def start(args=(), shader="glow.hlsl", **env):
+        box = Box({})
+        try:
+            box.program("wt", "import sys, json\nopen(%r, 'w').write(json.dumps(sys.argv[1:]))" % str(box.root / "wt.json"))
+            frag = Path(box.env()["LOCALAPPDATA"]) / "Microsoft/Windows Terminal/Fragments/Nominal/nominal.json"
+            frag.parent.mkdir(parents=True)
+            frag.write_text(json.dumps({"profiles": [{"name": "Nominal", "experimental.pixelShaderPath": shader}]}))
+            m = Maki(box=box, launcher=True, args=args, env=dict({"WT_SESSION": ""}, **env))
+            end = time.time() + 15
+            while time.time() < end and not (box.root / "wt.json").exists() and "nominal" not in m.screen():
+                time.sleep(0.1)
+            time.sleep(0.3)
+            m.close()
+            return json.loads((box.root / "wt.json").read_text()) if (box.root / "wt.json").exists() else None, str(box.work)
+        finally:
+            box.remove()
+    got, work = start(WT_SESSION="x", WT_PROFILE_ID="{61c54bbd-c2c6-5271-96e7-009a87ff44bf}")
+    check(got == ["-w", "0", "new-tab", "-p", "Nominal", "-d", work], "a tab in the same window, in this folder", got)
+    got, work = start()
+    check(got and got[:2] == ["-w", "new"], "from another terminal: a new window", got)
+    got, work = start(["fast"], WT_SESSION="x")
+    check(got and got[-1] == "fast", "fast stays fast", got)
+    check(start(WT_SESSION="x", WT_PROFILE_ID="{d33b5eec-0de0-4c1a-9f1e-7a1b5e0c4d01}")[0] is None, "already there: starts right here")
+    check(start(["here"], WT_SESSION="x")[0] is None, "nominal here stays")
+    check(start(shader="", WT_SESSION="x")[0] is None, "glow off: stays")
+
+
+@test
 def strip(check):
     """The lines above the input: what goes on and in which state"""
     def script(body):
@@ -539,17 +901,17 @@ def strip(check):
     m = check.maki(script)
     m.ready()
     line = lambda state, text: m.wait(lambda: re.search(r"%s +%s" % (state, text), m.screen()), 12)
-    check("working" not in m.screen(), "no line while nothing goes on", m.screen())
+    check("Working" not in m.screen(), "no line while nothing goes on", m.screen())
     m.send("slowcmd")
-    check(line("running", r"bash sleep 6; echo finished +[1-9]s +Ctrl\+B background"), "a running command, its time and key", m.screen())
+    check(line("Running", r"sleep 6; echo finished +[1-9]s .*Ctrl\+B background"), "a running command, its time and key", m.screen())
     m.key("\x02", 0.1)
-    check(line("in the background", r"bash sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
+    check(line("In the background", r"sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
     m.send("next one")
-    check(line("waiting", "your message, until the answer is done"), "a waiting message", m.screen())
-    check(line("done", "bash sleep 6; echo finished"), "the command is done", m.screen())
-    check(m.wait(lambda: "working" not in m.screen() and "done  " not in m.screen(), 25), "the lines go when all is done", m.screen())
+    check(line("Waiting", "your message goes along with the next step"), "a waiting message", m.screen())
+    check(line("Done", "sleep 6; echo finished"), "the command is done", m.screen())
+    check(m.wait(lambda: "Working" not in m.screen() and "Done  " not in m.screen(), 25), "the lines go when all is done", m.screen())
     m.key("\t", 0.1)
-    check(line("plan mode", "only reads and plans"), "plan mode is said for as long as it is on", m.screen())
+    check(line("Plan mode", "only reads and plans"), "plan mode is said for as long as it is on", m.screen())
     m.key("\t", 0.1)
     check(m.gone("only reads and plans"), "and no longer", m.screen())
     check(not m.problems(), "no warnings", m.problems())
@@ -567,7 +929,8 @@ def inside_claude(check):
         m = check.maki(box=box, keys=(), launcher=True)
         m.ready()
         m.send("editfile")
-        check(m.wait("Changed files") and "old.py" in m.screen() and "made.py" in m.screen(), "changed files are listed", m.screen())
+        check(m.wait("Changes") and "old.py" in m.screen() and "made.py" in m.screen(), "changed files are listed", m.screen())
+        m.send("/side all")
         check(m.wait("code changed, nothing run since"), "says that it was not tried", m.screen())
         time.sleep(1)
         m.send("/undo")
@@ -596,10 +959,10 @@ def start(check):
     check(m.ready(), "maki starts", m.screen())
     check(m.wait(LOGO), "start screen with the logo", m.screen())
     check("F1       menu" in m.screen() and "Ctrl+L   model" in m.screen(), "key hints lead to F1", m.screen())
-    check("Ask miku to" in m.screen() and "maki" not in m.screen().lower(), "the assistant is called miku", m.screen())
-    check(m.wait("vibe \u25b0"), "budget bar in the status bar", m.screen())
+    check("What should be done?" in m.screen() and "maki" not in m.screen().lower(), "the assistant is called miku", m.screen())
+    check(m.wait(lambda: re.search(r"Budget .*23%", m.screen())), "budget bar in the status bar", m.screen())
     colors = {c.fg for y in range(ROWS) for c in m.term.screen.buffer[y].values() if c.data.strip()}
-    check({"ffffff", "ff8a47", "a0a0a0"} <= colors, "theme nominal is active and the entrance is over", colors)
+    check({"e9e9ee", "3a3a43", "b9b9c4"} <= colors, "theme nominal is active and the entrance is over", colors)
     m.type("/")
     # maki shuffles plugin commands, and there are a few more than rows
     listed = lambda: sum(l.strip().startswith("/") for l in m.term.lines())
@@ -739,7 +1102,7 @@ def compaction(check):
     size["now"] = 1000
     m.send("four")
     check(m.wait(lambda: summaries(), 10), "105k tokens: compacts (the models themselves have 1M)", m.screen())
-    check("/100.0k" in m.screen().replace(" ", ""), "the window shown is the number that was set", m.screen())
+    check("of 100k" in m.screen(), "the window shown is the number that was set", m.screen())
 
 
 @test
@@ -814,7 +1177,7 @@ def move_commands(check):
     m.send("writing")
     m.wait("w w")
     m.send("also this")
-    check(m.wait("\u2197", 8) and m.wait("also this"), "sent while the model writes: the command is moved", m.screen())
+    check(m.wait("n the background", 8) and m.wait("also this"), "sent while the model writes: the command is moved", m.screen())
 
     m = check.maki()
     m.ready()
@@ -832,14 +1195,12 @@ def move_commands(check):
 
 @test
 def force_send(check):
-    """Ctrl+X Ctrl+S while the model writes: the answer is stopped and the message goes out"""
-    if not WINDOWS:
-        return
+    """Ctrl+X Ctrl+S while the model writes: nothing is stopped, the message goes along. Only agy can't do that and is stopped"""
 
     def script(body):
         text = last_user(body)
         if "long" in text and "hurry" not in text:
-            return reply(chunks=["w%d " % i for i in range(80)], chunk_delay=0.25)
+            return reply(chunks=["w%d " % i for i in range(16)], chunk_delay=0.2)
         return reply("Got: " + " + ".join(text.split()))
 
     for name, keys, enter in (
@@ -856,9 +1217,10 @@ def force_send(check):
             m.key(ENTER, 0.4)
         for k in keys:
             m.key(k, 0.2)
-        check(m.wait("Got: hurry + up", 5), name + " stops the answer and sends", m.screen())
-        check("w79" not in m.screen() and m.input_line() == "", name + ": nothing is left over", m.screen())
-        check("w3" in history_text(m.main_chats()[-1]["body"]), name + ": the model still knows what it wrote")
+        check(m.wait("goes along with the next step", 2), name + ": the line says where the message is", m.screen())
+        check(m.wait("Got:", 8) and "hurry up" in last_user(m.main_chats()[-1]["body"]), name + ": it is answered", m.screen())
+        check(m.wait(lambda: m.input_line() == "", 5) and "w15" in m.screen() and "ancelled" not in m.screen(), name + ": nothing was stopped", m.screen())
+        m.close()
 
     box = Box()
     box.program("claude", FAKE_CLI)
@@ -870,8 +1232,24 @@ def force_send(check):
         m.type("hurry up")
         m.key(CTRL_X, 0.2)
         m.key(CTRL_S, 0.2)
-        check(m.wait("Claude answers", 10), "the same with a subscription", m.screen())
-        check(cli_calls(box)[-1]["prompt"].strip().endswith("hurry up"), "it gets the message", cli_calls(box)[-1]["prompt"][-300:])
+        check(m.wait("goes along with the next step", 3), "with Claude nothing is stopped", m.screen())
+        check("ancelled" not in m.screen() and "Writing" in m.screen(), "it goes on writing", m.screen())
+    finally:
+        m.close()
+        box.remove()
+    if not WINDOWS:
+        return
+    box = Box()
+    box.program("agy", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True, env={"PATH": str(box.bin) + os.pathsep + os.environ["SystemRoot"] + "\\System32"})
+        m.ready()
+        m.send("slowly")
+        check(m.wait("part3 ", 20), "Gemini writes", m.screen())
+        m.type("hurry up")
+        m.key(alt("s"), 0.2)
+        check(m.wait("Gemini answers", 10), "Gemini is stopped and gets the message", m.screen())
+        check(cli_calls(box)[-1]["prompt"].strip().endswith("hurry up"), "as its next one", cli_calls(box)[-1]["prompt"][-300:])
     finally:
         m.close()
         box.remove()
@@ -902,6 +1280,29 @@ def goal_rounds(check):
     count = len(m.main_chats())
     time.sleep(1.5)
     check(len(m.main_chats()) == count, "goal_done stops the loop")
+
+
+@test
+def goal_quick_rounds(check):
+    """Rounds of every length up to 0.4 s: none may end just when the look for an Esc comes, and be taken for one"""
+    def script(body):
+        text = last_user(body)
+        if not body.get("tools"):
+            return reply("x")
+        if body["messages"][-1]["role"] == "tool":
+            return reply("done tool")
+        if "[/goal] The user" in text:
+            return reply(tools=[("goal_set", GOAL)])
+        if "[/goal, round 40]" in text:
+            return reply(tools=[("goal_done", {"summary": "all verified"})])
+        time.sleep(int(re.search(r"round (\d+)", text)[1]) / 100)
+        return reply("working on it")
+
+    m = check.maki(script)
+    m.ready()
+    m.send("/goal build a thing")
+    m.wait(lambda: "Goal finished" in m.screen() or "goal paused" in m.screen(), 50)
+    check("Goal finished after 40 rounds" in m.screen(), "forty rounds of different lengths, never paused", m.screen())
 
 
 @test
@@ -1074,31 +1475,327 @@ def viewer(check):
     check(m.wait("Files in this chat"), "Alt+V", m.screen())
 
 
-@test
-def ask_agent(check):
-    fake = r"""import json, os, sys
-sys.stdin.read()
-json.dump(sorted(os.environ), open(os.path.join(os.path.dirname(__file__), "env.json"), "w"))
-for e in ({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "x.txt"}}]}},
-          {"type": "result", "result": "Fake Claude says hi", "is_error": False}):
-    print(json.dumps(e), flush=True)
+# A claude that works for as long as the word "seconds<n>" in its task says, and notes when it began and ended
+WORKER_CLI = r"""import json, os, re, sys, time
+def out(e): print(json.dumps(e), flush=True)
+task, here = sys.stdin.read(), os.path.dirname(os.path.abspath(__file__))
+name = os.path.join(here, "ran-%d.json" % os.getpid())
+note = {"start": time.time(), "env": sorted(os.environ), "task": task}
+def save():
+    with open(name, "w", encoding="utf-8") as f: json.dump(note, f)
+save()
+out({"type": "assistant", "session_id": "s", "message": {"id": "m", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "x.txt"}}], "usage": {"input_tokens": 9000, "output_tokens": 100}}})
+time.sleep(float((re.findall(r"seconds([\d.]+)", task) or ["0"])[-1]))
+note["end"] = time.time(); save()
+if "breaks" in task: out({"type": "result", "is_error": True, "result": "limit reached"})
+else: out({"type": "result", "session_id": "s", "is_error": False, "result": "Fake Claude says hi", "usage": {"input_tokens": 9000, "output_tokens": 100}})
 """
+
+
+def crew(n, seconds=0.0, **more):
+    return [("workers", {"workers": [{"name": "Job %d" % i, "task": "do %d seconds%s" % (i, seconds), "agent": "claude"} for i in range(1, n + 1)], **more})]
+
+
+def worker_box():
     box = Box()
-    box.program("claude", fake)
+    box.program("claude", WORKER_CLI)
     box.program("agy", "raise SystemExit(1)")
+    return box
+
+
+def ran(box):
+    return [json.loads(p.read_text("utf-8")) for p in box.bin.glob("ran-*.json") if p.stat().st_size]
+
+
+@test
+def workers(check):
+    box = worker_box()
     try:
-        ask = [("ask_agent", {"agent": "claude", "prompt": "say hi", "description": "greet"})]
-        m = check.maki(answering({"askit": ask}), box=box)
+        three = crew(3, 3)
+        three[0][1]["workers"][1]["task"] += " breaks"
+        m = check.maki(answering({"askthem": three, "again": crew(2, 30)}), box=box)
         m.ready()
-        m.send("askit")
-        check(m.wait("done tool", 20), "ask_agent ran", m.screen())
+        m.send("askthem")
+        check(m.wait("Workers  "), "the board is there", m.screen())
+        check(all("Job %d" % i in m.screen() for i in (1, 2, 3)), "every worker is on it from the start", m.screen())
+        check(m.wait("Read x.txt"), "it says what they do", m.screen())
+        check(m.wait("done tool", 25), "the answer goes on when all are done", m.screen())
         result = tool_results(m.main_chats()[-1]["body"])[-1]
-        check("Fake Claude says hi" in result, "its answer goes to the model", result)
-        check("Read x.txt" in m.screen(), "its progress is shown", m.screen())
-        names = json.loads((box.bin / "env.json").read_text())
-        check("NOMINAL_AGENT" in names, "the other agent is told that it is one", names)
+        check(result.count("Fake Claude says hi") == 2 and "FAILED: limit reached" in result and "## Job 3" in result, "their reports go to the model", result)
+        check("2 of 3 done" in m.screen() and "1 failed" in m.screen(), "the board sums it up", m.screen())
+        names = ran(box)[0]["env"]
+        check("NOMINAL_AGENT" in names, "a worker is told that it is one", names)
         bad = [n for n in names if n == "TZ" or (n.startswith("NOMINAL_") and n != "NOMINAL_AGENT") or n in KEY_VARS.values()]
-        check(not bad, "the other agent gets no keys and no TZ", bad)
+        check(not bad, "a worker gets no keys and no TZ", bad)
+
+        m.key(alt("w"), 0.6)
+        check(m.wait("Report") and "Fake Claude says hi" in m.screen() and "Steps" in m.screen(), "Alt+W: the report and the steps", m.screen())
+        m.key(DOWN, 0.5)
+        check(m.wait("What went wrong") and "limit reached" in m.screen(), "Alt+W: why one failed", m.screen())
+        m.key(ESC, 0.5)
+        m.send("again")
+        check(m.wait("2 working"), "two more", m.screen())
+        check(m.wait(lambda: "Job 3" not in m.screen().split("Workers  ")[-1], 1.5), "the board shows only the new group", m.screen())
+        m.key(alt("w"), 0.6)
+        m.key("x", 0.3)
+        check(m.wait("1 stopped"), "x stops one", m.screen())
+        m.key("X", 0.3)
+        m.key("X", 0.3)
+        check(m.wait("2 stopped"), "X X stops the rest", m.screen())
+        m.key(ESC, 0.4)
+        check(m.wait(lambda: "STOPPED" in tool_results(m.main_chats()[-1]["body"])[-1]), "the model hears it")
+        check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def worker_view(check):
+    """A click on a worker shows its work in place of the chat, and there is a way back"""
+    global COLS
+    old, COLS = COLS, 178
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 6)}), box=box)
+        m.ready()
+        m.send("askthem")
+        m.wait("Read x.txt")
+        m.click("Job 2")
+        check(m.wait("‹ Main chat") and "do 2 seconds6" in m.screen(), "a click opens it: its task", m.screen())
+        check("askthem" not in m.screen() and "Read    x.txt" in m.screen(), "its steps are there instead of the chat", m.screen())
+        m.key("\t", 0.5)
+        check("do 1 seconds6" in m.screen(), "Tab goes on to the next", m.screen())
+        check(m.wait("Fake Claude says hi", 15), "its report, when it is done", m.screen())
+        m.key(ESC, 0.5)
+        check("askthem" in m.screen() and "‹ Main chat" not in m.screen(), "Esc goes back to the chat", m.screen())
+        check(m.wait("done tool", 15), "the answer went on meanwhile", m.screen())
+        m.click("Job 1")
+        check(m.wait("‹ Main chat"), "it opens later too", m.screen())
+        m.click("‹ Main chat")
+        check(m.gone("‹ Main chat", 3), "a click goes back", m.screen())
+        check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+    finally:
+        COLS = old
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+RETRY = "def retry():\n    delay = 100\n    return delay\n"
+
+
+@test
+def head_start(check):
+    """The first message comes with a map of the project and the places it is about"""
+    files = {"work/src/retry.py": RETRY, "work/src/shop.py": "x = 1\n", "work/.env": "RETRY=topsecret\n"}
+    m = check.maki(answering({"retry": reply("fine one"), "next": reply("fine two")}), files=files, env={"NOMINAL_PROJECT": ""})
+    m.ready()
+    m.send("the retry has no delay, please fix that")
+    check(m.wait("fine one"), "it answers", m.screen())
+    sent = last_user(m.main_chats()[0]["body"])
+    check(sent.startswith("the retry has no delay, please fix that"), "the message comes first", sent)
+    check("src/retry.py (3 lines)" in sent and "1: def retry():" in sent and "retry.py shop.py" in sent, "the map and the places", sent)
+    check("topsecret" not in sent, "nothing out of .env", sent)
+    check("Looked up first: the project, retry.py" in m.screen(), "the user sees one line about it", m.screen())
+    check("written by the user" not in m.screen(), "and not all of it", m.screen())
+    m.send("next one please")
+    check(m.wait("fine two"), "it goes on", m.screen())
+    sent = last_user(m.main_chats()[-1]["body"])
+    check("nominal summary" not in sent, "only once in a chat", sent)
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
+def own_check(check):
+    """After a change the project is checked, and the model fixes what it broke before it is done"""
+    def script(body):
+        if not body.get("tools"):
+            return reply("A summary.")
+        text = history_text(body)
+        if body["messages"][-1]["role"] == "tool":
+            return reply("It is repaired now." if "nominal checked the project" in text else "I changed it.")
+        if "nominal checked the project" in last_user(body):
+            return reply(tools=[("write", {"path": "a.py", "content": "x = 1\n"})])
+        if "nothing" in last_user(body):
+            return reply("Only words.")
+        return reply(tools=[("write", {"path": "a.py", "content": "x = (\n"})])
+
+    m = check.maki(script, env={"NOMINAL_PROJECT": ""})
+    m.ready()
+    m.send("breakit now please")
+    check(m.wait("It is repaired now.", 25), "it is sent back and repairs it", m.screen())
+    back = [last_user(r["body"]) for r in m.main_chats() if "nominal checked the project" in last_user(r["body"])]
+    check(back and "a.py" in back[0], "with the error", back[:1])
+    check("Check failed: " in m.screen() and "Fix what your changes caused" not in m.screen(), "the user sees one line", m.screen())
+    check(m.wait("passed"), "the second check passes, and the result says so", m.screen())
+    check((m.box.work / "a.py").read_text("utf-8") == "x = 1\n", "the file is right")
+    n = len(m.main_chats())
+    m.send("nothing to do")
+    check(m.wait("Only words."), "an answer without changes", m.screen())
+    time.sleep(1)
+    check(len(m.main_chats()) == n + 1, "is not checked", len(m.main_chats()) - n)
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
+def learns_commands(check):
+    """Which tests work here is known in the next chat, and they run by themselves after a change"""
+    test_file = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        import a\n        self.assertEqual(a.x, 1)\n"
+    run = "python -m unittest test_a.py"
+    rules = {"runtests": bash(run), "change": [("write", {"path": "a.py", "content": "x = 2\n"})]}
+
+    def script(body):
+        if "nominal checked the project" in last_user(body) and body.get("tools"):
+            return reply("I leave it.")
+        return answering(rules)(body)
+
+    box = Box({"work/a.py": "x = 1\n", "work/test_a.py": test_file})
+    if WINDOWS:  # the one that runs these tests, not the one of the Store
+        (box.bin / "python.cmd").write_text('@"%s" %%*\n' % sys.executable, "utf-8")
+        (box.bin / "python").write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable.replace("\\", "/"), "utf-8")
+    try:
+        m = check.maki(script, box=box, env={"NOMINAL_PROJECT": ""})
+        m.ready()
+        m.send("runtests")
+        check(m.wait("done tool", 20), "the model runs the tests", m.screen())
+        store = box.home / ".nominal" / "learned"
+        check(m.wait(lambda: store.is_dir() and any(run in p.read_text("utf-8") for p in store.glob("*.json"))), "it is remembered")
+        m.send("change it")
+        check(m.wait("I leave it.", 25), "they run after a change and find the mistake", m.screen())
+        m.term.kill()
+        m = check.maki(script, box=box, env={"NOMINAL_PROJECT": ""})
+        m.ready()
+        m.send("hello there my friend")
+        m.wait_chats(1)
+        sent = last_user(m.main_chats()[0]["body"])
+        check(run + " (worked" in sent, "the next chat knows the command", sent)
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def worker_keys(check):
+    """A key that is only in the environment, not stored: maki hides it from what it starts, a worker needs it all the same"""
+    m = check.maki(answering({"askthem": [("workers", {"workers": [{"name": "Singer", "task": "sing a song", "effort": "low"}]})],
+                              "sing a song": reply("La la la")}), env={"NOMINAL_MAKI": maki_path()})
+    m.ready()
+    m.send("askthem")
+    check(m.wait("done tool", 25), "it ends", m.screen())
+    result = tool_results(m.main_chats()[-1]["body"])[-1]
+    check("La la la" in result and "policy" not in result, "it works on the model of the chat", result)
+
+
+@test
+def stopped_workers(check):
+    """Esc Esc ends the answer and its workers, and the board says so"""
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 40)}), box=box)
+        m.ready()
+        m.send("askthem")
+        check(m.wait("2 working"), "they work", m.screen())
+        m.key(ESC, 0.2)
+        m.key(ESC, 0.2)
+        check(m.wait("2 stopped", 6), "both are shown as stopped", m.screen())
+        check("cancel hook failed" not in box.logs(), "no error behind it", "\n".join(m.problems())[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def ctrl_c(check):
+    """Ctrl+C is what people press to copy: with patches/maki-ctrl-c.patch it stops nothing"""
+    if b"Selected text is copied already" not in Path(maki_path()).read_bytes():
+        return check(True, "only with the patched maki")
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 6)}), box=box)
+        m.ready()
+        m.send("askthem")
+        check(m.wait("2 working"), "they work", m.screen())
+        m.key(CTRL_C, 0.1)
+        check(m.wait("Still working", 3), "it says how to stop", m.screen())
+        m.key(CTRL_C, 0.3)
+        check("2 working" in m.screen() and "Cancelled" not in m.screen(), "nothing was stopped", m.screen())
+        check(m.wait("done tool", 20) and "2 of 2 done" in m.screen(), "all of it is finished", m.screen())
+        m.key(CTRL_C, 0.3)
+        check(m.wait(lambda: not m.term.running(), 5), "with nothing to do it still quits")
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def many_workers(check):
+    """More than any limit of maki lets through: 8 subagents, 16 in the background, 25 in a batch"""
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(30, 14)}), box=box)
+        m.ready()
+        m.send("askthem")
+        check(m.wait(lambda: len(ran(box)) == 30, 30), "all 30 start", len(ran(box)))
+        check(m.wait("30 working", 5), "the board counts them", m.screen())
+        check(m.wait("done tool", 60), "all come back", m.screen())
+        all_ = ran(box)
+        check(max(a["start"] for a in all_) < min(a["end"] for a in all_), "all 30 worked at the same moment")
+        check(tool_results(m.main_chats()[-1]["body"])[-1].count("Fake Claude says hi") == 30, "30 reports")
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def claude_subagents(check):
+    """The subagents of Claude itself and the agents it starts in the shell are on the same board"""
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("use subagents")
+        check(m.wait("2 working", 20) and m.wait(lambda: "Inner a1" in m.screen() and "Read a2.rs" in m.screen(), 1.5), "both are on the board with their step", m.screen())
+        check(m.wait("2 of 2 done", 10), "and how they ended", m.screen())
+        check(m.screen().split("Workers  ")[0].count("a1.rs") == 0, "their steps don't fill the chat", m.screen())
+        m.key(alt("w"), 0.6)
+        check(m.wait("Report of a1"), "Alt+W: what one found", m.screen())
+        m.key(ESC, 0.4)
+        chat = next(p.name[6:-5] for p in (box.home / ".nominal" / "bridge").glob("spent-*.json"))
+        e = {**box.env(), "NOMINAL_CHAT": chat}
+        p = subprocess.Popen([nominal_path(), "agent", "run", "--agent", "claude", "--name", "From the shell", "slowly"], cwd=box.work, env=e,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            m.send("second")
+            check(m.wait("From the shell", 15), "an agent that Claude starts in the shell is there too", m.screen())
+        finally:
+            p.kill()
+            p.wait()
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def workers_in_background(check):
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 6), "hello": reply("Hello to you.")}), box=box)
+        m.ready()
+        m.send("askthem")
+        check(m.wait("2 working"), "they work", m.screen())
+        m.send("hello")
+        check(m.wait("Hello to you.", 6) and "2 working" in m.screen(), "a message is answered while they work", m.screen())
+        check(m.wait("2 of 2 done", 20), "they go on", m.screen())
+        check(m.wait(lambda: json.dumps(m.main_chats()[-1]["body"]["messages"][-3:]).count("Fake Claude says hi") == 2, 10), "their reports arrive on their own",
+              json.dumps(m.main_chats()[-1]["body"]["messages"][-3:])[:1500])
     finally:
         for maki in check.makis:
             maki.term.kill()
@@ -1145,8 +1842,33 @@ def answer(prompt):
     def use(id, command): out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
     def used(id, text): out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}})
     def background(*names): out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "t1", "description": n, "start_time": int(time.time() * 1000)} for n in names]})
+    if "flowing" in last:
+        for i in range(60): text("some words of it "); time.sleep(0.03)
     if "steps" in last:
         use("s1", "count sheep"); time.sleep(1.2); used("s1", "x" * 8000)
+    if "longfile" in last:
+        path = os.path.join(os.getcwd(), "src", "long.py")
+        def ev(e): out({"type": "stream_event", "session_id": session, "event": e})
+        ev({"type": "message_start", "message": {}})
+        ev({"type": "content_block_start", "content_block": {"type": "thinking", "thinking": ""}})
+        for _ in range(10): ev({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "the prices are wrong "}}); time.sleep(0.1)
+        ev({"type": "content_block_start", "content_block": {"type": "tool_use", "id": "w1", "name": "Write", "input": {}}})
+        whole = json.dumps({"file_path": path, "content": "x = 1\n" * 90})
+        for i in range(0, len(whole), 24): ev({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": whole[i:i + 24]}}); time.sleep(0.05)
+        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "w1", "name": "Write", "input": json.loads(whole)}]}})
+        out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]},
+             "tool_use_result": {"type": "update", "structuredPatch": [{"lines": [" same", "-old price", "+new price"]}]}})
+        use("f1", "make prices"); out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "f1", "content": "no rule for prices", "is_error": True}]}})
+    if "twosteps" in last:
+        use("t1", "step one"); time.sleep(2.5); used("t1", "ok")
+        extra = []
+        while not inbox.empty(): extra.append(inbox.get())
+        for m in [m for m in extra if m["type"] == "user"]:
+            out({"type": "user", "session_id": session, "isReplay": True, "message": m["message"]})
+            text("Heard: " + m["message"]["content"] + ". ")
+        use("t2", "step two"); time.sleep(1); used("t2", "ok")
+    if "selfmade" in last:
+        out({"type": "system", "subtype": "task_started", "task_id": "n1", "tool_use_id": "nested1", "description": "Nested one", "task_type": "local_agent"})
     if "editfile" in last:
         for name, new in (("old.py", "new = 2\r\n"), ("made.py", "x")):
             path = os.path.join(os.getcwd(), name)
@@ -1155,14 +1877,24 @@ def answer(prompt):
             out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": name, "name": "Write", "input": {"file_path": path}}]}})
             out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": name, "content": "ok"}]},
                  "tool_use_result": {"type": "create" if old is None else "update", "filePath": path, "structuredPatch": [], "originalFile": old and old.replace("\r\n", "\n")}})
+    if "subagents" in last:
+        ids = ["a1", "a2"]
+        for i in ids: out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": i, "name": "Agent", "input": {"description": "Inner " + i, "prompt": "look at " + i, "subagent_type": "general"}}]}})
+        for i in ids: out({"type": "assistant", "session_id": session, "parent_tool_use_id": i, "message": {"id": "in" + i, "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": "x" + i, "name": "Read", "input": {"file_path": i + ".rs"}}], "usage": {"input_tokens": 5000, "output_tokens": 10}}})
+        time.sleep(2.5)
+        for i in ids: used(i, "Report of " + i)
+        time.sleep(1)
     if "holdtool" in last:
         use("h1", "sleep long")
         out({"type": "system", "subtype": "task_started", "task_id": "t1", "tool_use_id": "h1"})
         while inbox.empty(): time.sleep(0.05)
         asked = inbox.get()["request"]["subtype"]
-        background("sleep long")
+        background("sleep long"); time.sleep(0.8)  # a real one has to think before it goes on
         out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "h1", "content": "moved by " + asked}]}, "tool_use_result": {"backgroundTaskId": "t1"}})
         threading.Timer(4, lambda: inbox.put({"type": "news"})).start()
+    if "sendworkers" in last:
+        background("two workers")
+        threading.Timer(3, lambda: inbox.put({"type": "reports"})).start()
     if "usetool" in last:
         if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "make it"}}}})
         else: out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "make it"}}]}})
@@ -1176,11 +1908,12 @@ def answer(prompt):
         out({"event": "result", "result": {"conversation_id": session, "status": "SUCCESS", "response": says}})
     else:
         for _ in range(2):  # one for every block, each with the same early count
-            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": says}], "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 5}}})
+            out({"type": "assistant", "session_id": session, "message": {"id": "msg_1", "content": [{"type": "text", "text": says}], "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 5}}})
         out({"type": "stream_event", "session_id": session, "event": {"type": "message_delta", "delta": {}, "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 7000}}})
         out({"type": "rate_limit_event", "session_id": session, "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.37, "resetsAt": 1900000000}, "seven_day": {"utilization": 0.12, "resetsAt": 1900000000}}}})
         out({"type": "result", "session_id": session, "is_error": False, "result": says})
 if stays:
+    with open(os.path.join(here, "starts.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "args": args}) + "\n")
     def listen():
         for line in sys.stdin: inbox.put(json.loads(line))
         inbox.put({"type": "end"})
@@ -1188,6 +1921,13 @@ if stays:
     while True:
         m = inbox.get()
         if m["type"] == "end": break
+        if m["type"] == "reports":  # two workers are done, and it takes its time to read what they say
+            out({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "h1", "status": "completed"})
+            out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+            out({"type": "stream_event", "session_id": session, "event": {"type": "message_start", "message": {}}})
+            time.sleep(36)
+            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": "Both workers found nothing."}]}})
+            out({"type": "result", "session_id": session, "is_error": False, "result": "Both workers found nothing."})
         if m["type"] == "news":
             out({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "h1", "status": "completed"})
             out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
@@ -1198,6 +1938,26 @@ if stays:
 else:
     answer(next((a[8:] for a in args if a.startswith("--print=")), "") if agy else sys.stdin.read())
 """
+
+
+@test
+def late_reports(check):
+    """Claude's workers go on after its answer. When they are done it reads their reports, and what it says then has to come by itself,
+    also when that takes long"""
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("sendworkers")
+        check(m.wait("answers call"), "it answers at once", m.screen())
+        check(m.wait("reads the results", 15), "the user sees that it goes on", m.screen())
+        check(m.wait("Both workers found nothing.", 50), "its answer comes without a new message", m.screen())
+        check(m.gone("reads the results", 5), "and then it rests", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
 
 
 def cli_calls(box):
@@ -1240,13 +2000,13 @@ def subscriptions(check):
         c = turn("first usetool", "Claude answers")
         check(c["model"] == "claude-opus-5-6" and not c["resume"], "Claude is the first choice", c["args"])
         check(Path(c["cwd"]).resolve() == box.work.resolve(), "it works in the chat's folder", c["cwd"])
-        check("Bash make it" in m.screen().replace("`", ""), "its tools are shown", m.screen())
+        check(re.search(r"Run +make it", m.screen()), "its tools are shown", m.screen())
         system = " ".join(c["args"])
         check("MARK-CLAUDE" in system and "MARK-AGENTS" not in system and "agent run" in system, "gets CLAUDE.md and the workers", system)
-        bad = [n for n in c["env"] if n.startswith(("NOMINAL_", "ANTHROPIC_")) or n == "TZ"]
+        bad = [n for n in c["env"] if n != "NOMINAL_CHAT" and n.startswith(("NOMINAL_", "ANTHROPIC_")) or n == "TZ"]
         check(not bad, "gets nothing of nominal's environment", bad)
         session, first = "cla-%d" % c["pid"], c["pid"]
-        check(m.wait("67.0k/400.0k"), "the context is what the last step read and wrote, of the size that was set", m.screen())
+        check(m.wait(lambda: re.search(r"1[67]% of 400k", m.screen())), "the context is what the last step read and wrote, of the size that was set", m.screen())
         c = turn("second", "Claude answers")
         check(c["resume"] == session and c["prompt"].strip().endswith("second") and "first" not in c["prompt"],
               "the next turn goes on in its session with only the new message", c)
@@ -1573,13 +2333,13 @@ def diff(check, *kinds):
             m.send("change it")
             m.wait("done tool", 20)
             m.send("/diff")
-            ok = m.wait("+after") and "-before" in m.screen()
+            ok = m.wait("+ after") and "- before" in m.screen()
             check(ok and "fresh.txt" in m.screen(), kind + ": /diff shows changed and new files", m.screen())
             if kind == "no git":  # git repos only name new files
                 screen = m.screen()
                 check(screen.find("fresh.txt") < screen.find("old.txt"), "the files are sorted", screen)
                 m.key(ESC + "[F", 0.5)
-                check(m.wait("+row 79"), "and a long diff is whole", m.screen())
+                check(m.wait("80 + row 79"), "and a long diff is whole, with line numbers", m.screen())
         finally:
             for maki in check.makis:
                 maki.term.kill()

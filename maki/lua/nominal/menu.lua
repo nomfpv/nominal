@@ -57,6 +57,7 @@ local MENU = {
     { "Choose the model", "Ctrl+L", "/model" },
     { "Choose how long it thinks", "Alt+T", "/thinking" },
     { "Budget and tokens used", "/usage", "/usage" },
+    { "Which of my models is the fastest", "/speed", "/speed" },
   },
   {
     "Files and commands",
@@ -72,6 +73,7 @@ local MENU = {
     { "Run a command in the background …", "/bg", "/bg " },
     { "Move the running command to the background", "Ctrl+B", require("nominal.commands").to_background },
     { "What is running in the background", "Ctrl+X", "/tasks" },
+    { "Look inside the workers: steps, reports, stop", "Alt+W", "/workers" },
     { "Change the folder …", "/cd", "/cd " },
   },
   {
@@ -82,6 +84,8 @@ local MENU = {
     { "MCP servers", "/mcp", "/mcp" },
     { "What it remembers", "/memory", "/memory" },
     { "Side column: show or hide", "Alt+B", "/side" },
+    { "Light and movement: on or off", "/effects", "/effects" },
+    { "Pictures by the graphics card: on or off", "/effects glow", "/effects glow" },
     { "Colors", "/theme", "/theme" },
     { "All shortcuts", "/help", "/help" },
     { "Quit", "/exit", "/exit" },

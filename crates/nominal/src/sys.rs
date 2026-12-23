@@ -143,6 +143,8 @@ pub fn press_esc_twice() -> Result<u8> {
 /// Starts a program that lives on without this one
 pub fn detach(cmd: &mut Command) -> Result<()> {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // Windows ends a console program together with the window it was started in, unless it has a console of its own
+    no_window(cmd);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     cmd.spawn().map(drop).map_err(|e| format!("could not start {}: {e}", cmd.get_program().to_string_lossy()))
@@ -197,6 +199,25 @@ pub fn watch(child: &std::process::Child) {
     let mut sh = Command::new("/bin/sh");
     sh.args(["-c", WAIT, "sh", &std::process::id().to_string(), &child.id().to_string()]);
     let _ = detach(&mut sh);
+}
+
+/// A worker leaves the processor to the window the user types in. What it starts later does the same.
+pub fn step_back(child: &std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, SetPriorityClass};
+        // SAFETY: the handle is open as long as the borrow lasts
+        unsafe { SetPriorityClass(child.as_raw_handle() as _, BELOW_NORMAL_PRIORITY_CLASS) };
+    }
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+        }
+        // SAFETY: a plain system call. 0: a process
+        unsafe { setpriority(0, child.id(), 5) };
+    }
 }
 
 /// Programs started later don't get this connection too. On Windows they would, and keep it open after we are done with it.
@@ -267,6 +288,59 @@ fn runs(path: &Path, folder: bool, executable: bool) -> bool {
     if folder { listed && cfg!(target_os = "macos") } else { listed || executable }
 }
 
+/// "Microsoft.WindowsTerminal_1.25.3521.0_x64__..." in the path of the program: 1.22 was the first that draws pictures
+#[cfg(any(windows, test))]
+fn terminal_draws(path: &str) -> bool {
+    let Some(version) = path.split("WindowsTerminal").find_map(|p| p.strip_prefix('_').or(p.strip_prefix("Preview_"))) else {
+        return false;
+    };
+    let mut numbers = version.split('.').map_while(|n| n.parse::<u32>().ok());
+    (numbers.next(), numbers.next()) >= (Some(1), Some(22))
+}
+
+/// Whether this runs in a Windows Terminal that draws real pictures. It says so nowhere, only its version tells.
+#[cfg(windows)]
+pub fn shows_pictures() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    // Another terminal that was started from there, like the one in VS Code, names itself
+    if std::env::var_os("WT_SESSION").is_none() || std::env::var_os("TERM_PROGRAM").is_some() {
+        return false;
+    }
+    let mut paths = Vec::new();
+    // SAFETY: plain Win32 calls on structs of their own size; every handle that was opened is closed
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..std::mem::zeroed() };
+        let mut more = Process32FirstW(all, &mut entry);
+        while more != 0 {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("WindowsTerminal.exe") {
+                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                if !process.is_null() {
+                    let (mut path, mut size) = ([0u16; 1024], 1024);
+                    if QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut size) != 0 {
+                        paths.push(String::from_utf16_lossy(&path[..size as usize]));
+                    }
+                    CloseHandle(process);
+                }
+            }
+            more = Process32NextW(all, &mut entry);
+        }
+        CloseHandle(all);
+    }
+    // With two versions open nobody knows which one this is: then both have to be able to
+    !paths.is_empty() && paths.iter().all(|p| terminal_draws(p))
+}
+#[cfg(not(windows))]
+pub fn shows_pictures() -> bool {
+    false
+}
+
 /// `_open <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead.
 pub fn open(args: &[String]) -> Result<u8> {
     let path = Path::new(args.first().ok_or("usage: _open <path>")?);
@@ -329,6 +403,13 @@ pub fn read_hidden() -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn knows_the_terminals_that_draw() {
+        let path = |v: &str| format!(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal{v}_x64__8wekyb3d8bbwe\WindowsTerminal.exe");
+        assert!(super::terminal_draws(&path("_1.25.3521.0")) && super::terminal_draws(&path("Preview_1.22.1.0")));
+        assert!(!super::terminal_draws(&path("_1.21.3231.0")) && !super::terminal_draws(r"C:\tools\WindowsTerminal.exe"));
+    }
 
     #[test]
     fn programs_are_not_opened() {

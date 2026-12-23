@@ -3,6 +3,7 @@
 -- the same way, so it can be undone too. Changes made by shell commands are not covered; git is there for those.
 local util = require("nominal.util")
 local ListPicker = require("maki.list_picker")
+local parse = require("nominal.diff").parse
 
 local MAX_SIZE = 20 * 1024 * 1024
 local KEEP = 100 -- messages with changes, per chat
@@ -183,8 +184,7 @@ local function run(cmd)
   return r and r.exit_code, table.concat(out, "\n")
 end
 
-local function diff()
-  local session = maki.session.current()
+local function git_diffs(session)
   local out = {}
   local git = { "git", "-c", "core.quotepath=off", "--no-pager" }
   local function with(...)
@@ -195,12 +195,25 @@ local function diff()
     return run(cmd)
   end
   if with("rev-parse", "--verify", "HEAD") == 0 then
-    local _, text = with("diff", "--no-ext-diff", "HEAD")
+    local _, text = with("diff", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "--relative", "HEAD")
+    out = parse(text)
+    -- Files git doesn't know yet are compared with nothing. Many of them are rarely meant to be read.
     local _, new = with("ls-files", "--others", "--exclude-standard")
-    if util.trim(new) ~= "" then
-      out[1] = "New files:\n  " .. util.trim(new):gsub("\n", "\n  ") .. "\n"
+    local n = 0
+    for path in new:gmatch("[^\n]+") do
+      n += 1
+      if n <= 30 then
+        local empty = maki.fs.joinpath(dir(session), "empty")
+        maki.fs.mkdir(dir(session), { parents = true })
+        maki.fs.write(empty, "")
+        local _, all = with("diff", "--no-ext-diff", "--no-index", "--", empty, path)
+        local f = parse(all)[1]
+        if f then
+          f.path, f.new = path, true
+          out[#out + 1] = f
+        end
+      end
     end
-    out[#out + 1] = util.trim(text) ~= "" and text or nil
   else
     -- No git here: compare with the copies
     local empty = maki.fs.joinpath(dir(session), "empty")
@@ -213,22 +226,28 @@ local function diff()
       maki.fs.write(empty, "")
       local old = f.copy and maki.fs.joinpath(dir(session), f.copy) or empty
       local _, text = with("diff", "--no-index", "--", old, maki.fs.metadata(f.path) and f.path or empty)
-      if text ~= "" then
-        out[#out + 1] = f.path .. "\n" .. text
+      local one = parse(text)[1]
+      if one then
+        one.path, one.new, one.gone = f.path, f.missing, not maki.fs.metadata(f.path)
+        out[#out + 1] = one
       end
     end
   end
-  if #out == 0 then
+  return out
+end
+
+local function diff(at)
+  local files = git_diffs(maki.session.current())
+  if #files == 0 then
     return maki.ui.flash("No changes.")
   end
-  local file = maki.fs.joinpath(maki.session.data_dir({ session = session }), "changes.diff")
-  maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
-  maki.fs.write(file, table.concat(out, "\n"))
-  maki.api.run_command("/view " .. file)
+  require("nominal.diff").show(files, at)
 end
 
 maki.api.register_command({ name = "/undo", description = "Take back what the model did to files, message by message", handler = undo })
-maki.api.register_command({ name = "/diff", description = "Show what changed in the files", handler = diff })
+maki.api.register_command({ name = "/diff", description = "Show what changed in the files", handler = function()
+  diff()
+end })
 
 local M = {}
 
@@ -261,6 +280,27 @@ function M.adopt(session, files)
     util.write_json(maki.fs.joinpath(dir(session), "steps.json"), list)
   end
   return new
+end
+-- All changes, beginning with those of one file
+M.diff = diff
+
+-- Lines added and taken out since the last message, or since the first one: path -> { plus, minus }
+function M.count(session, whole)
+  local list, out = steps(session), {}
+  local from = whole and 1 or #list
+  local empty = maki.fs.joinpath(dir(session), "empty")
+  for i, f in ipairs(#list > 0 and before(list, from) or {}) do
+    if i > 40 then
+      break
+    end
+    maki.fs.write(empty, "")
+    local old = f.copy and maki.fs.joinpath(dir(session), f.copy) or empty
+    -- Without a count: a picture, and a file that was never there or is as it was
+    local _, text = run({ "git", "--no-pager", "diff", "--no-index", "--numstat", "--", old, maki.fs.metadata(f.path) and f.path or empty })
+    local plus, minus = text:match("^(%d+)%s+(%d+)")
+    out[f.path] = plus and { tonumber(plus), tonumber(minus) } or nil
+  end
+  return out
 end
 -- The files the model changed in a chat, the newest first
 function M.files(session)

@@ -1,5 +1,5 @@
-# Nominal: neutral graphite and one orange accent. Three steps of brightness carry the order: what you wrote and the answer
-# first, the work in between behind them, counters and times last. No italics, terminal fonts slant them badly.
+# Nominal: almost black, bright text, two colours that mean something: ice blue for what is done and what you can press, teal
+# for what happens right now. Green and red only for added, removed, passed and failed. No italics, terminal fonts slant them badly.
 
 "comment"                         = { fg = "comment" }
 "comment.block"                   = { fg = "comment" }
@@ -11,18 +11,18 @@
 "constant.builtin.boolean"        = { fg = "sand" }
 "constant.macro"                  = { fg = "sand" }
 "constant.numeric"                = { fg = "sand" }
-"constant.character"              = { fg = "green" }
-"string"                          = { fg = "green" }
-"string.symbol"                   = { fg = "green" }
+"constant.character"              = { fg = "sand" }
+"string"                          = { fg = "sand" }
+"string.symbol"                   = { fg = "sand" }
 "constant.character.escape"       = { fg = "teal" }
 "string.regexp"                   = { fg = "teal" }
 "string.special"                  = { fg = "teal" }
-"constructor"                     = { fg = "blue" }
-"function"                        = { fg = "blue" }
-"function.builtin"                = { fg = "blue" }
-"function.call"                   = { fg = "blue" }
-"function.macro"                  = { fg = "blue" }
-"function.method"                 = { fg = "blue" }
+"constructor"                     = { fg = "bright" }
+"function"                        = { fg = "bright" }
+"function.builtin"                = { fg = "bright" }
+"function.call"                   = { fg = "bright" }
+"function.macro"                  = { fg = "bright" }
+"function.method"                 = { fg = "bright" }
 "label"                           = { fg = "blue" }
 "error"                           = { fg = "red" }
 "warning"                         = { fg = "sand" }
@@ -31,17 +31,17 @@
 "diff.delta"                      = { fg = "sand" }
 "diff.minus"                      = { fg = "red" }
 "diff.plus"                       = { fg = "green" }
-"keyword"                         = { fg = "orange" }
-"keyword.control.conditional"     = { fg = "orange" }
-"keyword.control.exception"       = { fg = "orange" }
-"keyword.control.import"          = { fg = "orange" }
-"keyword.control.repeat"          = { fg = "orange" }
-"keyword.directive"               = { fg = "orange" }
-"keyword.function"                = { fg = "orange" }
-"keyword.return"                  = { fg = "orange" }
-"keyword.storage"                 = { fg = "orange" }
-"keyword.storage.modifier"        = { fg = "orange" }
-"keyword.storage.type"            = { fg = "orange" }
+"keyword"                         = { fg = "accent" }
+"keyword.control.conditional"     = { fg = "accent" }
+"keyword.control.exception"       = { fg = "accent" }
+"keyword.control.import"          = { fg = "accent" }
+"keyword.control.repeat"          = { fg = "accent" }
+"keyword.directive"               = { fg = "accent" }
+"keyword.function"                = { fg = "accent" }
+"keyword.return"                  = { fg = "accent" }
+"keyword.storage"                 = { fg = "accent" }
+"keyword.storage.modifier"        = { fg = "accent" }
+"keyword.storage.type"            = { fg = "accent" }
 "keyword.operator"                = { fg = "quiet" }
 "operator"                        = { fg = "quiet" }
 "punctuation"                     = { fg = "quiet" }
@@ -63,7 +63,7 @@
 "markup.quote"                    = { fg = "dim" }
 "markup.raw"                      = { fg = "sand" }
 "markup.strikethrough"            = { modifiers = ["crossed_out"] }
-"tag"                             = { fg = "orange" }
+"tag"                             = { fg = "accent" }
 "type"                            = { fg = "teal" }
 "type.builtin"                    = { fg = "teal" }
 "type.enum.variant"               = { fg = "teal" }
@@ -71,48 +71,46 @@
 "variable.other"                  = { fg = "foreground" }
 "variable.other.member"           = { fg = "foreground" }
 "variable.parameter"              = { fg = "foreground" }
-"variable.builtin"                = { fg = "orange" }
+"variable.builtin"                = { fg = "accent" }
 
 [palette]
-background = "#191919"
-sunken     = "#131313"
-raised     = "#2a2a2a"
-band       = "#33251c"
-line       = "#4a4a4a"
-faint      = "#7c7c7c"
-dim        = "#a0a0a0"
-soft       = "#c4c4c4"
-foreground = "#e2e2e2"
+background = "#0e0e10"
+sunken     = "#151518"
+raised     = "#1e1e22"
+line       = "#3a3a43"
+faint      = "#8e8e9a"
+dim        = "#b9b9c4"
+soft       = "#b9b9c4"
+foreground = "#e9e9ee"
 bright     = "#ffffff"
-accent     = "#ff8a47"
-orange     = "#ff9d66"
-sand       = "#ecc27e"
-green      = "#a6d189"
-teal       = "#7fd4c1"
-blue       = "#8cbcf5"
-red        = "#ff7b7b"
-quiet      = "#b0b0b0"
-comment    = "#8f8f8f"
-doc        = "#a5a59a"
-mode_build = "#ff8a47"
-mode_plan  = "#8cbcf5"
-mode_bash  = "#a6d189"
+accent     = "#a4bcff"
+sand       = "#e8cfa0"
+green      = "#86d6a5"
+teal       = "#7be0cf"
+blue       = "#a4bcff"
+red        = "#f0909a"
+quiet      = "#b9b9c4"
+comment    = "#8e8e9a"
+doc        = "#9c9ca8"
+mode_build = "#a4bcff"
+mode_plan  = "#7be0cf"
+mode_bash  = "#e8cfa0"
 
 [ui]
-# What you wrote: a band across the chat, so every turn is easy to find
+# What you wrote: the only text on a ground of its own, so every turn is easy to find
 user               = { fg = "accent", modifiers = ["bold"] }
-user_bg            = { bg = "band" }
-user_text          = { fg = "bright" }
+user_bg            = { bg = "raised" }
+user_text          = { fg = "bright", modifiers = ["bold"] }
 
 # The answer: the brightest thing on the screen
 assistant          = { fg = "foreground" }
 assistant_prefix   = { fg = "accent" }
-heading            = { fg = "accent", modifiers = ["bold"] }
+heading            = { fg = "bright", modifiers = ["bold"] }
 bold               = { fg = "bright", modifiers = ["bold"] }
 italic             = { fg = "bright" }
 bold_italic        = { fg = "bright", modifiers = ["bold"] }
-inline_code        = { fg = "sand", bg = "raised" }
-code_block         = { fg = "foreground" }
+inline_code        = { fg = "accent" }
+code_block         = { fg = "foreground", bg = "sunken" }
 code_gutter        = { fg = "line" }
 list_marker        = { fg = "accent" }
 horizontal_rule    = { fg = "line" }
@@ -121,10 +119,10 @@ strikethrough      = { fg = "dim", modifiers = ["crossed_out"] }
 
 # The work in between: readable, but a step back
 thinking           = { fg = "dim" }
-tool               = { fg = "soft" }
-tool_bg            = { bg = "sunken" }
-tool_prefix        = { fg = "soft", modifiers = ["bold"] }
-tool_path          = { fg = "blue" }
+tool               = { fg = "foreground" }
+tool_bg            = { bg = "background" }
+tool_prefix        = { fg = "dim" }
+tool_path          = { fg = "foreground" }
 tool_annotation    = { fg = "dim" }
 tool_dim           = { fg = "dim" }
 tool_success       = { fg = "green" }
@@ -132,19 +130,19 @@ tool_error         = { fg = "red" }
 error              = { fg = "red" }
 
 # Changes: full lines in colour, the changed words stronger, the code itself as readable as anywhere else
-diff_old           = { bg = "#3a1f20" }
-diff_new           = { bg = "#1d3322" }
-diff_old_emphasis  = { bg = "#6b2c2e" }
-diff_new_emphasis  = { bg = "#2c5a37" }
-diff_old_sign      = { fg = "red", bg = "#3a1f20", modifiers = ["bold"] }
-diff_new_sign      = { fg = "green", bg = "#1d3322", modifiers = ["bold"] }
+diff_old           = { bg = "#2b171c" }
+diff_new           = { bg = "#13261e" }
+diff_old_emphasis  = { bg = "#5a2932" }
+diff_new_emphasis  = { bg = "#24503a" }
+diff_old_sign      = { fg = "red", bg = "#2b171c", modifiers = ["bold"] }
+diff_new_sign      = { fg = "green", bg = "#13261e", modifiers = ["bold"] }
 diff_line_nr       = { fg = "faint" }
 index_section      = { fg = "bright", modifiers = ["bold"] }
 index_line_nr      = { fg = "faint" }
-index_keyword      = { fg = "orange" }
+index_keyword      = { fg = "accent" }
 
 todo_completed     = { fg = "green" }
-todo_in_progress   = { fg = "accent" }
+todo_in_progress   = { fg = "teal" }
 todo_pending       = { fg = "dim" }
 todo_cancelled     = { fg = "faint", modifiers = ["crossed_out"] }
 
@@ -159,7 +157,7 @@ panel_title        = { fg = "bright", modifiers = ["bold"] }
 keybind_key        = { fg = "accent", modifiers = ["bold"] }
 keybind_desc       = { fg = "foreground" }
 keybind_section    = { fg = "bright", modifiers = ["bold"] }
-scrollbar_thumb    = { fg = "faint", bg = "background" }
+scrollbar_thumb    = { fg = "line", bg = "background" }
 
 # Input and status line
 cursor             = { fg = "background", bg = "accent" }
@@ -171,8 +169,8 @@ status_notice      = { fg = "accent" }
 status_retry_error = { fg = "red" }
 status_retry_info  = { fg = "dim" }
 accent             = { fg = "accent" }
-active             = { fg = "accent" }
-spinner            = { fg = "accent" }
+active             = { fg = "teal", modifiers = ["bold"] }
+spinner            = { fg = "teal" }
 progress_bar       = { fg = "accent" }
 timestamp          = { fg = "faint" }
 queue              = { fg = "blue" }

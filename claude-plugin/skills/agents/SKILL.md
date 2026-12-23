@@ -47,7 +47,7 @@ The user's MCP servers (`nominal mcp`) are available to nominal's own agents and
 - Agents run commands and edit files without asking. Use `--read-only` when nothing should change, and only hand over actions the user has authorized.
 - Agents that write at the same time need separate files or `--worktree`. A worktree with changes stays; review it, merge the branch, then `git worktree remove` it. One without changes is removed automatically.
 - An agent can't start agents itself.
-- Start at most 4 at once unless the user asks for more.
+- Start at most 4 at once unless the user asks for more. If they do, start as many as they ask for: there is no technical limit.
 - A report is a claim, not proof. Check diffs and important results yourself before passing them on.
 
 ## Managing

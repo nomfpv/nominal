@@ -27,6 +27,13 @@ function M.path(text)
   return maki.fs.abspath(maki.fs.normalize(p))
 end
 
+-- A path for the eye: without the folder the session is in, and with / on every system
+function M.inside(path)
+  local cwd = (maki.uv.cwd() or ""):gsub("\\", "/") .. "/"
+  path = tostring(path):gsub("\\", "/")
+  return path:sub(1, #cwd):lower() == cwd:lower() and path:sub(#cwd + 1) or path
+end
+
 function M.read_json(file)
   local text = maki.fs.read(file)
   local ok, v = pcall(maki.json.decode, text or "")

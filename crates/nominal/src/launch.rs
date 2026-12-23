@@ -1,6 +1,6 @@
 //! Starting maki, Claude Code, the setup window and new terminal windows.
 
-use crate::{Result, bridge, sys};
+use crate::{Result, bridge, sys, update};
 use nominal_keys::find;
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -55,6 +55,7 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
         .env("NOMINAL_COMPACT_K", compact_k().to_string())
         .env("NOMINAL_FAST", if mode == Mode::Fast { "1" } else { "" })
         .env_remove("NOMINAL_EFFORT")
+        .envs(sys::shows_pictures().then_some(("NOMINAL_PICTURES", "sixel")))
         .env("TZ", TIME_ZONE);
     // For REA (native binaries), if it is installed
     let hopper = "/opt/hopper/bin/Hopper";
@@ -100,6 +101,13 @@ pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
     // For runs without a screen, where plugins can't ask for the model
     if let Some(model) = args.iter().position(|a| a == "-m" || a == "--model").and_then(|i| args.get(i + 1)) {
         cmd.env("NOMINAL_MODEL", model);
+    }
+    if !plain && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        update::look();
+    }
+    // The workers tool of nominal does the same without a limit to how many run
+    if !plain {
+        cmd.args(["--disallowed-tools", "task"]);
     }
     sys::hand_over(cmd.args(args))
 }
@@ -157,8 +165,7 @@ pub fn pop(dir: Option<PathBuf>) -> Result<u8> {
     }
     let mut cmd;
     if cfg!(windows) {
-        cmd = Command::new("wt.exe");
-        cmd.args(["-w", "new", "-p", "Nominal", "-d"]).arg(&dir);
+        cmd = terminal("new", &dir);
     } else if cfg!(target_os = "macos") {
         // Folder and program are arguments, so nothing in them can be read as code. Waits, to pass on an error: macOS asks
         // first whether this terminal may control the other one.
@@ -180,12 +187,37 @@ pub fn pop(dir: Option<PathBuf>) -> Result<u8> {
     Ok(0)
 }
 
-/// The nominal logo, white with the orange dot on its i
+/// Windows Terminal with the Nominal profile, in a new window ("new") or as a tab of the one in front ("0")
+fn terminal(window: &str, dir: &std::path::Path) -> Command {
+    let mut cmd = Command::new(sys::which("wt").unwrap_or_else(|| "wt.exe".into()));
+    // A ; would start another command there
+    cmd.args(["-w", window, "new-tab", "-p", "Nominal", "-d"]).arg(dir.to_string_lossy().replace(';', "\\;"));
+    cmd
+}
+
+/// `nominal` typed in another profile or terminal: only the Nominal profile has the shader, so it opens there.
+/// False: start here, because that is the profile already, or there is none, or its pictures are off.
+pub fn moved(mode: Mode) -> Result<bool> {
+    let here = std::env::var("WT_PROFILE_ID").is_ok_and(|p| p.eq_ignore_ascii_case("{d33b5eec-0de0-4c1a-9f1e-7a1b5e0c4d01}"));
+    let remote = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"].iter().any(|v| std::env::var_os(v).is_some());
+    let person = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if !cfg!(windows) || here || remote || !person || !crate::install::glows_there() || sys::which("wt").is_none() {
+        return Ok(false);
+    }
+    let dir = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut cmd = terminal(if std::env::var_os("WT_SESSION").is_some() { "0" } else { "new" }, &dir);
+    if mode == Mode::Fast {
+        cmd.arg(std::env::current_exe().map_err(|e| e.to_string())?).arg("fast");
+    }
+    Ok(sys::detach(&mut cmd).is_ok())
+}
+
+/// The nominal logo, white with the blue dot on its i
 pub fn banner() -> String {
     let mut out = String::from("\n");
     for (n, line) in include_str!("../../../desktop/banner.txt").lines().enumerate() {
         // Only the i's dot and the l reach into the first row
-        let color = if n == 0 { "\x1b[38;2;255;138;71m" } else { "\x1b[97m" };
+        let color = if n == 0 { "\x1b[38;2;164;188;255m" } else { "\x1b[97m" };
         let (dot, rest) = line.split_at(line.rfind(' ').map_or(0, |i| i + 1));
         let (first, second) = if n == 0 { (dot, rest) } else { (line, "") };
         out.push_str(&format!("  {color}{first}\x1b[97m{second}\x1b[0m\n"));

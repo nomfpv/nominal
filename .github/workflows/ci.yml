@@ -22,7 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        # macos-latest comes back as soon as there is a maki for it (install.rs, MAKI_FILE)
+        os: [windows-latest, ubuntu-latest]
     defaults:
       run:
         shell: bash

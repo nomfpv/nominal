@@ -226,3 +226,5 @@ maki.keymap.set({ "n", "i" }, "<M-v>", function()
     view("")
   end)
 end, { desc = "Files of this chat" })
+
+return { show = show }

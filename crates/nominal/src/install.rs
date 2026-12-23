@@ -9,17 +9,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Pinned on purpose, so no update slips in unreviewed. New version: change this and the checksums from the release.
-const MAKI: &str = "0.8.1";
+const MAKI: &str = "0.8.2";
+/// The tag of our own build of it, see patches/ and .github/workflows/maki.yml. The last number is ours.
+const MAKI_TAG: &str = "maki-0.8.2-1";
 const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")) {
-    Some(("x86_64-pc-windows-msvc.zip", "a8aca7c27955f17ef6a8716b66f8914fdad53faa684a35208cd88d830bee8d4b"))
+    Some(("x86_64-pc-windows-msvc.zip", "147c5a22b7817819ed8f87dd78ecea80538c3aee2cb9b4fd779538528a0fe775"))
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    Some(("x86_64-unknown-linux-musl.tar.gz", "f20e1b6889b2ee38d74d940a51826f067b7712b934c69ee4365dc411c8a07acd"))
+    Some(("x86_64-unknown-linux-musl.tar.gz", "2a6ff509cbc5c8f9ac0d1d6230d37881ed4a21748f4be2c761ea7dd2a01490ce"))
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    Some(("aarch64-unknown-linux-musl.tar.gz", "7e38f39d828394066f6221df74ffe297340adcf38dfcc9b549042019b803c3bd"))
-} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-    Some(("aarch64-apple-darwin.tar.gz", "0b9b14f63fe854fcc23be57af4c4b410b6164498e99e891e619b07578692db9c"))
-} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-    Some(("x86_64-apple-darwin.tar.gz", "a19358c0a810eb594371f3930e8abdcf48413915f3bffce486b03eea1ac1c4a8"))
+    Some(("aarch64-unknown-linux-musl.tar.gz", "681f41e30ca7c921c563815074293fa871d3e47b9c42d33d3025744be84b5414"))
 } else {
     None
 };
@@ -40,8 +38,6 @@ const RELEASE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
 /// The assistant is called miku in nominal. These are the texts of maki that people get to read, and what the model is told
 /// about its name. Paths, the plugin API and `maki --version` keep the real name, other parts rely on it.
 const SHOWN: &[&str] = &[
-    "thinking> maki> ",
-    "Ask maki to ",
     "You are Maki, an interactive",
     "Maki needs attention",
     "restart Maki",
@@ -100,12 +96,15 @@ const CONFIG: &[(&str, &str)] = files![
     "themes/nominal.toml",
     "lua/nominal/providers.lua",
     "lua/nominal/budget.lua",
+    "lua/nominal/bar.lua",
     "lua/nominal/commands.lua",
     "lua/nominal/goal.lua",
     "lua/nominal/agents.lua",
     "lua/nominal/live.lua",
     "lua/nominal/view.lua",
     "lua/nominal/changes.lua",
+    "lua/nominal/diff.lua",
+    "lua/nominal/clicks.lua",
     "lua/nominal/menu.lua",
     "lua/nominal/guard.lua",
     "lua/nominal/documents.lua",
@@ -113,6 +112,13 @@ const CONFIG: &[(&str, &str)] = files![
     "lua/nominal/side.lua",
     "lua/nominal/motion.lua",
     "lua/nominal/meter.lua",
+    "lua/nominal/shader.lua",
+    "lua/nominal/info.lua",
+    "lua/nominal/speed.lua",
+    "lua/nominal/workers.lua",
+    "lua/nominal/overview.lua",
+    "lua/nominal/inside.lua",
+    "lua/nominal/project.lua",
     "lua/nominal/stage.lua",
     "lua/nominal/honest.lua",
     "lua/nominal/util.lua",
@@ -270,11 +276,11 @@ fn must(cmd: &mut Command, what: &str) -> Result<()> {
 
 fn maki(bin: &Path) -> Result<()> {
     let (target, stamp) = (bin.join(format!("maki{}", sys::EXE)), bin.join("maki.version"));
-    let want = format!("{MAKI} as miku");
+    let want = format!("{MAKI_TAG} as miku");
     if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == want) {
         return Ok(());
     }
-    let (file, sum) = MAKI_FILE.ok_or("there is no maki for this kind of computer")?;
+    let (file, sum) = MAKI_FILE.ok_or("there is no maki for this kind of computer yet")?;
     // A new, empty folder: nothing but the archive and its contents
     let tmp = bin.join(format!("download-{}", std::process::id()));
     fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
@@ -283,7 +289,7 @@ fn maki(bin: &Path) -> Result<()> {
         if let Some(local) = std::env::var_os("NOMINAL_MAKI_ARCHIVE") {
             fs::copy(&local, &archive).map_err(|e| format!("{}: {e}", PathBuf::from(&local).display()))?;
         } else {
-            let url = format!("https://github.com/tontinton/maki/releases/download/v{MAKI}/maki-v{MAKI}-{file}");
+            let url = format!("https://github.com/nomfpv/nominal/releases/download/{MAKI_TAG}/maki-{file}");
             download(&url, &archive, "the download of maki")?;
         }
         if sha256(&archive)? != sum {
@@ -329,6 +335,50 @@ fn find(dir: &Path, name: &Path) -> Option<PathBuf> {
     })
 }
 
+fn glows() -> bool {
+    sys::nominal_dir().is_ok_and(|d| std::fs::read_to_string(d.join("glow")).map_or(true, |s| s.trim() != "off"))
+}
+
+/// Whether the Nominal profile of Windows Terminal is there and has its shader
+pub fn glows_there() -> bool {
+    let file = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Microsoft/Windows Terminal/Fragments/Nominal/nominal.json"));
+    let profile = file.and_then(|f| std::fs::read(f).ok()).and_then(|t| serde_json::from_slice::<serde_json::Value>(&t).ok());
+    profile.is_some_and(|p| p["profiles"][0]["experimental.pixelShaderPath"].as_str().is_some_and(|s| !s.is_empty()))
+}
+
+/// `nominal glow [on|off]`: the pictures of the start screen, side column and input line in Windows Terminal, drawn by the graphics card
+pub fn glow(args: &[String]) -> Result<u8> {
+    if !cfg!(windows) {
+        return Err("the glow is a shader for Windows Terminal, other terminals can't show it".into());
+    }
+    let on = match args.first().map(String::as_str) {
+        None => !glows(),
+        Some("on") => true,
+        Some("off") => false,
+        _ => return Err("usage: nominal glow [on|off]".into()),
+    };
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or("LOCALAPPDATA is not set")?;
+    let file = local.join("Microsoft/Windows Terminal/Fragments/Nominal/nominal.json");
+    let text = std::fs::read_to_string(&file).map_err(|_| "the Nominal profile of Windows Terminal is missing, run: nominal install")?;
+    let mut profile: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let icon = profile["profiles"][0]["icon"].as_str().unwrap_or("").to_owned();
+    let shader = Path::new(&icon).with_file_name("glow.hlsl");
+    if on && !shader.is_file() {
+        return Err(format!("{} is missing, run: nominal install", shader.display()));
+    }
+    profile["profiles"][0]["experimental.pixelShaderPath"] = if on { shader.to_string_lossy().into() } else { "".into() };
+    write(&sys::nominal_dir()?.join("glow"), if on { b"on" } else { b"off" })?;
+    write(&file, format!("{profile:#}\n").as_bytes())?;
+    // Windows Terminal reads the profile again when its own settings file changes; the content stays as it is
+    for package in ["Microsoft.WindowsTerminal_8wekyb3d8bbwe", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"] {
+        if let Ok(f) = std::fs::File::options().append(true).open(local.join("Packages").join(package).join("LocalState/settings.json")) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+    println!("The glow is {}", if on { "on" } else { "off" });
+    Ok(0)
+}
+
 /// The desktop part is a script per system: this is what the systems are good at, and it is easy to read
 fn desktop(bin: &Path) -> Result<()> {
     let dir = bin.parent().unwrap_or(bin).join("desktop");
@@ -338,8 +388,10 @@ fn desktop(bin: &Path) -> Result<()> {
     if cfg!(windows) {
         write(&dir.join("nominal.ico"), include_bytes!("../../../desktop/nominal.ico"))?;
         let esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
-        put("nominal.json", &include_str!("../../../desktop/nominal.json").replace("{{BIN}}", &esc(bin)).replace("{{DIR}}", &esc(&dir)))?;
-        let _ = fs::remove_file(dir.join("glow.hlsl")); // the blurry glow of older versions
+        put("glow.hlsl", include_str!("../../../desktop/glow.hlsl"))?;
+        let glow = if glows() { esc(&dir.join("glow.hlsl")) } else { String::new() };
+        let profile = include_str!("../../../desktop/nominal.json");
+        put("nominal.json", &profile.replace("{{BIN}}", &esc(bin)).replace("{{DIR}}", &esc(&dir)).replace("{{GLOW}}", &glow))?;
         put("windows.ps1", include_str!("../../../desktop/windows.ps1"))?;
         cmd = Command::new("powershell.exe");
         cmd.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(dir.join("windows.ps1"));
@@ -357,12 +409,17 @@ fn desktop(bin: &Path) -> Result<()> {
     must(cmd.arg(bin).arg(&dir), "setting up the desktop")
 }
 
+/// The repository this was installed from, if it is still there
+fn repository() -> Option<PathBuf> {
+    let source = fs::read_to_string(sys::bin_dir().ok()?.join("source")).ok()?;
+    Some(PathBuf::from(source.trim())).filter(|s| s.join(".git").exists())
+}
+pub fn from_repository() -> bool {
+    repository().is_some()
+}
+
 pub fn update() -> Result<u8> {
-    let source = fs::read_to_string(sys::bin_dir()?.join("source")).unwrap_or_default();
-    let source = PathBuf::from(source.trim());
-    if !source.join(".git").exists() {
-        return update_from_release();
-    }
+    let Some(source) = repository() else { return update_from_release() };
     step(&format!("git pull in {}", source.display()));
     must(Command::new("git").arg("-C").arg(&source).args(["pull", "--ff-only"]), "git pull")?;
     if cfg!(windows) {
@@ -375,7 +432,7 @@ pub fn update() -> Result<u8> {
 }
 
 /// For those who installed from a release and have no repository
-fn update_from_release() -> Result<u8> {
+pub fn update_from_release() -> Result<u8> {
     const FROM: &str = "https://github.com/nomfpv/nominal/releases/latest/download";
     let file = RELEASE.ok_or("there is no ready-made nominal for this kind of computer: clone the repository and run its installer")?;
     let tmp = sys::bin_dir()?.join(format!("download-{}", std::process::id()));
@@ -455,10 +512,10 @@ mod tests {
 
     #[test]
     fn miku() {
-        let mut p = b"\0thinking> maki> \0run `maki auth login`\0~/.config/maki/init.lua\0require maki.ui\0Ask maki to ".to_vec();
+        let mut p = b"\0run `maki auth login`\0~/.config/maki/init.lua\0require maki.ui\0restart Maki ".to_vec();
         let missing = super::rename(&mut p);
-        assert_eq!(p, b"\0thinking> miku> \0run `miku auth login`\0~/.config/maki/init.lua\0require maki.ui\0Ask miku to ");
-        assert_eq!(missing.len(), super::SHOWN.len() - 3);
+        assert_eq!(p, b"\0run `miku auth login`\0~/.config/maki/init.lua\0require maki.ui\0restart Miku ");
+        assert_eq!(missing.len(), super::SHOWN.len() - 2);
         let mut p = b"You are Maki, an interactive CLI".to_vec();
         super::rename(&mut p);
         assert_eq!(p, b"You are Miku, an interactive CLI");

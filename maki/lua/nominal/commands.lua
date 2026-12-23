@@ -1,6 +1,7 @@
 -- /clear /effort /go /bg, sending right away, and what the model should know about nominal
 local util = require("nominal.util")
 local meter = require("nominal.meter")
+local motion = require("nominal.motion")
 local M = {}
 
 local function alias(name, target, description)
@@ -72,7 +73,7 @@ end
 maki.api.create_autocmd({ "ToolStart", "ToolDone" }, {
   callback = function(ev)
     local d = ev.data
-    if d.tool ~= "bash" then
+    if d.tool ~= "bash" and d.tool ~= "workers" then
       return
     end
     running[d.session_id] = running[d.session_id] or {}
@@ -113,8 +114,79 @@ local function sent(st, ms)
     make_way(st.session_id, ms)
   end
 end
+-- A message for a Claude that works goes into the work that runs: the bridge hands it over, and claude takes it after the tool
+-- it is at, without being interrupted. maki would keep it until the whole answer is done. False where that isn't possible.
+local steered = {} -- session -> texts handed over in this turn
+local function steer(st)
+  local now = st and meter.chat(st.session_id).now
+  local text = st and util.trim(st.text) or ""
+  if not now or now.subscription ~= "claude-sub" or text == "" or text:find("^[/!]") or #(st.images or {}) > 0 then
+    return false
+  end
+  local session = st.session_id
+  local ok = maki.ui.input_edit({ start = 0, stop = #st.text, text = "", version = st.version, session_id = session })
+  if not ok then
+    return false
+  end
+  local all = steered[session] or {}
+  steered[session] = all
+  all[#all + 1] = text
+  local file = maki.fs.joinpath(meter.bridge_file(session, "steer"), ("%013d-%03d.txt"):format(math.floor(motion.clock()), #all))
+  maki.async.spawn(function()
+    maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
+    maki.fs.atomic_write(file, text)
+    require("nominal.stage").wake()
+  end)
+  return true
+end
+
+-- The answer was over before claude took them: sent as the next message, or back into the input after a stop
+local function unsteer(session, stopped)
+  local all = steered[session]
+  steered[session] = nil
+  if not all then
+    return
+  end
+  maki.async.spawn(function()
+    local dir, left = meter.bridge_file(session, "steer"), {}
+    for _, e in ipairs(maki.fs.metadata(dir) and maki.fs.dir(dir) or {}) do
+      left[#left + 1] = maki.fs.joinpath(dir, e[1])
+    end
+    for _, f in ipairs(left) do
+      maki.fs.remove(f)
+    end
+    local n = math.min(#left + (stopped and meter.steer(session) or 0), #all)
+    local st = n > 0 and maki.ui.input()
+    if not st or st.session_id ~= session then
+      return
+    end
+    local text = table.concat(all, "\n\n", #all - n + 1) .. (util.trim(st.text) ~= "" and "\n\n" or "")
+    maki.ui.input_edit({ start = 0, stop = 0, text = text, version = st.version, session_id = session })
+    if not stopped then
+      st = maki.ui.input()
+      maki.ui.input_submit({ version = st.version, session_id = session })
+    end
+  end)
+end
+maki.api.create_autocmd({ "TurnEnd", "TurnError" }, {
+  callback = function(ev)
+    unsteer(ev.data.session_id, ev.data.reason ~= "finished")
+  end,
+})
+maki.api.create_autocmd("SessionStatusChanged", {
+  pattern = "*",
+  callback = function(ev)
+    if ev.data.status == "idle" then -- a cancelled turn may end without TurnEnd
+      unsteer(ev.data.session_id, true)
+    end
+  end,
+})
+
 maki.keymap.set("i", "<CR>", function(ev)
   local st = ev.input
+  if steer(st) then
+    return
+  end
   ev.fallback()
   if st then
     sent(st, 1500)
@@ -169,17 +241,27 @@ local function stop_and_send(session)
   return true
 end
 
--- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: don't wait. A running command goes to the background, an answer is stopped.
+-- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: a running command goes to the background, so that the message gets there now.
 local function send_now(ev)
   local st = ev.input
   if not st then
     return
   end
   local session, empty = st.session_id, util.trim(st.text) == ""
+  local now = meter.chat(session).now
+  if steer(st) or (empty and now and (now.steer or 0) > 0) then
+    if next(now.running) then -- it takes the message when the command is out of the way
+      maki.async.spawn(function()
+        meter.to_background(session)
+      end)
+    end
+    return
+  end
   if empty and #still_queued(session) == 0 then
     return
   end
-  if not st.text:find("^%s*/") and busy[session] and not (running[session] and next(running[session])) and stop_and_send(session) then
+  -- Only agy has to be stopped: it hears nothing until its whole answer is done. All others get it with their next step.
+  if now and now.subscription == "antigravity" and not st.text:find("^%s*/") and stop_and_send(session) then
     return
   end
   if empty then -- already sent, so only the command is in its way

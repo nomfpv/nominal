@@ -1,36 +1,33 @@
-//! `_ask claude|gemini --prompt-file <file> [--model <m>]`: gives a task to another agent's CLI, on its own login.
-//! Progress goes to stderr, only the final answer to stdout. Used by the ask_agent tool.
+//! How the steps of an agent are told in one line
 
-use crate::Result;
-use crate::cli::{self, Job, Kind};
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
-use std::process::Stdio;
-
-const BRIEF: &str = "You are a subagent of another coding agent. Work the task through on your own, using your available tools. \
-Your final message is returned to that agent, so make it self-contained: what you found or changed (with file paths), and anything left open.";
-
-pub fn run(args: &[String]) -> Result<u8> {
-    let (mut agent, mut file, mut model) = (None, None, None);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--prompt-file" => file = it.next(),
-            "--model" => model = it.next().filter(|m| !m.is_empty()),
-            _ => agent = Some(a.as_str()),
-        }
-    }
-    let file = file.ok_or("_ask: --prompt-file is missing")?;
-    let task = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let kind = agent.and_then(Kind::parse).ok_or("_ask: claude or gemini")?;
-    let model = model.map_or("", String::as_str);
-    let job = Job { model, prompt: &task, system: BRIEF, worker: true, partial: true, ..Default::default() };
-    ask(kind, &job)
-}
 
 pub fn one_line(s: &str, max: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= max { s } else { s.chars().take(max - 1).chain(['…']).collect() }
+}
+
+/// A path inside the folder of the chat without that folder, which everybody knows
+pub fn near(path: &str, cwd: &str) -> String {
+    let same =
+        |a: char, b: char| a == b || (matches!(a, '/' | '\\') && matches!(b, '/' | '\\')) || (cfg!(windows) && a.eq_ignore_ascii_case(&b));
+    let cwd = cwd.trim_end_matches(['/', '\\']);
+    let mut rest = path.chars();
+    if cwd.is_empty() || !cwd.chars().all(|c| rest.next().is_some_and(|p| same(p, c))) || !matches!(rest.next(), Some('/' | '\\')) {
+        return path.into();
+    }
+    rest.as_str().replace('\\', "/")
+}
+
+/// `argument`, with paths as seen from the folder of the chat
+pub fn argument_in(input: &Value, cwd: &str) -> String {
+    let mut input = input.clone();
+    for n in ["file_path", "notebook_path", "path", "Path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath"] {
+        if let Some(p) = input[n].as_str() {
+            input[n] = near(p, cwd).into();
+        }
+    }
+    argument(&input)
 }
 
 /// The argument of a tool call worth showing
@@ -53,50 +50,26 @@ pub fn argument(input: &Value) -> String {
         "Url",
         "description",
     ];
+    // A search is known by what it looks for
+    if let Some(p) = ["pattern", "Pattern"].iter().find_map(|n| input[*n].as_str().filter(|s| !s.is_empty())) {
+        let place = ["path", "Path", "SearchPath", "glob"].iter().find_map(|n| input[*n].as_str().filter(|s| !s.is_empty()));
+        return one_line(&place.map_or_else(|| p.to_owned(), |d| format!("{p} in {d}")), 100);
+    }
     NAMES.iter().find_map(|n| input[*n].as_str().filter(|s| !s.is_empty())).map(|s| one_line(s, 100)).unwrap_or_default()
 }
 
-fn ask(kind: Kind, job: &Job) -> Result<u8> {
-    let (mut cmd, input) = cli::command(kind, job)?;
-    let mut child = cmd.stderr(Stdio::inherit()).spawn().map_err(|e| format!("could not start {}: {e}", kind.program()))?;
-    let (stdin, stdout) = (child.stdin.take(), child.stdout.take().ok_or("no output")?);
-    let (mut answer, mut error, mut reader) = (String::new(), None, cli::Reader::default());
-    std::thread::scope(|s| {
-        // On its own thread: a long task must not block on a program that already writes
-        s.spawn(move || stdin.map(|mut i| i.write_all(input.as_bytes())));
-        for line in BufReader::new(stdout).split(b'\n').map_while(std::result::Result::ok) {
-            let Ok(v) = serde_json::from_slice(&line) else { continue };
-            for e in reader.read(kind, v) {
-                match e["type"].as_str() {
-                    Some("stream_event") => eprint!("{}", e["event"]["delta"]["text"].as_str().unwrap_or("")),
-                    Some("assistant") => {
-                        for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
-                            eprintln!("\n▸ {} {}", c["name"].as_str().unwrap_or("tool"), argument(&c["input"]));
-                        }
-                    }
-                    Some("result") => {
-                        let text = e["result"].as_str().unwrap_or_default();
-                        if e["is_error"] == true {
-                            let why = if text.is_empty() { e["subtype"].as_str().unwrap_or("error") } else { text };
-                            error = Some(format!("{}: {why}", kind.label()));
-                        } else {
-                            answer = text.to_owned();
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    });
-    eprintln!();
-    let status = child.wait().map_err(|e| e.to_string())?;
-    let code = status.code().map_or(1, |c| c.clamp(0, 255) as u8);
-    if !answer.trim().is_empty() {
-        println!("{}", answer.trim_end());
-    }
-    match error {
-        Some(e) => Err(e),
-        None if code == 0 && answer.trim().is_empty() => Err("it ended without an answer".into()),
-        None => Ok(code),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn paths_from_the_folder() {
+        assert_eq!(near("/home/me/shop/src/a.rs", "/home/me/shop"), "src/a.rs");
+        assert_eq!(near("C:\\work\\shop\\src\\a.rs", "C:/work/shop/"), "src/a.rs");
+        assert_eq!(near("/home/me/shopping/a.rs", "/home/me/shop"), "/home/me/shopping/a.rs");
+        assert_eq!(near("/x", ""), "/x");
+        assert_eq!(argument_in(&json!({"pattern": "fn", "path": "/w/src"}), "/w"), "fn in src");
+        assert_eq!(argument_in(&json!({"command": "ls /w/src"}), "/w"), "ls /w/src");
     }
 }

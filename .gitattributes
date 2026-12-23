@@ -5,3 +5,4 @@ desktop/Nominal.colorscheme text eol=lf
 *.webp binary
 *.png binary
 *.ico binary
+*.patch text eol=lf

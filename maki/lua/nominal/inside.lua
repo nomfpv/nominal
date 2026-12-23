@@ -69,7 +69,7 @@ local function head(w, cols, now)
     used += #e[1]
   end
   local says = "  " .. state[1] .. "  " .. workers.time(w, now)
-  local more = "   " .. (w.who or "") .. (#facts > 0 and "   " .. table.concat(facts, "   ") or "")
+  local more = "   " .. workers.short(w) .. (#facts > 0 and "   " .. table.concat(facts, "   ") or "")
   local name = util.short(w.name, math.max(cols - used - maki.ui.display_width(says) - 3, 8))
   used += maki.ui.display_width(name .. says)
   more = maki.ui.truncate_text(more, math.max(cols - used - 2, 1)).head
@@ -282,7 +282,11 @@ function M.open(session, id)
       elseif ev and ev.key == "<Esc>" then
         return
       elseif ev and (ev.key == "<Tab>" or ev.key == "<S-Tab>") then
-        local _, i, list = find(session, h.id)
+        local list = workers.recent(workers.list(session), motion.clock(), h.id)
+        local i = 1
+        for n, other in ipairs(list) do
+          i = other.id == h.id and n or i
+        end
         for n = 1, #list do -- those with a chat of their own are not drawn here
           local other = list[(i - 1 + (ev.key == "<Tab>" and n or -n)) % #list + 1]
           if other.source ~= "task" then

@@ -6,6 +6,7 @@ local motion = require("nominal.motion")
 local meter = require("nominal.meter")
 local shader = require("nominal.shader")
 local info = require("nominal.info")
+local sent = require("nominal.sent")
 local C = motion.COLORS
 local M = {}
 
@@ -14,6 +15,7 @@ M.DIR = util.env("NOMINAL_AGENTS_DIR") or maki.fs.joinpath(home, "agents")
 local FRESH = 350 -- ms: how old what we know may be
 local QUIET = 20000 -- ms without a sign of life: it has ended without saying so
 local WAVE = 15000 -- ms: later than this after the last one ended it is a new group. Those of one call of the tool belong together anyway.
+local STAYS = (tonumber(util.env("NOMINAL_WORKERS_STAY")) or 180) * 1000 -- ms an ended one stays on the lists
 M.YELLOW, M.BLUE = "#e8cfa0", "#a4bcff"
 
 M.STATES = {
@@ -53,6 +55,15 @@ local function who(agent, model)
   return WHO[agent] or "nominal", shader.family(agent == "gemini" and "gemini" or agent or "")
 end
 
+-- on: what it really works with, once that is known. asked: the effort that was wanted
+local function runs(w, on, model, asked)
+  on = type(on) == "table" and on or {}
+  w.sure = type(on.effort) == "string"
+  w.model = type(on.model) == "string" and on.model or type(model) == "string" and model ~= "" and model or w.model
+  w.asked_effort = type(asked) == "string" and asked ~= "" and asked or w.asked_effort
+  w.effort = w.sure and on.effort or w.asked_effort
+end
+
 local ENDS = { done = "done", completed = "done", error = "failed", failed = "failed", timeout = "failed", stopped = "stopped", died = "stopped", killed = "stopped" }
 local function text(v)
   return type(v) == "string" and v or ""
@@ -72,7 +83,8 @@ local function agent(w, a, now)
   end
   w.at, w.ended = tonumber(a.started) or w.at or now, w.state ~= "running" and (ended or now) or nil
   w.name, w.task = name_of(a.name, a.task), text(a.task)
-  w.who, w.family = who(a.agent, a.model or w.model)
+  runs(w, a.runs_on, a.model, a.effort)
+  w.who, w.family = who(a.agent, w.model)
   w.tools, w.cost = tonumber(a.tools) or 0, tonumber(a.cost) or 0
   local used = (tonumber(a.read) or 0) + (tonumber(a.written) or 0)
   w.tokens = used > 0 and w.ended and used or tonumber(a.context) or used
@@ -134,9 +146,13 @@ local function read_tasks(session, c)
   for _, a in ipairs(meter.workers(session)) do
     local w = c.by[a.id] or { id = a.id, source = "task", tools = 0 }
     c.by[a.id] = w
-    if not w.who then
+    if not w.sure then
+      local asked = meter.asked(session, a.id)
       model = model or (maki.session.read({ session = session }) or {}).model or ""
-      w.who, w.family = who(nil, model)
+      local front = maki.model.get() or {}
+      local same = not asked.model and not asked.model_tier and front.spec == model -- as the chat itself
+      runs(w, sent.of(asked.prompt), asked.model or not asked.model_tier and model or nil, asked.thinking or same and front.thinking_shown)
+      w.who, w.family = who(nil, w.model)
     end
     local r = a.ended and meter.result(session, a.id)
     w.name, w.at, w.ended, w.tokens = a.name, a.at, a.ended, a.tokens
@@ -166,6 +182,17 @@ function M.list(session)
     return a.id < b.id
   end)
   c.list = out
+  return out
+end
+
+-- Those worth a place on a list: they work, or ended a moment ago. keep: the one that is looked at right now
+function M.recent(list, now, keep)
+  local out = {}
+  for _, w in ipairs(list) do
+    if not w.ended or now - w.ended < STAYS or w.id == keep then
+      out[#out + 1] = w
+    end
+  end
   return out
 end
 
@@ -200,6 +227,7 @@ end
 -- One that is about to start: it is there at once, not when its program is
 function M.expect(session, id, w)
   w.id, w.source, w.state, w.at, w.tools, w.asked = id, "agent", "waiting", motion.clock(), 0, true
+  runs(w, nil, w.model, w.effort)
   w.who, w.family = who(w.agent, w.model)
   local c = chat(session)
   c.nr = (c.nr or 0) + 1
@@ -252,6 +280,39 @@ end
 
 function M.time(w, now)
   return util.time(math.max((w.ended or now) - w.at, 0) // 1000)
+end
+
+-- The exact model, and the effort
+function M.model(w)
+  return w.model and w.model:match("([^/]+)$") or w.who or "not known yet"
+end
+function M.effort(w)
+  if not w.effort then
+    return "effort not known" .. (w.ended and "" or " yet")
+  elseif w.effort == "off" then
+    return "no thinking"
+  end
+  local other = w.sure and w.asked_effort and w.asked_effort ~= w.effort and w.asked_effort
+  return "effort " .. w.effort .. (other and (" (asked: %s)"):format(other) or not w.sure and " (asked)" or "")
+end
+-- "Opus 5.6 · high"
+function M.short(w)
+  return (w.who or "") .. (w.effort and " · " .. w.effort or "")
+end
+
+-- A click on its icon: the line tells what it runs on, until the next click. The worker itself doesn't notice.
+function M.flip(session, id)
+  for _, w in ipairs(M.list(session)) do
+    if w.id == id then
+      w.facts = not w.facts
+    end
+  end
+  meter.changed(session)
+  require("nominal.stage").wake()
+end
+function M.icon(w)
+  local icon, color = shader.icon(w.family)
+  return { icon, { fg = color } }
 end
 
 -- What is worth saying about it in one line: what it does now, or how it ended
@@ -346,19 +407,25 @@ function M.sum(n)
   return out
 end
 
+-- In a line that begins with " ▸ ◆  ": the icon and the cells next to it
+function M.on_icon(col)
+  return col >= 3 and col <= 6
+end
+
 -- One worker in one line of that many cells
 function M.row(w, width, now, row)
   local state = M.STATES[w.state]
   local out = { { " " }, { M.mark(w, now) .. " ", { fg = state[2], bold = true } } }
   local name = math.clamp(width // 5, 12, 26)
+  out[#out + 1] = M.icon(w)
   out[#out + 1] = { M.fit(w.name, name) .. "  ", { fg = w.ended and C.text or C.bright, bold = not w.ended } }
-  local used = 3 + name + 2
+  local used = 6 + name + 2
   if width >= 76 then
     join(out, M.lane(w, 10, now, row))
     out[#out + 1] = { "  " }
     used += 12
   end
-  if width >= 104 then
+  if width >= 104 and not w.facts then -- the exact words need the room
     out[#out + 1] = { M.fit(w.who or "", 19) .. "  ", { fg = rgb(shader.light(w.family), 0.8) } }
     used += 21
   end
@@ -370,7 +437,8 @@ function M.row(w, width, now, row)
   local time = ("%8s "):format(M.time(w, now))
   local facts = table.concat(right, " ")
   local room = math.max(width - used - #facts - #time - 1, 1)
-  out[#out + 1] = { M.fit(M.says(w), room), { fg = w.state == "failed" and C.red or w.ended and C.dim or C.text } }
+  out[#out + 1] = w.facts and { M.fit(M.model(w) .. "  ·  " .. M.effort(w), room), { fg = C.bright } }
+    or { M.fit(M.says(w), room), { fg = w.state == "failed" and C.red or w.ended and C.dim or C.text } }
   out[#out + 1] = { " " .. facts, "dim" }
   out[#out + 1] = { time, { fg = w.state == "running" and C.text or state[2] } }
   return out
@@ -384,9 +452,10 @@ function M.line(w, width, now)
   local who_ = width >= 90 and M.fit(w.who or "", 19) .. "  " or ""
   return {
     { mark .. " ", { fg = state[2], bold = true } },
+    M.icon(w),
     { M.fit(w.name, name) .. "  ", { fg = C.text } },
     { who_, "dim" },
-    { M.fit(M.says(w), math.max(width - name - 4 - maki.ui.display_width(who_) - #time, 1)), { fg = w.state == "failed" and C.red or C.dim } },
+    { M.fit(M.says(w), math.max(width - name - 7 - maki.ui.display_width(who_) - #time, 1)), { fg = w.state == "failed" and C.red or C.dim } },
     { time, { fg = state[2] } },
   }
 end
@@ -397,18 +466,21 @@ function M.tile(w, cells, now)
   local time = M.time(w, now)
   return {
     { " " .. M.mark(w, now) .. " ", { fg = state[2], bold = true } },
-    { M.fit(w.name, math.max(cells - 6 - #time, 4)) .. " ", { fg = w.ended and C.dim or rgb(shader.light(w.family), 0.9) } },
+    M.icon(w),
+    { M.fit(w.facts and M.short(w) or w.name, math.max(cells - 9 - #time, 4)) .. " ", { fg = w.ended and C.dim or rgb(shader.light(w.family), 0.9) } },
     { time .. "  ", { fg = w.ended and C.line or C.dim } },
   }
 end
 
 -- The board: how far all of them are, then each one. rows: how many lines it may have.
--- {left}: where it begins, like the chat. {open}: the one that is in the main window. Also returns who is on which line.
+-- {left}: where it begins, like the chat. {open}: the one that is in the main window. Also returns who is on which line: a
+-- function of the column, that also tells whether its icon is there.
 function M.board(list, width, now, rows, left, open)
   local at = {}
   local pad = { (" "):rep(math.max((left or 0) - 1, 0)) }
   width -= #pad[1] + (left and left > 0 and left or 0)
   local n, out = M.count(list), {}
+  list = M.recent(list, now, open) -- the head goes on counting all of them
   local head = { { " " }, { "Workers  ", { fg = C.bright, bold = true } } }
   local used = 10
   if width >= 70 then
@@ -444,8 +516,8 @@ function M.board(list, width, now, rows, left, open)
       end
       table.insert(line, 1, pad)
       out[#out + 1] = line
-      at[#out] = function()
-        return w.id
+      at[#out] = function(col)
+        return w.id, M.on_icon(col - #pad[1])
       end
     end
     return out, at
@@ -470,7 +542,7 @@ function M.board(list, width, now, rows, left, open)
     at[#out + 1] = function(col)
       local x = math.clamp((col - 1 - #pad[1]) // cells, 0, columns - 1)
       local w = x * lines + y <= shown and order[x * lines + y]
-      return w and w.id
+      return w and w.id, M.on_icon(col - #pad[1] - x * cells)
     end
     for x = 0, columns - 1 do
       local w = order[x * lines + y]

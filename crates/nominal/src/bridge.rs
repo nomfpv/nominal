@@ -746,7 +746,7 @@ impl Spent {
     /// A subagent of claude itself, from its call on
     fn worker(&self, id: &str, input: &Value) {
         let text = |k: &str| input[k].as_str().unwrap_or("");
-        let w = json!({"id": id, "name": text("description"), "task": text("prompt"), "kind": text("subagent_type"), "model": input["model"],
+        let w = json!({"id": id, "name": text("description"), "task": text("prompt"), "kind": text("subagent_type"), "model": input["model"], "effort": input["effort"],
             "background": input["run_in_background"] == true, "status": "running", "started": now_ms(), "tools": 0, "step": "starting"});
         self.change(|v| v["workers"][id] = w);
     }
@@ -773,6 +773,17 @@ impl Spent {
             // Asking for one that isn't there has made an empty one
             if let Some(all) = v["workers"].as_object_mut() {
                 all.retain(|_, w| w.is_object());
+            }
+        });
+    }
+
+    /// Which model and effort it really works with
+    fn worker_runs_on(&self, id: &str, e: &Value) {
+        let Some((task, _)) = self.tasks.iter().find(|(_, i)| *i == id) else { return };
+        let Some(on) = cli::claude_runs_on(e["session_id"].as_str().unwrap_or(""), Some(task)) else { return };
+        self.change(|v| {
+            if let Some(w) = v["workers"].as_object_mut().and_then(|all| all.get_mut(id)) {
+                w["runs_on"] = on;
             }
         });
     }
@@ -861,6 +872,7 @@ impl Spent {
             self.pace(e);
         } else if e["type"] == "assistant" {
             self.worker_step(e);
+            self.worker_runs_on(e["parent_tool_use_id"].as_str().unwrap_or(""), e);
         }
         match e["type"].as_str() {
             // How much a step wrote is only known at its end
@@ -908,6 +920,9 @@ impl Spent {
             }
             Some("user") => {
                 self.worker_result(e);
+                for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
+                    self.worker_runs_on(c["tool_use_id"].as_str().unwrap_or(""), e);
+                }
                 self.edited(&e["tool_use_result"]);
                 for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
                     list_number(&mut self.todo, c["tool_use_id"].as_str().unwrap_or(""), &c["content"], &e["tool_use_result"]);
@@ -918,7 +933,10 @@ impl Spent {
                     self.finish(c["tool_use_id"].as_str(), size, c["is_error"] == true);
                 }
             }
-            Some("system") if e["subtype"] == "task_progress" => self.worker_task(e),
+            Some("system") if e["subtype"] == "task_progress" => {
+                self.worker_task(e);
+                self.worker_runs_on(e["tool_use_id"].as_str().unwrap_or(""), e);
+            }
             Some("system") if e["subtype"] == "task_started" => {
                 if e["task_type"] == "local_agent" {
                     self.worker_task(e);
@@ -929,6 +947,7 @@ impl Spent {
             }
             Some("system") if e["subtype"] == "task_notification" => {
                 if let Some(id) = e["tool_use_id"].as_str().or(e["task_id"].as_str()) {
+                    self.worker_runs_on(id, e);
                     self.change(|v| {
                         v["ended"][id] = e["status"].clone();
                         let w = &mut v["workers"][id];

@@ -11,13 +11,13 @@ use std::process::Command;
 /// Pinned on purpose, so no update slips in unreviewed. New version: change this and the checksums from the release.
 const MAKI: &str = "0.8.2";
 /// The tag of our own build of it, see patches/ and .github/workflows/maki.yml. The last number is ours.
-const MAKI_TAG: &str = "maki-0.8.2-1";
+const MAKI_TAG: &str = "maki-0.8.2-2";
 const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")) {
-    Some(("x86_64-pc-windows-msvc.zip", "147c5a22b7817819ed8f87dd78ecea80538c3aee2cb9b4fd779538528a0fe775"))
+    Some(("x86_64-pc-windows-msvc.zip", "ce85df327a6c4bceb1c514b3b6605346ac0a6d02d78282c0ec61be543617d1a2"))
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    Some(("x86_64-unknown-linux-musl.tar.gz", "2a6ff509cbc5c8f9ac0d1d6230d37881ed4a21748f4be2c761ea7dd2a01490ce"))
+    Some(("x86_64-unknown-linux-musl.tar.gz", "fa467e3fec1561695d4a1ff2cf6cb351bb26d4e74bfbccef9d50b054052d841f"))
 } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    Some(("aarch64-unknown-linux-musl.tar.gz", "681f41e30ca7c921c563815074293fa871d3e47b9c42d33d3025744be84b5414"))
+    Some(("aarch64-unknown-linux-musl.tar.gz", "2ba1bfed1851a172670f65f3e27c85c6c7b6d64a431976b104b645fe6151ff2e"))
 } else {
     None
 };
@@ -27,10 +27,6 @@ const RELEASE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("nominal-windows-x86_64.zip")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("nominal-linux-x86_64.tar.gz")
-} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-    Some("nominal-macos-aarch64.tar.gz")
-} else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-    Some("nominal-macos-x86_64.tar.gz")
 } else {
     None
 };
@@ -95,6 +91,7 @@ const CONFIG: &[(&str, &str)] = files![
     "plugin.toml",
     "themes/nominal.toml",
     "lua/nominal/providers.lua",
+    "lua/nominal/sent.lua",
     "lua/nominal/budget.lua",
     "lua/nominal/bar.lua",
     "lua/nominal/commands.lua",
@@ -277,10 +274,21 @@ fn must(cmd: &mut Command, what: &str) -> Result<()> {
 fn maki(bin: &Path) -> Result<()> {
     let (target, stamp) = (bin.join(format!("maki{}", sys::EXE)), bin.join("maki.version"));
     let want = format!("{MAKI_TAG} as miku");
+    // One that was built by hand, for computers without a download. The next install with a download replaces it.
+    if let Some(built) = std::env::var_os("NOMINAL_MAKI_BUILT") {
+        let program = fs::read(&built).map_err(|e| format!("{}: {e}", PathBuf::from(&built).display()))?;
+        return put_maki(program, &target).and_then(|()| write(&stamp, b"built by hand"));
+    }
     if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == want) {
         return Ok(());
     }
-    let (file, sum) = MAKI_FILE.ok_or("there is no maki for this kind of computer yet")?;
+    let Some((file, sum)) = MAKI_FILE else {
+        if target.is_file() {
+            println!("  the one built by hand stays");
+            return Ok(());
+        }
+        return Err("there is no ready-made maki for this kind of computer. Build it yourself, INSTALL.md says how".into());
+    };
     // A new, empty folder: nothing but the archive and its contents
     let tmp = bin.join(format!("download-{}", std::process::id()));
     fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
@@ -299,22 +307,31 @@ fn maki(bin: &Path) -> Result<()> {
         let name = target.file_name().unwrap_or_default();
         let found = find(&tmp.join("x"), name.as_ref()).ok_or("maki is not in its download")?;
         // After the checksum, and only in nominal's own copy
-        let mut program = fs::read(&found).map_err(|e| e.to_string())?;
-        let missing = rename(&mut program);
-        fs::write(&found, program).map_err(|e| e.to_string())?;
-        if !missing.is_empty() {
-            println!("  still called maki in: {}", missing.join(" | "));
-        }
-        #[cfg(unix)]
-        fs::set_permissions(&found, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
-        // The new name broke the signature, and macOS kills programs whose signature is wrong. "-" needs no certificate.
-        if cfg!(target_os = "macos") {
-            must(Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&found), "signing maki")?;
-        }
-        place(&found, &target)?;
+        put_maki(fs::read(&found).map_err(|e| e.to_string())?, &target)?;
         write(&stamp, want.as_bytes())
     })();
     let _ = fs::remove_dir_all(&tmp);
+    result
+}
+
+/// Gives maki its name here and puts it in its place
+fn put_maki(mut program: Vec<u8>, target: &Path) -> Result<()> {
+    let missing = rename(&mut program);
+    if !missing.is_empty() {
+        println!("  still called maki in: {}", missing.join(" | "));
+    }
+    let ready = target.with_extension("ready");
+    let result = (|| {
+        fs::write(&ready, program).map_err(|e| format!("{}: {e}", ready.display()))?;
+        #[cfg(unix)]
+        fs::set_permissions(&ready, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+        // The new name broke the signature, and macOS kills programs whose signature is wrong. "-" needs no certificate.
+        if cfg!(target_os = "macos") {
+            must(Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&ready), "signing maki")?;
+        }
+        place(&ready, target)
+    })();
+    let _ = fs::remove_file(&ready);
     result
 }
 
@@ -388,6 +405,7 @@ fn desktop(bin: &Path) -> Result<()> {
     if cfg!(windows) {
         write(&dir.join("nominal.ico"), include_bytes!("../../../desktop/nominal.ico"))?;
         let esc = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+        write(&dir.join("nominal-icons.ttf"), include_bytes!("../../../desktop/nominal-icons.ttf"))?;
         put("glow.hlsl", include_str!("../../../desktop/glow.hlsl"))?;
         let glow = if glows() { esc(&dir.join("glow.hlsl")) } else { String::new() };
         let profile = include_str!("../../../desktop/nominal.json");

@@ -21,7 +21,7 @@ function M.chat(session)
   local c = chats[session]
   if not c then
     local f = file(session)
-    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {}, calls = {}, moved = {}, inside = {}, results = {} }
+    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {}, tasks = {}, calls = {}, moved = {}, inside = {}, results = {} }
     chats[session] = c
   end
   return c
@@ -98,6 +98,9 @@ function M.workers(session)
     return a.nr < b.nr
   end)
   return out
+end
+function M.asked(session, id)
+  return M.chat(session).tasks[id] or {}
 end
 function M.result(session, key)
   local r = M.chat(session).results[key]
@@ -390,6 +393,12 @@ on("ToolDone", function(_, c, data)
 end)
 
 on("TurnComplete", function(session, c, data)
+  -- What each subagent was asked for
+  for _, part in ipairs(not data.id and type(data.message) == "table" and type(data.message.content) == "table" and data.message.content or {}) do
+    if part.type == "tool_use" and part.name == "task" and type(part.input) == "table" then
+      c.tasks[part.id] = part.input
+    end
+  end
   local agent = data.id and c.agents[data.id]
   if agent then
     agent.tokens = data.context_size or agent.tokens

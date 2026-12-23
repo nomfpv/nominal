@@ -195,7 +195,8 @@ local function calm(c, now)
       end
     end
   end
-  local list = workers.list(owner)
+  local open = require("nominal.inside").shown(owner)
+  local list = workers.recent(workers.list(owner), now, open)
   if #list > 0 and rows - #lines > 6 then
     if #c.files > 0 then
       add()
@@ -205,21 +206,35 @@ local function calm(c, now)
     head("Workers", n.works > 0 and n.works .. " working" or ("%d done"):format(n.done))
     add({ ("─"):rep(room), { fg = C.line } })
     add()
-    local open = require("nominal.inside").shown(owner)
     add({ open and "‹  " or "●  ", { fg = open and C.accent or C.bright } }, { "Main chat", { fg = open and C.dim or C.bright, bold = not open } })
     clicks[#lines] = function()
       require("nominal.inside").back()
     end
-    local max = math.max(rows - #lines - 1, 1)
-    for i = math.max(#list - max + 1, 1), #list do
+    -- The newest, as many as there is room for. One whose icon was clicked takes one line more
+    local from, free = #list + 1, rows - #lines - 1
+    while from > 1 and (free >= (list[from - 1].facts and 2 or 1) or from == #list + 1) do
+      from -= 1
+      free -= list[from].facts and 2 or 1
+    end
+    for i = from, #list do
       local w = list[i]
       local state, time = workers.STATES[w.state], workers.time(w, now)
       local mark = w.id == open and "●" or state[3] == "spin" and "○" or state[3]
-      local name = util.short(w.name, room - 4 - #time)
-      add({ mark .. "  ", { fg = w.id == open and C.bright or state[2] } }, { name, { fg = w.id == open and C.bright or w.ended and C.dim or C.text, bold = w.id == open } },
-        { (" "):rep(math.max(room - 3 - maki.ui.display_width(name) - #time, 1)) .. time, { fg = w.ended and C.faint or C.teal } })
-      clicks[#lines] = function()
+      local name = util.short(w.name, room - 7 - #time)
+      add({ mark .. "  ", { fg = w.id == open and C.bright or state[2] } }, workers.icon(w), { name, { fg = w.id == open and C.bright or w.ended and C.dim or C.text, bold = w.id == open } },
+        { (" "):rep(math.max(room - 6 - maki.ui.display_width(name) - #time, 1)) .. time, { fg = w.ended and C.faint or C.teal } })
+      clicks[#lines] = function(col)
+        if col >= 6 and col <= 9 then -- "│  ✓  ◆  "
+          return workers.flip(owner, w.id)
+        end
         require("nominal.inside").open(owner, w.id)
+      end
+      if w.facts then
+        local text = workers.model(w) .. " · " .. (w.effort or "?")
+        add({ "      " .. util.short(maki.ui.display_width(text) > room - 6 and workers.short(w) or text, room - 6), "dim" })
+        clicks[#lines] = function()
+          workers.flip(owner, w.id)
+        end
       end
     end
   end
@@ -499,7 +514,7 @@ local function place()
   local session = maki.session.current()
   local size = maki.ui.terminal_size()
   local c = session and chats[session]
-  local nothing = c and (mode == "calm" and #c.files == 0 and #meter.todo(session) == 0 and #workers.list(session) == 0 or #c.asked == 0 and not c.started)
+  local nothing = c and (mode == "calm" and #c.files == 0 and #meter.todo(session) == 0 and #workers.recent(workers.list(session), motion.clock(), require("nominal.inside").shown(session)) == 0 or #c.asked == 0 and not c.started)
   if mode == "off" or not c or not size or size.cols - LEAST < MIN or live.open(session) or nothing then
     close()
     return
@@ -520,7 +535,9 @@ local function place()
         end
         local fn = ev.type == "click" and (c.clicks or {})[ev.row]
         if fn then
-          maki.async.spawn(fn)
+          maki.async.spawn(function()
+            fn(ev.col)
+          end)
         end
       end
     end)
@@ -648,6 +665,7 @@ maki.async.spawn(function()
     local size = maki.ui.terminal_size()
     local session = maki.session.current()
     local now = (size and size.cols .. "x" .. size.rows or "") .. tostring(session) .. tostring(live.open(session))
+      .. (session and #workers.recent(workers.list(session), motion.clock()) or 0) -- one that ended a while ago goes away
     require("nominal.stage").wake() -- plan mode comes without an event
     if now ~= last then
       last = now

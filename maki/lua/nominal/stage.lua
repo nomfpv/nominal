@@ -354,8 +354,13 @@ local function place(session, rows, now)
         if not ev or ev.type == "close" then
           return
         end
-        local id = ev.type == "click" and clicks[ev.row - 1] and clicks[ev.row - 1](ev.col)
-        if id then
+        local id, icon
+        if ev.type == "click" and clicks[ev.row - 1] then
+          id, icon = clicks[ev.row - 1](ev.col)
+        end
+        if id and icon then
+          workers.flip(session, id)
+        elseif id then
           maki.async.spawn(function()
             require("nominal.inside").open(session, id)
           end)

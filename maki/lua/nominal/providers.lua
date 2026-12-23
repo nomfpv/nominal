@@ -3,6 +3,7 @@
 -- do. Otherwise it bills the API budget, whatever the key.
 
 local util = require("nominal.util")
+local sent = require("nominal.sent")
 local M = {}
 
 M.MISTRAL = "https://api.mistral.ai/v1"
@@ -172,6 +173,7 @@ local function mistral(id, var, models)
         body.metadata = body.metadata or {}
         body.metadata.call_source = "vibe_code"
       end
+      sent.note("mistral-" .. id, body)
       return body
     end,
     -- For /usage
@@ -247,6 +249,7 @@ local function subscription(slug, name, path, default)
     end,
     build_body = function(_, body)
       body.nominal_cwd = maki.uv.cwd()
+      sent.note(slug, body)
       return body
     end,
     -- Antigravity doesn't tell
@@ -312,6 +315,10 @@ function M.setup(keys)
       models = { row },
       list_models = function()
         return { listed }
+      end,
+      build_body = function(_, body)
+        sent.note("freepi", body)
+        return body
       end,
     })
   end

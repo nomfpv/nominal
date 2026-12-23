@@ -132,8 +132,10 @@ def stop_and_kill(check):
 
 def e2e_running(box):
     if e2e.WINDOWS:
+        # Only the maki of these tests: workers of the user may be running too
         cmd = ["powershell", "-NoProfile", "-Command",
-               "(Get-CimInstance Win32_Process -Filter \"Name='maki.exe'\" | Where-Object { $_.CommandLine -like '*stream-json*' }).ProcessId"]
+               "(Get-CimInstance Win32_Process -Filter \"Name='maki.exe'\" | Where-Object { $_.CommandLine -like '*stream-json*' "
+               "-and $_.ExecutablePath -eq '%s' }).ProcessId" % maki_path().replace("'", "''")]
         return bool(subprocess.run(cmd, capture_output=True, text=True).stdout.strip())
     return subprocess.run(["pgrep", "-f", "maki.*stream-json"], capture_output=True).returncode == 0
 

@@ -436,6 +436,7 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         ("written", json!(0)),
         ("context", json!(0)),
         ("step", json!("starting")),
+        ("runs_on", Value::Null),
     ] {
         a[k] = v;
     }
@@ -460,6 +461,21 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
             )?
         }
         None => (own(&a, o.fast)?, format!("Task:\n{task}\n")),
+    };
+    // The model and effort it really works with: maki may have to take another effort than the wanted one, and writes it here
+    let tells = store.file(&id, "on");
+    let _ = fs::remove_file(&tells);
+    match kind {
+        None => drop(cmd.env("NOMINAL_RUNS_ON", &tells)),
+        Some(Kind::Gemini) => {
+            a["runs_on"] = cli::agy_runs_on(a["model"].as_str().unwrap_or(""), a["effort"].as_str().or(o.fast.then_some("low")))
+        }
+        Some(Kind::Claude) => {}
+    }
+    let runs_on = |a: &Value| match kind {
+        None => fs::read(&tells).ok().and_then(|t| serde_json::from_slice(&t).ok()),
+        Some(Kind::Claude) => cli::claude_runs_on(a["session"].as_str().unwrap_or(""), None),
+        Some(Kind::Gemini) => None,
     };
     sys::ends_with_us(&mut cmd);
     let mut log = OpenOptions::new().create(true).append(true).open(store.file(&id, "log")).map_err(|e| e.to_string())?;
@@ -511,11 +527,15 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         }
         match events.recv_timeout(Duration::from_millis(500)) {
             Ok(e) => {
+                let said = matches!(e["type"].as_str(), Some("assistant" | "result"));
                 let events = reader.read(kind.unwrap_or(Kind::Claude), e);
                 for step in events.iter().flat_map(|e| event(&mut a, e, &mut done)).collect::<Vec<_>>() {
                     a["step"] = one_line(&step, 160).into();
                     let _ =
                         writeln!(log, "{:>5}s {}", (now() - a["started"].as_u64().unwrap_or(0)) / 1000, a["step"].as_str().unwrap_or(""));
+                }
+                if let Some(on) = said.then(|| runs_on(&a)).flatten() {
+                    a["runs_on"] = on;
                 }
                 store.save(&a);
             }
@@ -536,6 +556,10 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
     let _ = fs::remove_file(store.file(&id, "stop"));
+    if let Some(on) = runs_on(&a) {
+        a["runs_on"] = on;
+    }
+    let _ = fs::remove_file(&tells);
 
     let status = stopped.unwrap_or(if done && a["error"].is_null() { "done" } else { "error" });
     if status == "error" && a["error"].is_null() {

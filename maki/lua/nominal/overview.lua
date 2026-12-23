@@ -8,8 +8,9 @@ local shader = require("nominal.shader")
 local C = motion.COLORS
 
 local CHOSEN = "#1e1e22"
-local FILTERS = { "all", "working", "failed", "done" }
+local FILTERS = { "now", "all", "working", "failed", "done" }
 local KEEPS = {
+  now = function() return true end, -- without those that ended a while ago
   all = function() return true end,
   working = function(w) return not w.ended end,
   failed = function(w) return w.state == "failed" or w.state == "stopped" end,
@@ -55,7 +56,7 @@ local function details(w, width, now)
     end
   end
   add({ workers.fit(w.name, width), { fg = C.bright, bold = true } })
-  add({ workers.mark(w, now) .. " " .. state[1], { fg = state[2], bold = true } }, { "  " .. workers.time(w, now), { fg = C.text } }, { "  " .. (w.who or ""), "dim" })
+  add({ workers.mark(w, now) .. " " .. state[1], { fg = state[2], bold = true } }, { "  " .. workers.time(w, now), { fg = C.text } }, { "  " .. util.short(workers.model(w) .. " · " .. workers.effort(w), math.max(width - 22, 8)), "dim" })
   local facts = {}
   if (w.tools or 0) > 0 then
     facts[#facts + 1] = w.tools .. (w.tools == 1 and " tool" or " tools")
@@ -124,6 +125,7 @@ local function open(session)
     },
   })
   local filter, chosen, top, follow, from, only, sure = 1, nil, 0, true, 1, false, 0
+  local reads = false -- the chosen one was chosen by hand: it stays as long as it is looked at
   local page = 10
   local wide, high = win.width, win.height
 
@@ -140,6 +142,10 @@ local function open(session)
       if not inside[list[i].id] then
         all[#all + 1] = list[i]
       end
+    end
+    if FILTERS[filter] == "now" then
+      all = workers.recent(all, motion.clock(), reads and chosen or nil)
+      list = all
     end
     local out = {}
     for _, w in ipairs(all) do
@@ -199,15 +205,17 @@ local function open(session)
         local here = from + y - 1 == at
         local bg = here and CHOSEN or nil
         local state, time = workers.STATES[w.state], ("%7s "):format(workers.time(w, now))
-        local name = both and left - #time - 4 or math.clamp(left // 3, 14, 30)
+        local name = both and left - #time - 7 or math.clamp(left // 3, 14, 30)
         line[1] = { here and "▌" or " ", { fg = C.accent, bg = bg } }
         line[2] = { workers.mark(w, now) .. " ", { fg = state[2], bg = bg, bold = true } }
         local who = both and left >= 48 and 21 or 0
-        line[3] = { workers.fit(w.name, name - who), { fg = here and C.bright or w.ended and C.text or C.bright, bg = bg, bold = here } }
+        line[3] = workers.icon(w)
+        line[3][2].bg = bg
+        line[4] = { workers.fit(w.name, name - who), { fg = here and C.bright or w.ended and C.text or C.bright, bg = bg, bold = here } }
         if who > 0 then
           line[#line + 1] = { workers.fit(" " .. (w.who or ""), who), { fg = C.dim, bg = bg } }
         elseif not both then
-          line[#line + 1] = { "  " .. workers.fit(workers.says(w), math.max(left - name - #time - 6, 1)), { fg = w.state == "failed" and C.red or C.dim, bg = bg } }
+          line[#line + 1] = { "  " .. workers.fit(workers.says(w), math.max(left - name - #time - 9, 1)), { fg = w.state == "failed" and C.red or C.dim, bg = bg } }
         end
         line[#line + 1] = { time .. " ", { fg = w.state == "running" and C.text or state[2], bg = bg } }
       elseif not only then
@@ -222,7 +230,7 @@ local function open(session)
       lines[#lines + 1] = line
     end
     if #list == 0 then
-      lines[3] = { { "  None of them. Tab shows the others.", "dim" } }
+      lines[3] = { { "  None right now. Tab shows the others.", "dim" } }
     end
     buf:set_lines(lines)
     return list, at, n
@@ -245,12 +253,13 @@ local function open(session)
         return
       elseif step and list[at] then
         chosen, top, follow = list[math.clamp(at + step, 1, #list)].id, 0, true
+        reads = true
       elseif key == "<Home>" or key == "<End>" then
         top, follow = key == "<Home>" and 0 or math.huge, false
       elseif key == "<PageDown>" or key == "<Space>" then
-        top, follow = top + page, false
+        top, follow, reads = top + page, false, true
       elseif key == "<PageUp>" then
-        top, follow = math.max(top - page, 0), false
+        top, follow, reads = math.max(top - page, 0), false, true
       elseif key == "<Tab>" then
         filter = filter % #FILTERS + 1
       elseif key == "<CR>" then

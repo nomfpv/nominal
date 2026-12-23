@@ -12,6 +12,8 @@ texts is "miku". The Mistral code in
 
 - **Font:** [JetBrainsMono Nerd Font](https://github.com/ryanoasis/nerd-fonts) (SIL Open Font License).
   Not part of this repository. The installer downloads it.
+- **Logos of the model makers** (`desktop/nominal-icons.ttf`): the shapes are from [Lobe Icons](https://github.com/lobehub/lobe-icons),
+  MIT License, Copyright (c) LobeHub. The logos are trademarks of their owners and only say whose model a worker runs on.
 - **Light in Windows Terminal** (`desktop/glow.hlsl`): the mosaic follows [img-fx](https://image.jakubantalik.com), the liquid
   silver [metal-fx](https://metal.jakubantalik.com) and the light on the edges [border-beam](https://beam.jakubantalik.com),
   all MIT License, Copyright (c) 2026 Jakub Antalik. The simplex noise is from

@@ -55,6 +55,19 @@ says how. The JetBrainsMono Nerd Font is installed, but there is no "Nominal" pr
 terminal. After changing the name in maki, the installer signs its copy again (`codesign`, without a certificate), because
 macOS ends programs whose signature is wrong. `nominal pop` opens Terminal, and macOS asks once whether that is allowed.
 
+#### Building it on macOS
+
+There is no download for macOS. With [Rust](https://rustup.rs), CMake and the command line tools you build maki with nominal's changes
+once, and then nominal itself. Nobody tests this with every version:
+
+```
+git clone https://github.com/nomfpv/nominal && cd nominal
+git clone --branch v0.8.2 --depth 1 https://github.com/tontinton/maki target/maki
+for p in patches/*.patch; do git -C target/maki apply "$PWD/$p"; done
+(cd target/maki && cargo build --release --locked --bin maki)
+NOMINAL_MAKI_BUILT="$PWD/target/maki/target/release/maki" ./install.sh
+```
+
 To read PDFs and videos, nominal uses two more programs:
 
 | Program | Windows | Fedora | CachyOS, Arch | Debian, Ubuntu | macOS |

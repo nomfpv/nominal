@@ -55,7 +55,7 @@ can be clicked too.
 |---|---|
 | **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
 | **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
-| **macOS** | <a id="macos"></a>follows in 2.1.1 |
+| **macOS** | <a id="macos"></a>no download. You can [build it yourself](INSTALL.md#building-it-on-macos) |
 
 A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
 terminal in your project:

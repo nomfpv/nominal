@@ -6,3 +6,4 @@ desktop/Nominal.colorscheme text eol=lf
 *.png binary
 *.ico binary
 *.patch text eol=lf
+*.ttf binary

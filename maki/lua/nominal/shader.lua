@@ -77,6 +77,24 @@ function M.family(spec)
     or spec:find("stral") and "mistral"
     or "default"
 end
+-- The logo of whose model it is. In the Nominal profile of Windows Terminal it is the real one, from a small font that the installer
+-- puts there (desktop/icons.py, the file tells that it did). Elsewhere a sign in its color that every font has.
+local LOGOS = { claude = 0, google = 1, deepseek = 2, mistral = 3, glm = 4 }
+local logos = here and maki.fs.metadata(maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "icons")) ~= nil
+local ICONS = {
+  default = { "◇", "#a4bcff" },
+  claude = { "✶", "#e0805f" },
+  google = { "◆", "#4c9aff" },
+  mistral = { "▲", "#ff8a1f" },
+  deepseek = { "◉", "#5b7cff" },
+  glm = { "◈", "#34e0b2" },
+}
+-- Three cells wide, a logo reaches over the second one
+function M.icon(spec)
+  local family = M.family(spec)
+  local sign, color = table.unpack(ICONS[family])
+  return (logos and LOGOS[family] and utf8.char(0x10E000 + LOGOS[family]) or sign) .. "  ", color
+end
 function M.light(spec)
   return LIGHTS[M.family(spec)]
 end

@@ -49,6 +49,38 @@ if (Test-Path $profiles) {
   }
 }
 
+# --- The logos of the model makers, a small font beside the normal one. Windows Terminal takes a second font since 1.21.
+$mark = Join-Path $env:USERPROFILE '.nominal\icons'
+$icons = $false
+try {
+  $new = @(Get-AppxPackage 'Microsoft.WindowsTerminal*' | Where-Object { [version]$_.Version -ge [version]'1.21' }).Count -gt 0
+  if ($new) {
+    $from = Join-Path $Dir 'nominal-icons.ttf'
+    # The name has the checksum: a font in use can't be replaced
+    $sum = (Get-FileHash $from -Algorithm SHA256).Hash.Substring(0, 8).ToLower()
+    $own = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+    $font = Join-Path $own "nominal-icons-$sum.ttf"
+    New-Item -ItemType Directory -Force $own, (Split-Path $mark) | Out-Null
+    if (-not (Test-Path $font)) { Copy-Item $from $font }
+    $list = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+    if (-not (Test-Path $list)) { New-Item $list -Force | Out-Null }
+    Set-ItemProperty $list 'Nominal Icons (TrueType)' $font
+    # Programs that run already hear about it
+    $gdi = Add-Type -Name Gdi -Namespace Nominal -PassThru -MemberDefinition @'
+[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string file);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+    $gdi::AddFontResourceW($font) | Out-Null
+    $gdi::PostMessageW([IntPtr]0xffff, 0x1d, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    $icons = $true
+  }
+} catch { Write-Host "  the logos could not be installed: $_" }
+if ($icons) { Set-Content $mark 'on' } else {
+  Remove-Item $mark -Force -ErrorAction SilentlyContinue
+  $json = Join-Path $Dir 'nominal.json'
+  [IO.File]::WriteAllText($json, [IO.File]::ReadAllText($json).Replace(', Nominal Icons', ''))
+}
+
 # --- Windows Terminal profile as a fragment; the user's settings.json keeps its content
 $frag = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\Fragments\Nominal'
 New-Item -ItemType Directory -Force $frag | Out-Null

@@ -91,7 +91,7 @@ local function handler(input, ctx)
     a.agent = a.agent ~= "" and a.agent or nil
     -- Without a wish they are of the model the user talks to
     a.model = a.model ~= "" and a.model or not a.agent and chat.model or nil
-    workers.expect(session, id, { name = util.trim(a.name) ~= "" and util.trim(a.name) or util.short(a.task, 40), task = a.task, agent = a.agent, model = a.model })
+    workers.expect(session, id, { name = util.trim(a.name) ~= "" and util.trim(a.name) or util.short(a.task, 40), task = a.task, agent = a.agent, model = a.model, effort = a.effort })
   end
   require("nominal.stage").wake()
 

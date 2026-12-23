@@ -1,5 +1,12 @@
 # What's new
 
+## 2.1.1
+
+- **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the
+  effort it really works with, also when the model took another one than was asked for
+- Workers that ended leave the board, the right side and `Alt+W` after 3 minutes. In `Alt+W`, `Tab` still shows all of them
+- The cursor in the input no longer flickers while something moves on the screen
+
 ## 2.1.0
 
 The biggest change so far: a new look, quicker and better answers, and workers you can open.
@@ -41,7 +48,7 @@ The biggest change so far: a new look, quicker and better answers, and workers y
 
 **Also new**
 
-- The code runs on **macOS** too, thanks to [@xeonixo](https://github.com/xeonixo). The download for it follows in 2.1.1
+- The code runs on **macOS** too, thanks to [@xeonixo](https://github.com/xeonixo). There is no download for it, you [build it yourself](INSTALL.md#building-it-on-macos)
 - nominal updates itself. `nominal update off` ends that
 - nominal brings its own build of maki 0.8.2. The changes are in [`patches/`](patches)
 

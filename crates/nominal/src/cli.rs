@@ -4,6 +4,7 @@
 
 use crate::{Result, launch, sys};
 use serde_json::{Value, json};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -95,15 +96,49 @@ pub fn agy_models(refresh: bool) -> Models {
     AGY_MODELS.split_whitespace().map(one).collect()
 }
 
-/// The full name agy wants: with the effort, or the nearest one there is
-fn agy_model(models: &Models, model: &str, effort: Option<&str>) -> String {
-    let Some((name, efforts)) = models.iter().find(|(n, _)| n == model) else { return model.into() };
+/// The effort agy will work with: the wanted one, or the nearest one there is
+fn agy_effort<'a>(models: &'a Models, model: &str, effort: Option<&str>) -> Option<&'a String> {
+    let (_, efforts) = models.iter().find(|(n, _)| n == model)?;
     let rank = |e: &str| EFFORTS.iter().position(|x| *x == e).unwrap_or(2) as i32;
     let want = rank(effort.unwrap_or("high"));
-    match efforts.iter().min_by_key(|e| (rank(e) - want).abs()) {
-        Some(e) => format!("{name}-{e}"),
-        None => name.clone(),
+    efforts.iter().min_by_key(|e| (rank(e) - want).abs())
+}
+
+/// The full name agy wants: with the effort
+fn agy_model(models: &Models, model: &str, effort: Option<&str>) -> String {
+    agy_effort(models, model, effort).map_or_else(|| model.into(), |e| format!("{model}-{e}"))
+}
+
+/// What agy is started with, as `claude_runs_on` tells it
+pub fn agy_runs_on(model: &str, effort: Option<&str>) -> Value {
+    let model = if model.is_empty() { Kind::Gemini.default_model() } else { model };
+    json!({"model": model, "effort": agy_effort(&agy_models(false), model, effort)})
+}
+
+/// The model and effort a claude really works with, or one of its subagents. The effort stands nowhere but in its own notes.
+pub fn claude_runs_on(session: &str, subagent: Option<&str>) -> Option<Value> {
+    runs_on(&sys::home().ok()?.join(".claude").join("projects"), session, subagent)
+}
+
+fn runs_on(projects: &Path, session: &str, subagent: Option<&str>) -> Option<Value> {
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !plain(session) || !subagent.is_none_or(plain) {
+        return None;
     }
+    let file = match subagent {
+        Some(id) => format!("{session}/subagents/agent-{id}.jsonl"),
+        None => format!("{session}.jsonl"),
+    };
+    let mut f = std::fs::read_dir(projects).ok()?.flatten().find_map(|d| std::fs::File::open(d.path().join(&file)).ok())?;
+    // The newest is at the end, and a long chat has many MB
+    let from = f.metadata().ok()?.len().saturating_sub(256 * 1024);
+    let mut end = Vec::new();
+    f.seek(SeekFrom::Start(from)).ok()?;
+    f.read_to_end(&mut end).ok()?;
+    end.split(|b| *b == b'\n').rev().filter_map(|l| serde_json::from_slice::<Value>(l).ok()).find_map(|e| {
+        let model = e["message"]["model"].as_str().filter(|m| e["type"] == "assistant" && !m.starts_with('<'))?;
+        Some(json!({"model": model, "effort": e["effort"].as_str()}))
+    })
 }
 
 #[derive(Default)]
@@ -317,6 +352,22 @@ mod tests {
         assert_eq!(agy_model(&m, "gemini-4-neon", Some("low")), "gemini-4-neon-low");
         assert_eq!(agy_model(&m, "gemini-pro-orchestrator", Some("low")), "gemini-pro-orchestrator");
         assert_eq!(agy_model(&m, "gemini-4-neon-low", None), "gemini-4-neon-low");
+    }
+
+    #[test]
+    fn runs_on_what_the_notes_say() {
+        let dir = std::env::temp_dir().join(format!("nominal-notes-{:x}", random()));
+        let agents = dir.join("C--work").join("s-1").join("subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let line = |model: &str, effort: &str| format!("{}\n", json!({"type": "assistant", "effort": effort, "message": {"model": model}}));
+        std::fs::write(dir.join("C--work").join("s-1.jsonl"), line("claude-opus-5-6", "high") + "{\"type\": \"user\"}\n{half").unwrap();
+        let notes = line("claude-sonnet-5-6", "high") + &line("claude-sonnet-5-6", "medium") + &line("<synthetic>", "max");
+        std::fs::write(agents.join("agent-a1.jsonl"), notes).unwrap();
+        assert_eq!(runs_on(&dir, "s-1", None), Some(json!({"model": "claude-opus-5-6", "effort": "high"})));
+        assert_eq!(runs_on(&dir, "s-1", Some("a1")), Some(json!({"model": "claude-sonnet-5-6", "effort": "medium"})), "the newest");
+        assert_eq!(runs_on(&dir, "s-1", Some("a2")), None);
+        assert_eq!(runs_on(&dir, "../s-1", None), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

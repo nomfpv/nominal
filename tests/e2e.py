@@ -291,7 +291,7 @@ class Maki:
     def input_line(self):
         for line in reversed(self.term.lines()):
             if line.strip().startswith("\u276f"):
-                return line.strip()[1:].split("│")[0].strip()
+                return line.strip()[1:].split("│")[0].replace("\u258f", "").strip()  # without the caret
         return ""
 
     def problems(self):
@@ -1583,6 +1583,71 @@ def worker_view(check):
         box.remove()
 
 
+@test
+def worker_model(check):
+    """The icon of a worker tells on a click what it really runs on, and one that has ended leaves the lists after a while"""
+    global COLS
+    old, COLS = COLS, 178
+    box = worker_box()
+    notes = box.home / ".claude" / "projects" / "work" / "s.jsonl"
+    notes.parent.mkdir(parents=True)
+    notes.write_text(json.dumps({"type": "assistant", "effort": "medium", "message": {"model": "claude-sonnet-5-6"}}) + "\n", "utf-8")
+    try:
+        both = [("workers", {"workers": [{"name": "Long one", "task": "do seconds16", "agent": "claude", "effort": "medium"},
+                                         {"name": "Short one", "task": "sing a song", "effort": "medium"}]})]
+        m = check.maki(answering({"askthem": both, "sing a song": reply("La la la")}), box=box,
+                       env={"NOMINAL_MAKI": maki_path(), "NOMINAL_WORKERS_STAY": "6"})
+        m.ready()
+        m.send("askthem")
+        check(m.wait("1 of 2 done", 15), "one is done, one works", m.screen())
+        rows = [l for l in m.term.lines() if "Long one" in l or "Short one" in l]
+        check(any("\u2736  Long one" in l for l in rows) and any("\u25c9  Short one" in l for l in rows), "each has the icon of its model", m.screen())
+        m.click("\u25c9  Short one", dx=0)
+        check(m.wait("deepseek-v4-1-flash-1017", 2) and "effort low (asked: medium)" in m.screen(), "a click: the effort it really got", m.screen())
+        m.click("\u2736  Long one", dx=0)
+        check(m.wait("claude-sonnet-5-6", 2) and "\u2039 Main chat" not in m.screen(), "a click on the icon doesn't open the worker", m.screen())
+        check("1 working" in m.screen() and "stopped" not in m.screen(), "and doesn't stop it", m.screen())
+        dump = os.environ.get("NOMINAL_E2E_DUMP")
+        if dump:
+            Path(dump, "worker_model.txt").write_text(m.screen(), "utf-8")
+        m.key(alt("w"), 0.6)
+        if dump:
+            Path(dump, "worker_model_overview.txt").write_text(m.screen(), "utf-8")
+        check("claude-sonnet-5-6 · effort medium" in m.screen(), "Alt+W tells it too", m.screen())
+        check(m.gone("Short one", 10) and "Long one" in m.screen(), "the one that ended is gone from Alt+W", m.screen())
+        m.key("\t", 0.5)
+        check("Short one" in m.screen(), "Tab: all of them", m.screen())
+        m.key(DOWN, 0.5)
+        check(m.wait("Report") and "deepseek-v4-1-flash-1017 · effort low (asked: medium)" in m.screen(), "with what it ran on", m.screen())
+        m.key(ESC, 0.5)
+        check("Short one" not in m.screen().split("Workers  ")[-1] and "1 of 2 done" in m.screen(), "gone from the board, which still counts it", m.screen())
+        check(m.wait("done tool", 25), "the long one was never disturbed", m.screen())
+        result = tool_results(m.main_chats()[-1]["body"])[-1]
+        check("Fake Claude says hi" in result and "La la la" in result, "both reports came", result)
+        side = lambda: any("Long one" in l[140:] for l in m.term.lines())
+        check(m.wait(lambda: not side(), 12), "the right side is empty again by itself", m.screen())
+        check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+    finally:
+        COLS = old
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def task_model(check):
+    """A subagent of maki on another model than the chat"""
+    call = {"description": "Tasky", "prompt": "sleepy thing", "subagent_type": "general", "model": "mistral-vibe/mistral-5-flash", "thinking": "low"}
+    m = check.maki(answering({"gotask": [("task", call)], "sleepy": reply(chunks=["a "] * 16, chunk_delay=0.25)}))
+    m.ready()
+    m.send("gotask")
+    check(m.wait("\u25b2  Tasky", 8), "the icon of its model, not of the chat's", m.screen())
+    m.click("\u25b2  Tasky", dx=0)
+    check(m.wait("mistral-5-flash", 2) and "effort low" in m.screen(), "what it runs on", m.screen())
+    check(m.wait("done tool", 15), "it goes on", m.screen())
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
 RETRY = "def retry():\n    delay = 100\n    return delay\n"
 
 
@@ -1762,6 +1827,8 @@ def claude_subagents(check):
         m.ready()
         m.send("use subagents")
         check(m.wait("2 working", 20) and m.wait(lambda: "Inner a1" in m.screen() and "Read a2.rs" in m.screen(), 1.5), "both are on the board with their step", m.screen())
+        m.click("\u2736  Inner a1", dx=0)
+        check(m.wait("claude-haiku-5-5", 1.5) and "effort medium" in m.screen(), "a click on the icon: model and effort from Claude's own notes", m.screen())
         check(m.wait("2 of 2 done", 10), "and how they ended", m.screen())
         check(m.screen().split("Workers  ")[0].count("a1.rs") == 0, "their steps don't fill the chat", m.screen())
         m.key(alt("w"), 0.6)
@@ -1880,6 +1947,12 @@ def answer(prompt):
     if "subagents" in last:
         ids = ["a1", "a2"]
         for i in ids: out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": i, "name": "Agent", "input": {"description": "Inner " + i, "prompt": "look at " + i, "subagent_type": "general"}}]}})
+        notes = os.path.join(os.path.expanduser("~"), ".claude", "projects", "work", session, "subagents")
+        os.makedirs(notes, exist_ok=True)
+        for i in ids:
+            with open(os.path.join(notes, "agent-t%s.jsonl" % i), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "assistant", "effort": "medium", "message": {"model": "claude-haiku-5-5"}}) + "\n")
+            out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": "t" + i, "tool_use_id": i, "description": "Inner " + i, "task_type": "local_agent"})
         for i in ids: out({"type": "assistant", "session_id": session, "parent_tool_use_id": i, "message": {"id": "in" + i, "model": "claude-haiku-5-5", "content": [{"type": "tool_use", "id": "x" + i, "name": "Read", "input": {"file_path": i + ".rs"}}], "usage": {"input_tokens": 5000, "output_tokens": 10}}})
         time.sleep(2.5)
         for i in ids: used(i, "Report of " + i)

@@ -292,13 +292,17 @@ local function list_of(description)
   return { type = "array", items = { type = "string" }, description = description }
 end
 
+local SET = "Write down the goal of the /goal the user started, after clearing it up with them. Starts the autonomous work. "
+  .. "All fields must be in English, even if the conversation is not. "
+  .. "Also use it to update the goal when the user changes it. Only works after the user ran /goal."
 maki.api.register_tool({
   name = "goal_set",
   audiences = { "main" },
   permission = {},
-  description = "Write down the goal of the /goal the user started, after clearing it up with them. Starts the autonomous work. "
-    .. "All fields must be in English, even if the conversation is not. "
-    .. "Also use it to update the goal when the user changes it. Only works after the user ran /goal.",
+  description = SET,
+  describe = function()
+    return SET .. require("nominal.commands").instructions_mark()
+  end,
   schema = {
     type = "object",
     properties = {

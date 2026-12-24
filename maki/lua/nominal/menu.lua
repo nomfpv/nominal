@@ -19,9 +19,9 @@ local function action(name)
 end
 
 -- Opens a file with standing instructions in the user's editor, a new one if there is none yet
-local function instructions(claude)
+local function instructions(name)
   return function()
-    local file = require("nominal.commands").instructions(claude)
+    local file = require("nominal.commands").instructions(name)
     if not maki.fs.metadata(file) then
       maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
       maki.fs.write(file, "")
@@ -79,8 +79,9 @@ local MENU = {
   {
     "Settings",
     { "API keys", "nominal setup", launcher("setup") },
-    { "Instructions for DeepSeek, Mistral and the others", "AGENTS.md", instructions(false) },
-    { "Instructions for Claude", "CLAUDE.md", instructions(true) },
+    { "Instructions for DeepSeek V4.1 Flash", "AGENTS.md", instructions("AGENTS.md") },
+    { "Instructions for Claude", "CLAUDE.md", instructions("CLAUDE.md") },
+    { "Instructions for all other models", "OTHER.md", instructions("OTHER.md") },
     { "MCP servers", "/mcp", "/mcp" },
     { "What it remembers", "/memory", "/memory" },
     { "Side column: show or hide", "Alt+B", "/side" },

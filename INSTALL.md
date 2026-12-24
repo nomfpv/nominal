@@ -234,13 +234,14 @@ maki's folder is `%APPDATA%\maki` on Windows and `~/.config/maki` on Linux and m
 
 - `lua/user.lua`: your own shortcuts, commands and settings. Installs and updates never touch it.
   [Lua API](https://maki.sh/docs/lua-api/)
-- `~/.nominal/AGENTS.md`: your standing instructions for DeepSeek, Mistral, GLM, Gemini and all other models.
+- `~/.nominal/AGENTS.md`: your standing instructions for DeepSeek V4.1 Flash (from Mistral or freepi), and for no other model.
 - `~/.nominal/CLAUDE.md`: your standing instructions for Claude.
+- `~/.nominal/OTHER.md`: your standing instructions for all other models: Gemini, Mistral, GLM.
 - `AGENTS.md` or `CLAUDE.md` in a project: rules for that project, read by every model. If a folder has both,
   `AGENTS.md` is used.
 
-Both files of your own open from the **F1** menu under Settings. A change applies from your next message.
-Background agents do not get these two files.
+The three files in `~/.nominal` open from the **F1** menu under Settings. A change applies from your next message.
+Background agents do not get these three files.
 
 The other files nominal writes there are replaced by every update.
 

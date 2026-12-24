@@ -2049,9 +2049,12 @@ def alive(pid):
     return True
 
 
+OWN_FILES = {"home/.nominal/%s.md" % n: "MARK-" + n for n in ("AGENTS", "CLAUDE", "OTHER")}
+
+
 @test
 def subscriptions(check):
-    box = Box({"home/.nominal/CLAUDE.md": "MARK-CLAUDE", "home/.nominal/AGENTS.md": "MARK-AGENTS"})
+    box = Box(OWN_FILES)
     box.program("claude", FAKE_CLI)
     box.program("agy", FAKE_CLI)
     try:
@@ -2075,7 +2078,7 @@ def subscriptions(check):
         check(Path(c["cwd"]).resolve() == box.work.resolve(), "it works in the chat's folder", c["cwd"])
         check(re.search(r"Run +make it", m.screen()), "its tools are shown", m.screen())
         system = " ".join(c["args"])
-        check("MARK-CLAUDE" in system and "MARK-AGENTS" not in system and "agent run" in system, "gets CLAUDE.md and the workers", system)
+        check("MARK-CLAUDE" in system and "MARK-AGENTS" not in system and "MARK-OTHER" not in system and "agent run" in system, "gets CLAUDE.md and the workers", system)
         bad = [n for n in c["env"] if n != "NOMINAL_CHAT" and n.startswith(("NOMINAL_", "ANTHROPIC_")) or n == "TZ"]
         check(not bad, "gets nothing of nominal's environment", bad)
         session, first = "cla-%d" % c["pid"], c["pid"]
@@ -2089,7 +2092,8 @@ def subscriptions(check):
         c = turn("third", "Gemini answers")
         check(c["agy"] and c["model"].startswith("gemini-4-neon-") and "first usetool" in c["prompt"] and "Claude answers" in c["prompt"],
               "Gemini takes over with the conversation so far", c)
-        check("MARK-AGENTS" in c["prompt"] and "MARK-CLAUDE" not in c["prompt"], "gets AGENTS.md", c["prompt"][:900])
+        check("MARK-OTHER" in c["prompt"] and "MARK-CLAUDE" not in c["prompt"] and "MARK-AGENTS" not in c["prompt"],
+              "gets OTHER.md only", c["prompt"][:900])
         switch(m, "claude-sonnet-5-6")
         c = turn("fourth", lambda: m.screen().count("Claude answers") >= 1)
         check(c["model"] == "claude-sonnet-5-6" and c["resume"] == session and "third" in c["prompt"] and "first usetool" not in c["prompt"],
@@ -2167,7 +2171,7 @@ def instruction_tools(check):
 
     def marks(m):
         body = m.main_chats()[-1]["body"]
-        return [w for w in ("MARK-AGENTS", "MARK-CLAUDE") if w in system_text(body) + history_text(body)]
+        return [w for w in ("MARK-AGENTS", "MARK-CLAUDE", "MARK-OTHER") if w in system_text(body) + history_text(body)]
 
     def turn(m, text):
         n = len(m.main_chats())
@@ -2181,11 +2185,10 @@ def instruction_tools(check):
 @test
 def instructions(check):
     script, marks, turn = instruction_tools(check)
-    files = {"home/.nominal/AGENTS.md": "MARK-AGENTS", "home/.nominal/CLAUDE.md": "MARK-CLAUDE"}
-    m = check.maki(script, keys=("vibe", "claude"), files=files)
+    m = check.maki(script, keys=("vibe", "claude"), files=OWN_FILES)
     m.ready()
     turn(m, "usetool one")
-    check(marks(m) == ["MARK-AGENTS"], "Mistral gets AGENTS.md only", marks(m))
+    check(marks(m) == ["MARK-AGENTS"], "DeepSeek gets AGENTS.md only", marks(m))
     switch(m, "claude-opus-5-6")
     turn(m, "usetool two")
     request = m.main_chats()[-1]
@@ -2198,7 +2201,7 @@ def instructions(check):
     turn(m, "back again")
     body = m.main_chats()[-1]["body"]
     history = history_text(body)
-    check(marks(m) == ["MARK-AGENTS"], "back on Mistral: AGENTS.md only", marks(m))
+    check(marks(m) == ["MARK-AGENTS"], "back on DeepSeek: AGENTS.md only", marks(m))
     check(history.count('"tool_call_id"') == 2 and "think hard" in history, "tool calls and reasoning survive the way back",
           history[:900])
 
@@ -2218,17 +2221,53 @@ def instructions(check):
 
 
 @test
+def instructions_other(check):
+    """AGENTS.md is for DeepSeek V4.1 Flash alone"""
+    script, marks, turn = instruction_tools(check)
+    m = check.maki(script, keys=("vibe", "freepi"), files=OWN_FILES)
+    m.ready()
+    turn(m, "one")
+    check(marks(m) == ["MARK-AGENTS"], "DeepSeek of Mistral: AGENTS.md", marks(m))
+    for name in ("mistral-5-flash", "zai-glm-5-3-flash"):
+        switch(m, name)
+        turn(m, "now " + name)
+        check(m.main_chats()[-1]["body"]["model"] == name and marks(m) == ["MARK-OTHER"], name + ": OTHER.md only",
+              (m.main_chats()[-1]["body"]["model"], marks(m)))
+    switch(m, "deepseek-v4.1-flash")
+    turn(m, "free")
+    check(m.main_chats()[-1]["body"]["model"] == "deepseek-v4.1-flash" and marks(m) == ["MARK-AGENTS"],
+          "DeepSeek of freepi: AGENTS.md only", (m.main_chats()[-1]["body"]["model"], marks(m)))
+
+
+@test
+def instructions_print(check):
+    """Without a screen maki can't be asked for the model"""
+    script, marks, _ = instruction_tools(check)
+    state = "home/AppData/Roaming/maki/model" if WINDOWS else "home/.local/state/maki/model"
+    vibe = "mistral-vibe/"
+    for what, saved, env, args, expect in (
+        ("the first choice", None, {}, (), "MARK-AGENTS"),
+        ("the saved model", vibe + "mistral-5-flash", {}, (), "MARK-OTHER"),
+        ("a saved model without a key", "google/gemini-4-neon", {}, (), "MARK-AGENTS"),
+        ("-m", None, {"NOMINAL_MODEL": vibe + "mistral-5-flash"}, ("-m", vibe + "mistral-5-flash"), "MARK-OTHER"),
+    ):
+        m = check.maki(script, files={**OWN_FILES, **({state: saved} if saved else {})}, env=env, args=("-p", "hello", *args))
+        check(m.wait_chats(1, 30), "-p asks: " + what, m.screen())
+        if m.main_chats():
+            check(marks(m) == [expect], "-p, %s: %s" % (what, expect), (m.main_chats()[-1]["body"]["model"], marks(m)))
+
+
+@test
 def instructions_off(check):
     script, marks, turn = instruction_tools(check)
-    files = {"home/.nominal/AGENTS.md": "MARK-AGENTS", "home/.nominal/CLAUDE.md": "MARK-CLAUDE"}
     bare = check.maki(script, keys=("vibe", "claude"))
     bare.ready()
     turn(bare, "no files")
-    check(marks(bare) == [] and not bare.problems(), "both files missing is fine", bare.problems())
-    off = check.maki(script, keys=("vibe", "claude"), files=files, env={"NOMINAL_NO_AGENTS_MD": "1"})
+    check(marks(bare) == [] and not bare.problems(), "no files is fine", bare.problems())
+    off = check.maki(script, keys=("vibe", "claude"), files=OWN_FILES, env={"NOMINAL_NO_AGENTS_MD": "1"})
     off.ready()
     turn(off, "none please")
-    check(marks(off) == [], "NOMINAL_NO_AGENTS_MD=1 leaves both out", marks(off))
+    check(marks(off) == [], "NOMINAL_NO_AGENTS_MD=1 leaves them out", marks(off))
     switch(off, "claude-opus-5-6")
     turn(off, "still none")
     check(marks(off) == [], "for Claude too", marks(off))
@@ -2463,7 +2502,8 @@ def menu_actions(check):
 def menu_actions_of(check, m, box, calls, choose, entry):
     choose("API keys")
     check(m.wait(lambda: "setup" in calls()), "menu: API keys starts nominal setup", calls())
-    for label, name in (("Instructions for DeepSeek", "AGENTS.md"), ("Instructions for Claude", "CLAUDE.md")):
+    for label, name in (("Instructions for DeepSeek", "AGENTS.md"), ("Instructions for Claude", "CLAUDE.md"),
+                        ("Instructions for all other", "OTHER.md")):
         choose(label)
         check(m.wait(lambda: "_open" in calls() and name in calls()), "menu: %s opens %s" % (label, name), calls())
         check((box.home / ".nominal" / name).exists(), "menu: %s creates the file" % name)

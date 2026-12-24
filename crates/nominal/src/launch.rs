@@ -99,7 +99,7 @@ pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
     }
     cmd.env("NOMINAL_KEYS", ids.iter().chain(&subscriptions).copied().collect::<Vec<_>>().join(" "));
     // For runs without a screen, where plugins can't ask for the model
-    if let Some(model) = args.iter().position(|a| a == "-m" || a == "--model").and_then(|i| args.get(i + 1)) {
+    if let Some(model) = asked_model(&args) {
         cmd.env("NOMINAL_MODEL", model);
     }
     if !plain && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
@@ -112,6 +112,21 @@ pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
     #[cfg(windows)]
     let _font = if plain { None } else { sys::ConsoleFont::with_symbols() };
     sys::hand_over(cmd.args(args))
+}
+
+/// The model from `-m x`, `--model x`, `-mx` or `--model=x`
+fn asked_model(args: &[OsString]) -> Option<String> {
+    let mut args = args.iter().map(|a| a.to_string_lossy());
+    while let Some(a) = args.next() {
+        if a == "-m" || a == "--model" {
+            return args.next().map(Into::into);
+        }
+        let short = a.strip_prefix("-m").map(|v| v.strip_prefix('=').unwrap_or(v));
+        if let Some(v) = a.strip_prefix("--model=").or(short) {
+            return Some(v.to_owned());
+        }
+    }
+    None
 }
 
 /// Claude Code with the subscription, whose token works nowhere else. Without one, nominal with a Claude model chosen,
@@ -226,4 +241,18 @@ pub fn banner() -> String {
     }
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_asked_model_in_every_spelling() {
+        let ask = |a: &[&str]| asked_model(&a.iter().map(OsString::from).collect::<Vec<_>>());
+        for a in [&["-p", "hi", "-m", "a/b"][..], &["--model", "a/b"], &["--model=a/b"], &["-ma/b"], &["-m=a/b"]] {
+            assert_eq!(ask(a).as_deref(), Some("a/b"), "{a:?}");
+        }
+        assert_eq!(ask(&["-p", "hi", "--mode", "x"]), None);
+    }
 }

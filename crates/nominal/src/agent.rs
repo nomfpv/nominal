@@ -359,7 +359,7 @@ fn own(a: &Value, fast: bool) -> Result<Command> {
     if let Some(e) = a["effort"].as_str().filter(|_| !fast) {
         cmd.env("NOMINAL_EFFORT", e);
     }
-    // ~/.nominal/AGENTS.md is for chats with the user, here it would only color the report
+    // The user's standing instructions are for chats with the user, here they would only color the report
     cmd.env("NOMINAL_AGENT", if a["read_only"] == true { "read-only" } else { "full" });
     cmd.env_remove("NOMINAL_CHAT");
     cmd.env("NOMINAL_NO_AGENTS_MD", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());

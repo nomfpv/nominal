@@ -352,7 +352,8 @@ fn system(kind: Kind) -> String {
         s += " Run commands that take long (servers, watchers, big builds, downloads) in the background: you stay open between the \
               messages, so they go on, and you hear when one ends. The user can move a running command there with Ctrl+B.";
     }
-    let file = if kind == Kind::Claude { "CLAUDE.md" } else { "AGENTS.md" };
+    // AGENTS.md is only for DeepSeek V4.1 Flash, which never comes through here (instructions_for() in commands.lua)
+    let file = if kind == Kind::Claude { "CLAUDE.md" } else { "OTHER.md" };
     let own = sys::nominal_dir().and_then(|d| std::fs::read_to_string(d.join(file)).map_err(|e| e.to_string())).unwrap_or_default();
     if !own.trim().is_empty() {
         s += &format!(" The user's standing instructions: {}", one_line(&own, 8000));

@@ -384,8 +384,30 @@ local MODELS = {
     .. "all with `\"$NOMINAL_BIN\" agent models`",
 }
 
-function M.instructions(claude)
-  return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", claude and "CLAUDE.md" or "AGENTS.md")
+function M.instructions(name)
+  return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", name)
+end
+
+-- AGENTS.md is written for DeepSeek V4.1 Flash and must not reach any other model. The bridge does the same for the
+-- subscriptions (system() in bridge.rs).
+local FLASH = { ["mistral-vibe"] = true, ["mistral-api"] = true, freepi = true }
+local function instructions_for(model)
+  local provider, id = model:match("^([^/]+)/(.+)$")
+  if FLASH[provider] and id:find("^deepseek%-v4[.-]1%-flash") then
+    return "AGENTS.md"
+  elseif provider == "anthropic" or provider == "claude-sub" then
+    return "CLAUDE.md"
+  end
+  return "OTHER.md"
+end
+
+-- maki keeps the system prompt a chat started with and only adds to it, so after a switch in /model the old file would
+-- still be read. It starts a new one when a tool changes: goal_set ends in other spaces for each file (goal.lua).
+-- maki asks for the instructions of a run first and for its tools right after.
+local MARKS = { ["AGENTS.md"] = "", ["CLAUDE.md"] = " ", ["OTHER.md"] = "  " }
+local mark = ""
+function M.instructions_mark()
+  return mark
 end
 
 function M.setup(keys)
@@ -407,14 +429,20 @@ function M.setup(keys)
     })
   end
 
-  -- The user's own standing instructions: Claude has its file, all other models share one. Asked before every run, so a
-  -- switch in /model and a change in the file both work at once.
+  -- The user's own standing instructions. Asked before every run, so a switch in /model and a change in the file both
+  -- work at once.
   if not util.env("NOMINAL_NO_AGENTS_MD") then
     maki.api.register_prompt_hint({
       slot = "after_instructions",
       prompt = "system",
       content = function(ctx)
-        return maki.fs.read(M.instructions(util.is_claude(ctx and ctx.session_id))) or ""
+        local session = ctx and ctx.session_id
+        local file = instructions_for(util.model(session))
+        local text = maki.fs.read(M.instructions(file)) or ""
+        if session then
+          mark = MARKS[file]
+        end
+        return text
       end,
     })
   end

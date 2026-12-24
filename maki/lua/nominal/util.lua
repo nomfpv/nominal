@@ -102,16 +102,33 @@ function M.status(session)
   end
 end
 
--- maki only tells the model of the session in front, so the others are remembered
-local models = {}
-function M.is_claude(session)
-  local front = maki.session.current()
-  if not session or session == front then
-    local model = maki.model.get()
-    local spec = model and model.spec or M.env("NOMINAL_MODEL") or ""
-    models[session or ""] = spec:find("^anthropic/") ~= nil or spec:find("^claude%-sub/") ~= nil
+-- What /model offers ("provider/*") and the first choice of it, from init.lua
+M.offered = { allowed = {}, default = nil }
+
+-- The model maki starts with: the one from -m, else the one chosen last if it is offered, else the first choice
+local function start_model()
+  local asked = M.env("NOMINAL_MODEL")
+  if asked then
+    return asked
   end
-  return models[session or ""] or false
+  local dir = maki.env.state_dir()
+  local saved = M.trim(dir and maki.fs.read(maki.fs.joinpath(dir, "model")))
+  for _, pattern in ipairs(M.offered.allowed) do
+    local provider = pattern:sub(1, -2)
+    if saved:sub(1, #provider) == provider then
+      return saved
+    end
+  end
+  return M.offered.default or ""
+end
+
+-- The model of a chat as "provider/id". A run without a screen has no chat open yet when this is asked.
+function M.model(session)
+  local chat = maki.session.read(session and { session = session } or nil)
+  if chat and chat.status ~= "stored" and chat.model then
+    return chat.model
+  end
+  return start_model()
 end
 
 return M

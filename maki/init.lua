@@ -28,6 +28,8 @@ for _, o in ipairs(OFFERS) do
   end
 end
 
+util.offered = { allowed = allowed, default = default }
+
 local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
 local BUFFER = math.min(40000, compact // 5) -- tokens kept free for writing the summary
 

@@ -468,7 +468,7 @@ local function details(c, now)
     end
     add({ "/diff ", "keybind_key" }, { room < 36 and "see  " or "see it   ", "dim" }, { "/undo ", "keybind_key" }, { room < 36 and "take back" or "take it back", "dim" })
   end
-  add({ "Alt+B ", "keybind_key" }, { "hide this", "dim" })
+  add({ util.keys("Alt+B "), "keybind_key" }, { "hide this", "dim" })
   return lines
 end
 
@@ -684,10 +684,10 @@ local function toggle(opts)
   if mode ~= "off" and size and size.cols - LEAST < MIN then
     maki.ui.flash(("The right side needs a window of %d columns, this one has %d"):format(LEAST + MIN, size.cols))
   else
-    maki.ui.flash(SAYS[mode])
+    maki.ui.flash(util.keys(SAYS[mode]))
   end
 end
-maki.keymap.set({ "n", "i" }, "<M-b>", function()
+util.alt("b", function()
   maki.async.spawn(toggle) -- keys wait for their handler
-end, { desc = "Right side: plan and changes, all details, or nothing" })
+end, "Right side: plan and changes, all details, or nothing")
 maki.api.register_command({ name = "/side", description = "The right side: calm (plan and changes), all (every detail) or off", nargs = "*", handler = toggle })

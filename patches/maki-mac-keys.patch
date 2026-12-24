@@ -1,0 +1,215 @@
+diff --git a/maki-lua/src/api/ui/mod.rs b/maki-lua/src/api/ui/mod.rs
+index d26381c..36a4f89 100644
+--- a/maki-lua/src/api/ui/mod.rs
++++ b/maki-lua/src/api/ui/mod.rs
+@@ -1672,6 +1672,8 @@ pub(crate) fn create_ui_table(
+ ) -> LuaResult<Table> {
+     let t = lua.create_table()?;
+     add_ui_fns(&t, lua)?;
++    // nominal: how the plugins write the control key
++    t.set("ctrl", if cfg!(target_os = "macos") { "⌃" } else { "Ctrl+" })?;
+ 
+     flash__register(&t, lua, ui_action_tx.clone(), Arc::clone(&plugin))?;
+     set_window_title__register(&t, lua, ui_action_tx.clone())?;
+diff --git a/maki-ui/src/components/keybindings.rs b/maki-ui/src/components/keybindings.rs
+index 5f8ba7a..33015b8 100644
+--- a/maki-ui/src/components/keybindings.rs
++++ b/maki-ui/src/components/keybindings.rs
+@@ -4,11 +4,40 @@ use unicode_width::UnicodeWidthStr;
+ 
+ use self::KeybindContext as Ctx;
+ 
++// nominal: the signs that are on the keys of a Mac
++#[cfg(target_os = "macos")]
++macro_rules! mod_key {
++    ($suffix:expr) => {
++        concat!("⌃", $suffix)
++    };
++}
++#[cfg(not(target_os = "macos"))]
+ macro_rules! mod_key {
+     ($suffix:expr) => {
+         concat!("Ctrl+", $suffix)
+     };
+ }
++#[cfg(target_os = "macos")]
++macro_rules! alt_key {
++    ($suffix:expr) => {
++        concat!("⌥", $suffix)
++    };
++}
++#[cfg(not(target_os = "macos"))]
++macro_rules! alt_key {
++    ($suffix:expr) => {
++        concat!("Alt+", $suffix)
++    };
++}
++
++/// A text with keys, like the hint "Ctrl+N" of a plugin, with the same signs
++pub fn hint(key: &str) -> String {
++    if cfg!(target_os = "macos") {
++        key.replace("Ctrl+", "⌃").replace("Alt+", "⌥")
++    } else {
++        key.to_owned()
++    }
++}
+ 
+ macro_rules! ctrl_bind {
+     ($upper:literal) => {
+@@ -71,7 +100,7 @@ pub mod key {
+     pub const SCROLL_BOTTOM: Bind = Bind {
+         code: KeyCode::Char('g'),
+         modifiers: KeyModifiers::CONTROL.union(KeyModifiers::ALT),
+-        label: mod_key!("Alt+G"),
++        label: mod_key!(alt_key!("G")),
+     };
+     pub const POP_QUEUE: Bind = ctrl_bind!("Q");
+     pub const DELETE_WORD: Bind = ctrl_bind!("W");
+@@ -90,12 +119,12 @@ pub mod key {
+     pub const EDIT_INPUT: Bind = Bind {
+         code: KeyCode::Char('o'),
+         modifiers: KeyModifiers::ALT,
+-        label: "Alt+O",
++        label: alt_key!("O"),
+     };
+     pub const UNDO: Bind = Bind {
+         code: KeyCode::Char('z'),
+         modifiers: KeyModifiers::ALT,
+-        label: "Alt+Z",
++        label: alt_key!("Z"),
+     };
+ }
+ 
+@@ -323,8 +352,8 @@ pub const KEYBINDS: &[Keybind] = &[
+     single(key::SCROLL_BOTTOM.label, "Scroll to bottom", Ctx::Editing),
+     single(key::POP_QUEUE.label, "Pop queue", Ctx::Editing),
+     single("Esc Esc", "Rewind", Ctx::Editing),
+-    single(
+-        key::EDIT_INPUT.label,
++    kb(
++        KeyLabel::MacAlt(key::EDIT_INPUT.label, "⌃X ⌃E"),
+         "Edit input in external editor",
+         Ctx::Editing,
+     ),
+@@ -333,7 +362,11 @@ pub const KEYBINDS: &[Keybind] = &[
+         "Paste clipboard image or text",
+         Ctx::Editing,
+     ),
+-    single(key::UNDO.label, "Undo typing / paste", Ctx::Editing),
++    kb(
++        KeyLabel::MacAlt(key::UNDO.label, "⌃X ⌃U"),
++        "Undo typing / paste",
++        Ctx::Editing,
++    ),
+     kb(
+         KeyLabel::Alt("↑", "↓"),
+         "Navigate input history",
+diff --git a/maki-ui/src/components/mod.rs b/maki-ui/src/components/mod.rs
+index 8248093..cbbe0f5 100644
+--- a/maki-ui/src/components/mod.rs
++++ b/maki-ui/src/components/mod.rs
+@@ -169,7 +169,7 @@ fn hint_spans<K: AsRef<str>, V: AsRef<str>>(
+     let mut spans = Vec::with_capacity(pairs.len() * 3 + 1);
+     for (key, desc) in pairs {
+         spans.push(Span::raw(gap));
+-        for (i, part) in key.as_ref().split('/').enumerate() {
++        for (i, part) in keybindings::hint(key.as_ref()).split('/').enumerate() {
+             if i > 0 {
+                 spans.push(Span::styled("/", t.tool_dim));
+             }
+diff --git a/maki-ui/src/components/status_bar.rs b/maki-ui/src/components/status_bar.rs
+index 32add5b..ee23e9c 100644
+--- a/maki-ui/src/components/status_bar.rs
++++ b/maki-ui/src/components/status_bar.rs
+@@ -38,7 +38,8 @@ const KNOWN_MODELS: [&str; 6] = [
+     "devstral",
+ ];
+ const WRITTEN_SO: [(&str, &str); 2] = [("deepseek", "DeepSeek"), ("glm", "GLM")];
+-const MENU_KEY: &str = "F1";
++// nominal: on a Mac F1 alone changes the brightness
++const MENU_KEY: &str = if cfg!(target_os = "macos") { "fn F1" } else { "F1" };
+ const MENU_LABEL: &str = " menu";
+ const DIVIDER: &str = "  │  ";
+ const YOLO_DIM_FACTOR: f32 = 0.15;
+@@ -118,7 +119,7 @@ impl StatusBar {
+     /// Shows {msg} now, replacing whatever was showing. It answers something
+     /// the user just did, and they want the latest state, not the one before.
+     pub fn flash(&mut self, msg: String) {
+-        self.flash = Some((msg, Instant::now()));
++        self.flash = Some((super::keybindings::hint(&msg), Instant::now()));
+     }
+ 
+     /// Shows {msg} once the line is free, behind anything already waiting.
+@@ -129,7 +130,7 @@ impl StatusBar {
+             self.queued.push_back(msg);
+             return;
+         }
+-        self.flash = Some((msg, Instant::now()));
++        self.flash = Some((super::keybindings::hint(&msg), Instant::now()));
+     }
+ 
+     #[cfg(test)]
+diff --git a/maki-ui/src/components/usage_modal.rs b/maki-ui/src/components/usage_modal.rs
+index e967c01..5595d74 100644
+--- a/maki-ui/src/components/usage_modal.rs
++++ b/maki-ui/src/components/usage_modal.rs
+@@ -160,7 +160,7 @@ impl UsageModal {
+ 
+         let hint = Line::from(vec![
+             Span::raw(" "),
+-            Span::styled("Ctrl+R", theme.keybind_key),
++            Span::styled(key::REFRESH.label, theme.keybind_key),
+             Span::styled(" reload ", theme.tool_dim),
+         ]);
+         let hint_w = hint.width() as u16;
+diff --git a/plugins/sessions/init.lua b/plugins/sessions/init.lua
+index 397950b..9964d32 100644
+--- a/plugins/sessions/init.lua
++++ b/plugins/sessions/init.lua
+@@ -9,9 +9,10 @@ local ListNav = require("maki.list_nav")
+ 
+ local FILTER_PREFIX = "❯ "
+ local RENAME_PREFIX = "Rename: "
+-local CONFIRM_HINT = "  Ctrl+D again to delete"
++local CTRL = maki.ui.ctrl -- nominal: "Ctrl+", or the sign on a Mac
++local CONFIRM_HINT = "  " .. CTRL .. "D again to delete"
+ local RENAME_USAGE = "Usage: /rename <title>"
+-local EMPTY_HINT = "  No sessions yet. Press Ctrl+N to start one."
++local EMPTY_HINT = "  No sessions yet. Press " .. CTRL .. "N to start one."
+ local NO_MATCHES_HINT = "  No matches"
+ local LOADING_HINT = "  Loading sessions…"
+ local CURRENT_LABEL = "current"
+diff --git a/plugins/task/picker.lua b/plugins/task/picker.lua
+index 2a5bf92..68077c5 100644
+--- a/plugins/task/picker.lua
++++ b/plugins/task/picker.lua
+@@ -30,12 +30,13 @@ local DONE = { FINISHED_ICON, "tool_success" }
+ local FAILED = { FINISHED_ICON, "tool_error" }
+ local CANCELLED = { FINISHED_ICON, "tool_cancelled" }
+ local NO_MATCHES_HINT = "  No matches"
+-local CONFIRM_HINT = "  Ctrl+D again to delete"
+-local STOP_PARENT_HINT_FMT = "  Ctrl+S again to stop all of %s"
++local CTRL = maki.ui.ctrl -- nominal: "Ctrl+", or the sign on a Mac
++local CONFIRM_HINT = "  " .. CTRL .. "D again to delete"
++local STOP_PARENT_HINT_FMT = "  " .. CTRL .. "S again to stop all of %s"
+ local MAIN_TASK_ID = "main"
+ local FOOTER_KEYS =
+   { { "Enter", "open" }, { "Ctrl+S", "stop" }, { "Ctrl+D", "delete" }, { "Ctrl+R", "jobs" }, { "Esc", "cancel" } }
+-local HINT_KEY = "Ctrl+X"
++local HINT_KEY = CTRL .. "X"
+ -- One level in, for a subagent listed under the task that started it.
+ local NESTED_INDENT = "  "
+ -- The main chat has no status, so it falls through to MAIN.
+diff --git a/plugins/todo_write/init.lua b/plugins/todo_write/init.lua
+index 0dc7d30..3cca5ba 100644
+--- a/plugins/todo_write/init.lua
++++ b/plugins/todo_write/init.lua
+@@ -114,7 +114,7 @@ end
+ local function collapsed_hint(items)
+   return {
+     { string.format(" %d/%d ", count_done(items), #items), "foreground" },
+-    { "Ctrl+T", "keybind_key" },
++    { maki.ui.ctrl .. "T", "keybind_key" },
+     { " ", "" },
+   }
+ end

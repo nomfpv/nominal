@@ -319,7 +319,7 @@ function M.add(path, title, session, running)
       width = 40,
       focus = false,
       title = " Live output ",
-      footer = { { "Alt+L", "fold" }, { "Alt+R", "read" } },
+      footer = { { util.keys("Alt+L"), "fold" }, { util.keys("Alt+R"), "read" } },
       session = session,
     })
     panels[session] = p
@@ -375,9 +375,9 @@ local function reader()
     i = i % #p.logs + 1
   end
 end
-maki.keymap.set({ "n", "i" }, "<M-r>", function()
+util.alt("r", function()
   maki.async.spawn(reader) -- keys wait for their handler
-end, { desc = "Read the live output, scroll back" })
+end, "Read the live output, scroll back")
 
 -- Files a command of the model writes to: "> x.log", "2> x", "| tee x.log". Shown once the command takes a while.
 local TEXT = { [""] = true, log = true, txt = true, out = true, err = true }
@@ -454,7 +454,7 @@ maki.api.set_slot("tool.bash.input", function(prev, input, ctx)
   return prev(input, ctx)
 end)
 
-maki.keymap.set({ "n", "i" }, "<M-l>", toggle, { desc = "Fold or unfold the live output" })
+util.alt("l", toggle, "Fold or unfold the live output")
 maki.api.register_command({
   name = "/logs",
   description = "Live output on the right: /logs <file> links one, /logs folds, /logs read opens all of it, /logs off closes it",

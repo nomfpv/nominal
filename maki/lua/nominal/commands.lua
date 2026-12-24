@@ -42,15 +42,15 @@ local function go(extra)
 end
 maki.api.register_command({
   name = "/go",
-  description = "Continue after an interruption (Alt+G); /go <text> adds a remark",
+  description = util.keys("Continue after an interruption (Alt+G); /go <text> adds a remark"),
   nargs = "*",
   handler = function(opts)
     go(util.trim(opts.args))
   end,
 })
-maki.keymap.set({ "n", "i" }, "<M-g>", function()
+util.alt("g", function()
   go("")
-end, { desc = "Continue after an interruption" })
+end, "Continue after an interruption")
 
 -- A message sent while a command blocks moves that command to the background, so the model can answer
 local running = {} -- session -> tool id -> true, for bash calls of the main chat
@@ -275,6 +275,11 @@ local function send_now(ev)
   sent(st, 50)
 end
 maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, without waiting for the answer or command" })
+if util.MAC then -- maki binds only Alt+T itself
+  util.alt("t", function()
+    maki.api.run_command("/thinking")
+  end, "Thinking effort")
+end
 
 -- Ctrl+X opens the tasks. With a message typed or waiting it first waits a moment for Ctrl+S.
 local chord_timer
@@ -292,7 +297,7 @@ local function chord()
     else
       tasks()
     end
-  end, { desc = "Tasks; Ctrl+X Ctrl+S sends now" })
+  end, { desc = util.keys("Tasks; Ctrl+X Ctrl+S sends now") })
   maki.keymap.set("i", "<C-s>", function(ev)
     if chord_timer then
       chord_timer:stop()
@@ -302,6 +307,18 @@ local function chord()
       maki.ui.action("file_picker")
     end
   end, { desc = "File picker" })
+  if util.MAC then -- like in the shell. maki has these on Alt+Z and Alt+O, which type "Ω" and "ø"
+    for key, action in pairs({ u = "undo", e = "edit_input" }) do
+      maki.keymap.set("i", "<C-" .. key .. ">", function(ev)
+        if not chord_timer then
+          return ev.fallback()
+        end
+        chord_timer:stop()
+        chord_timer = nil
+        maki.ui.action(action)
+      end, { desc = key == "u" and "After ⌃X: undo typing" or "After ⌃X: edit the message in your editor" })
+    end
+  end
 end
 -- maki's own plugins load after this file and the last binding of a key wins, so bind once the chat is there
 local bound = false

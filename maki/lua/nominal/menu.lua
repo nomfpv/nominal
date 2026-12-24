@@ -98,7 +98,7 @@ local function menu()
   for _, group in ipairs(MENU) do
     for i = 2, #group do
       local e = group[i]
-      items[#items + 1] = { label = e[1], detail = e[2], section = group[1], run = e[3] }
+      items[#items + 1] = { label = e[1], detail = util.keys(e[2]), section = group[1], run = e[3] }
     end
   end
   local r = ListPicker.open(items, { title = " Menu · type to search " })

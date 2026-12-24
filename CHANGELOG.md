@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- On a Mac the shortcuts have its signs (`⌃L`, `⌥W`) and work without setting up the terminal, also on German keyboards. `Alt+B` is
+  `⌥D` there, `Alt+L` is `⌥X`, `Alt+S` is `⌃X ⌃S`: the old ones are taken by `⌥←`, `@` and `ß`. `⌃X ⌃U` and `⌃X ⌃E`
+  undo typing and open the message in your editor, as in the shell
+
 ## 2.1.1
 
 - **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the

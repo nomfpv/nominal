@@ -110,6 +110,8 @@ cd nominal
 | <kbd>Alt</kbd>+<kbd>B</kbd> | right side: calm, everything, hidden | `/speed` | your models by measured speed |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | running command to the background | `/effects` | light and movement, on or off |
 
+On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <kbd>⌥</kbd>+<kbd>D</kbd>. [All keys](INSTALL.md#inside-nominal)
+
 <details>
 <summary><b>commands outside of a chat</b></summary>
 <br>

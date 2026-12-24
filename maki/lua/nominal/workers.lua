@@ -493,12 +493,12 @@ function M.board(list, width, now, rows, left, open)
     head[#head + 1] = s
     used += maki.ui.display_width(s[1])
   end
-  local key, does = " Alt+W ", "all of them "
+  local key, does = util.keys(" Alt+W "), "all of them "
   local facts = util.time(math.max((n.works > 0 and now or n.to) - n.from, 0) // 1000) .. "  "
   if width - used > 60 and n.tokens > 0 then
     facts = meter.count(n.tokens) .. " tokens  ·  " .. facts
   end
-  local room = width - used - maki.ui.display_width(facts) - #key - #does
+  local room = width - used - maki.ui.display_width(facts .. key) - #does
   if room >= 1 then
     head[#head + 1] = { (" "):rep(room) }
     head[#head + 1] = { facts, "dim" }
@@ -553,7 +553,7 @@ function M.board(list, width, now, rows, left, open)
     out[#out + 1] = line
   end
   if shown < #list then
-    out[#out + 1] = { { ("   and %d more, Alt+W shows all of them"):format(#list - shown), "dim" } }
+    out[#out + 1] = { { util.keys("   and %d more, Alt+W shows all of them"):format(#list - shown), "dim" } }
   end
   return out, at
 end

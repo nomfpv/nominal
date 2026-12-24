@@ -28,6 +28,7 @@ from mock import Mock, reply  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
+MAC = sys.platform == "darwin"
 COLS, ROWS = 140, 40
 
 ESC, ENTER, BACKSPACE, DOWN = "\x1b", "\r", "\x7f", "\x1b[B"
@@ -35,7 +36,10 @@ CTRL_S, CTRL_X, CTRL_C = "\x13", "\x18", "\x03"
 
 
 def alt(char):
-    return ESC + char
+    return ESC + ({"b": "d", "l": "x"}.get(char, char) if MAC else char)  # the same as in util.lua
+
+
+CTRL = "\u2303" if MAC else "Ctrl+"
 
 
 class Terminal:
@@ -530,7 +534,7 @@ def times(check):
         check(m.wait(lambda: re.search(r"\u2713 Bash count sheep +1\.\ds  ~2\.0k", side())), "time and size of a tool", side())
         check(m.wait(lambda: re.search(r"do steps +\d[\d.]*s", side())), "time next to the question", side())
         m.send("holdtool")
-        check(m.wait(lambda: re.search(r"Running +sleep long +[1-9]s .*Ctrl\+B background", m.screen())), "a running tool counts up, with the key for it", m.screen())
+        check(m.wait(lambda: re.search(r"Running +sleep long +[1-9]s .*%sB background" % re.escape(CTRL), m.screen())), "a running tool counts up, with the key for it", m.screen())
         check(re.search(r"Running .*Esc Esc stop", m.screen()), "and the key that stops the answer", m.screen())
         m.key("\x02", 0.1)
         check(m.wait("Moved to the background"), "Ctrl+B says what it did", m.screen())
@@ -903,7 +907,7 @@ def strip(check):
     line = lambda state, text: m.wait(lambda: re.search(r"%s +%s" % (state, text), m.screen()), 12)
     check("Working" not in m.screen(), "no line while nothing goes on", m.screen())
     m.send("slowcmd")
-    check(line("Running", r"sleep 6; echo finished +[1-9]s .*Ctrl\+B background"), "a running command, its time and key", m.screen())
+    check(line("Running", r"sleep 6; echo finished +[1-9]s .*%sB background" % re.escape(CTRL)), "a running command, its time and key", m.screen())
     m.key("\x02", 0.1)
     check(line("In the background", r"sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
     m.send("next one")
@@ -958,7 +962,7 @@ def start(check):
     m = check.maki()
     check(m.ready(), "maki starts", m.screen())
     check(m.wait(LOGO), "start screen with the logo", m.screen())
-    check("F1       menu" in m.screen() and "Ctrl+L   model" in m.screen(), "key hints lead to F1", m.screen())
+    check(re.search(r"F1 +menu", m.screen()) and re.search(re.escape(CTRL) + "L +model", m.screen()), "key hints lead to F1", m.screen())
     check("What should be done?" in m.screen() and "maki" not in m.screen().lower(), "the assistant is called miku", m.screen())
     check(m.wait(lambda: re.search(r"Budget .*23%", m.screen())), "budget bar in the status bar", m.screen())
     colors = {c.fg for y in range(ROWS) for c in m.term.screen.buffer[y].values() if c.data.strip()}
@@ -1346,6 +1350,51 @@ def goal_pause_and_retry(check):
     check(again.wait("goal paused"), "after a restart the goal is paused", again.screen())
     time.sleep(1)
     check(not again.mock.chats(), "and nothing is sent on its own")
+
+
+@test
+def mac_keys(check):
+    """On a Mac the keys have its signs, and work when Option types a character. A program called sw_vers makes any system one"""
+    if WINDOWS:
+        return
+    box = Box({"work/notes.txt": "hello\n"})
+    box.program("sw_vers", "")
+    editor = str(box.program("fake-editor", "import sys\nopen(sys.argv[-1], 'w').write('edited here')"))
+    m = check.maki(box=box, env={"EDITOR": editor, "VISUAL": editor})
+    m.ready()
+    check(re.search(r"fn F1 +menu .*\n.*\u2303L +model ", m.screen()) and re.search(r"\u2325V +files ", m.screen()), "the start screen has the signs", m.screen())
+    columns = {l.index(w) for l in m.term.lines() for w in ("everything nominal", "switch between", "go on with", "look at code", "interrupt the") if w in l}
+    check(len(columns) == 1, "in straight columns", m.screen())
+    m.key("\u221a", 0.5)
+    check(m.wait("notes.txt"), "Option+V", m.screen())
+    m.key(ESC, 0.6)
+    m.key("\u2020", 0.5)
+    check(m.wait("Thinking"), "Option+T", m.screen())
+    m.key(ESC, 0.6)
+    m.key("\u2248", 0.3)
+    check(m.wait("No live output yet"), "Option+X, in place of Alt+L", m.screen())
+    m.key("\u2202", 0.3)
+    check(m.wait("\u2325D "), "Option+D, in place of Alt+B", m.screen())
+    m.key("\u2211", 0.3)
+    check(m.wait("No workers in this chat"), "Option+W", m.screen())
+    check(m.input_line() in ("", "What should be done?"), "none of them types anything", m.input_line())
+    m.send("/help")
+    check(m.wait("Keybindings") and ("\u2303C" in m.screen() or not MAC), "maki's own list has the signs, where it is built for a Mac", m.screen())
+    m.key(ESC, 0.6)
+    m.type("one two@\u00df")
+    m.key(ESC + "b", 0.3)  # Option+Left
+    m.type("X")
+    check(m.wait("one Xtwo@\u00df"), "@ and \u00df are typed, Option+Left goes back a word", m.screen())
+    m.key(CTRL_X, 0.1)
+    m.key("\x15", 0.4)
+    check("Xtwo" not in m.screen() and "Tasks" not in m.screen(), "Control+X Control+U takes typing back", m.screen())
+    m.key("\x05", 0.3)
+    m.type("end")
+    check(re.search(r"one two.*end", m.input_line()), "Control+E alone still goes to the end", m.input_line())
+    m.key(CTRL_X, 0.1)
+    m.key("\x05", 1.5)
+    check(m.wait("edited here"), "Control+X Control+E opens the editor", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
 
 
 @test

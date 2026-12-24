@@ -194,6 +194,23 @@ has the action "API keys".
 | `Ctrl+H`, `/help` | all shortcuts |
 | `/exit`, `/quit` | quit |
 
+On a Mac nominal shows `⌃` for `Ctrl` and `⌥` (Option) for `Alt`. The keys are the same, except:
+
+| Mac | Instead of | Why |
+|---|---|---|
+| `⌥D` | `Alt+B` | `⌥←` (a word back) arrives as `Alt+B` |
+| `⌥X` | `Alt+L` | `⌥L` types `@` on German keyboards |
+| `⌃X ⌃S` | `Alt+S` | `⌥S` types `ß` or `‚` |
+| `⌃X ⌃U` | `Alt+Z` (undo typing) | `⌥Z` types `Ω`. The same as in the shell |
+| `⌃X ⌃E` | `Alt+O` (message in your editor) | `⌥O` types `ø`. The same as in the shell |
+| `fn F1` | `F1` | alone it changes the brightness, unless the F keys are set to be standard function keys. `/menu` does the same |
+
+In most terminals Option types a character: `⌥W` is `∑`. nominal takes these characters (`∂ © ® † √ ∑ ≈`) as the shortcut, so
+there is nothing to set up. To have one in a message, paste it. On layouts where Option and that letter type something else (like
+French), let the terminal send Option as Alt: "Use Option as Meta key" in Terminal,
+`macos-option-as-alt = left` in Ghostty (the right one still types `@`), "Esc+" in iTerm2. Or use the commands. `⌘` belongs to the
+terminal, it never reaches nominal.
+
 These can be clicked:
 
 | Click on | What happens |

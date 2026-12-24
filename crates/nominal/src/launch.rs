@@ -109,6 +109,8 @@ pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
     if !plain {
         cmd.args(["--disallowed-tools", "task"]);
     }
+    #[cfg(windows)]
+    let _font = if plain { None } else { sys::ConsoleFont::with_symbols() };
     sys::hand_over(cmd.args(args))
 }
 

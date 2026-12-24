@@ -29,7 +29,7 @@ local function window(path, note, fill)
     title = " " .. path .. (note and "  " .. note or "") .. " ",
     width = "90%",
     height = "90%",
-    footer = { { "↑↓", "scroll" }, { "o", "open on desktop" }, { "⌫", "folder" }, { "Esc", "close" } },
+    footer = { { "↑↓", "scroll" }, { "o", "open on desktop" }, { "Backspace", "folder" }, { "Esc", "close" } },
   })
   local total = fill(buf, win) or buf:len()
   local top, page = 1, math.max(win.height - 2, 1)

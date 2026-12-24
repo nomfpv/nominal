@@ -341,6 +341,80 @@ pub fn shows_pictures() -> bool {
     false
 }
 
+/// The classic console window (PowerShell without Windows Terminal) takes hardly any symbol from another font, and its Consolas has
+/// neither the mark of the input nor the cursor: boxes stand there instead. As long as this lives, such a window has the font of
+/// Windows Terminal. A font that has the symbols stays.
+#[cfg(windows)]
+pub struct ConsoleFont(std::fs::File, windows_sys::Win32::System::Console::CONSOLE_FONT_INFOEX);
+
+#[cfg(windows)]
+impl ConsoleFont {
+    pub fn with_symbols() -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Console::*;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, IsWindowVisible};
+        let screen = std::fs::OpenOptions::new().read(true).write(true).open("CONOUT$").ok()?;
+        // SAFETY: plain Win32 calls on structs of their own size; the handle is open as long as `screen` lives
+        unsafe {
+            // In every other terminal this is a hidden window of another class
+            let (window, mut class) = (GetConsoleWindow(), [0u16; 32]);
+            let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            if IsWindowVisible(window) == 0 || String::from_utf16_lossy(&class[..len]) != "ConsoleWindowClass" {
+                return None;
+            }
+            let mut old = CONSOLE_FONT_INFOEX { cbSize: size_of::<CONSOLE_FONT_INFOEX>() as u32, ..std::mem::zeroed() };
+            let (mut new, face) = (old, wide("Cascadia Mono"));
+            if GetCurrentConsoleFontEx(screen.as_raw_handle() as _, 0, &mut old) == 0 || has_symbols(&old.FaceName) || !has_symbols(&face) {
+                return None;
+            }
+            // Its letters are smaller in a line of the same height: 19 for 16 is also what Windows Terminal has. The width follows
+            // from it. 54: a TrueType font with letters of one width
+            (new.FaceName, new.FontFamily, new.FontWeight, new.dwFontSize.Y) = (face, 54, 400, (old.dwFontSize.Y * 19 + 8) / 16);
+            (SetCurrentConsoleFontEx(screen.as_raw_handle() as _, 0, &new) != 0).then_some(Self(screen, old))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ConsoleFont {
+    fn drop(&mut self) {
+        // SAFETY: the handle is open as long as the file lives
+        unsafe {
+            windows_sys::Win32::System::Console::SetCurrentConsoleFontEx(
+                std::os::windows::io::AsRawHandle::as_raw_handle(&self.0) as _,
+                0,
+                &self.1,
+            )
+        };
+    }
+}
+
+/// The name of a font, as Windows takes it
+#[cfg(windows)]
+fn wide(name: &str) -> [u16; 32] {
+    let mut out = [0; 32];
+    out.iter_mut().zip(name.encode_utf16().take(31)).for_each(|(o, c)| *o = c);
+    out
+}
+
+/// A font that isn't installed has none: Windows takes another one for it
+#[cfg(windows)]
+fn has_symbols(face: &[u16; 32]) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    let (symbols, mut found) = ("❯▏✓◆".encode_utf16().collect::<Vec<_>>(), [0xffff_u16; 4]);
+    // SAFETY: `face` ends with a 0, `found` has a place for every symbol, and all that is made here is deleted
+    unsafe {
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        let font = CreateFontW(16, 0, 0, 0, 400, 0, 0, 0, u32::from(DEFAULT_CHARSET), 0, 0, 0, 0, face.as_ptr());
+        let before = SelectObject(dc, font);
+        GetGlyphIndicesW(dc, symbols.as_ptr(), symbols.len() as i32, found.as_mut_ptr(), GGI_MARK_NONEXISTING_GLYPHS);
+        SelectObject(dc, before);
+        DeleteObject(font);
+        DeleteDC(dc);
+    }
+    found.iter().all(|g| *g != 0xffff)
+}
+
 /// `_open <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead.
 pub fn open(args: &[String]) -> Result<u8> {
     let path = Path::new(args.first().ok_or("usage: _open <path>")?);
@@ -409,6 +483,12 @@ mod tests {
         let path = |v: &str| format!(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal{v}_x64__8wekyb3d8bbwe\WindowsTerminal.exe");
         assert!(super::terminal_draws(&path("_1.25.3521.0")) && super::terminal_draws(&path("Preview_1.22.1.0")));
         assert!(!super::terminal_draws(&path("_1.21.3231.0")) && !super::terminal_draws(r"C:\tools\WindowsTerminal.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn knows_the_fonts_with_symbols() {
+        assert!(!super::has_symbols(&super::wide("Consolas")) && !super::has_symbols(&super::wide("No Such Font")));
     }
 
     #[test]

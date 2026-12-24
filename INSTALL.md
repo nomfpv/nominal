@@ -456,6 +456,6 @@ Start with `nominal doctor`. It says what is wrong.
 | `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. macOS: allow your terminal to control Terminal in System Settings, Privacy & Security, Automation. |
 | macOS says a program is damaged or can't be checked | A browser downloaded it. Get it in the terminal instead, see [README.md](README.md#macos) |
 | A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
-| Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile |
+| Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile. The classic PowerShell window gets the font Cascadia Mono while nominal runs, if it is installed: Windows 11 has it. |
 | `Ctrl+B` does nothing in tmux | Press it twice |
 | `git pull` fails on update | You changed files in the nominal folder. Undo or commit them first. |

@@ -161,7 +161,7 @@ local function undo()
   if #done > 0 then
     maki.session.notify(
       "The user took back changes. These files are as they were earlier, read them again before you edit them:\n" .. table.concat(done, "\n"),
-      { session = session, display = ("↶ %d file%s restored"):format(#done, #done == 1 and "" or "s") }
+      { session = session, display = ("← %d file%s restored"):format(#done, #done == 1 and "" or "s") }
     )
   end
   if #done > 0 then

@@ -6,7 +6,7 @@
 //! the patches, so first keep a change as a patch of its own:
 //!   cargo xtask maki diff > patches/maki-zz-<name>.patch
 
-use crate::{Result, exe, output, root, sh, target_dir};
+use crate::{Result, exe, out_dir, output, root, sh};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -144,5 +144,6 @@ pub fn build(tree: &Path, profile: &str) -> Result<PathBuf> {
         cargo.env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
     }
     sh(&mut cargo).map_err(|e| format!("building maki: {e}"))?;
-    Ok(target_dir(tree).join(profile).join(exe("maki")))
+    let name = if std::env::var("CARGO_BUILD_TARGET").is_ok_and(|t| t.contains("windows")) { "maki.exe".into() } else { exe("maki") };
+    Ok(out_dir(tree, profile).join(name))
 }

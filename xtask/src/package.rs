@@ -19,6 +19,8 @@ pub struct Distro {
     deps: &'static str,
     /// Runs in the container with $VER; /src is the checkout, /out is dist/ with the source archive.
     script: &'static str,
+    /// Then: what was built works
+    smoke: &'static str,
 }
 
 pub const DISTROS: [Distro; 3] = [
@@ -42,6 +44,7 @@ pub const DISTROS: [Distro; 3] = [
             su b -c "cd ~/pkg && makepkg -s --noconfirm"
             cp /home/b/pkg/nominal-$VER-*.pkg.tar.zst /out/
             pacman -U --noconfirm /home/b/pkg/nominal-$VER-*.pkg.tar.zst >/dev/null"#,
+        smoke: SMOKE,
     },
     Distro {
         name: "debian",
@@ -71,6 +74,7 @@ pub const DISTROS: [Distro; 3] = [
             tar -C /tmp/p -czf /out/nominal-linux-$(uname -m).tar.gz nominal
             apt-get update -qq
             apt-get install -y -qq ../nominal_$VER-*.deb >/dev/null"#,
+        smoke: SMOKE,
     },
     Distro {
         name: "fedora",
@@ -84,8 +88,35 @@ pub const DISTROS: [Distro; 3] = [
             rpmbuild -bb -D "ver $VER" -D "_sourcedir /out" -D "_rpmdir /rpms" /src/packaging/fedora/nominal.spec
             cp /rpms/*/nominal-$VER-*.rpm /out/
             dnf -y -q install /rpms/*/nominal-$VER-*.rpm >/dev/null"#,
+        smoke: SMOKE,
     },
 ];
+
+/// The Windows installer from Linux: MinGW in a Fedora container (native.rs cross_to_windows).
+/// The checkout is copied to /cache/tree, by content, so that cargo builds again only what changed.
+pub const WINDOWS: Distro = Distro {
+    name: "windows",
+    image: "registry.fedoraproject.org/fedora:45",
+    setup: r#"
+        dnf -y -q install cargo rust rust-std-static-x86_64-pc-windows-gnu mingw64-gcc mingw64-gcc-c++ \
+            mingw64-winpthreads-static cmake nasm git-core rsync zip sccache >/dev/null
+        dnf -q clean all >/dev/null"#,
+    deps: "Cargo.toml",
+    script: r#"
+        mkdir -p /cache/tree
+        rsync -a --delete --exclude /target --exclude /dist --exclude /.git /src/ /cache/tree/
+        cd /cache/tree
+        cargo xtask package windows
+        cp dist/nominal-install-windows-x86_64.exe dist/nominal-windows-x86_64.zip /out/"#,
+    // Only DLLs of Windows itself: nothing of MinGW that a Windows without it lacks
+    smoke: r#"
+        cd /cache/tree/target/package/windows/payload
+        for f in *.exe /out/nominal-install-windows-x86_64.exe; do
+            dlls=$(x86_64-w64-mingw32-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u)
+            echo "$f: $(echo $dlls)"
+            if echo "$dlls" | grep -E 'libstdc|libgcc|libwinpthread|mingw'; then echo "$f needs a DLL of MinGW"; exit 1; fi
+        done"#,
+};
 
 /// After installing: maki starts, and the first start sets up a new user.
 const SMOKE: &str = r#"
@@ -134,7 +165,7 @@ fn parse(args: &[String]) -> Result<Options> {
         } else if cfg!(target_os = "macos") {
             vec!["macos"]
         } else {
-            DISTROS.iter().map(|d| d.name).collect()
+            DISTROS.iter().map(|d| d.name).chain(["windows"]).collect()
         };
     }
     Ok(o)
@@ -146,11 +177,13 @@ pub fn run(args: &[String]) -> Result {
     let ver = version::check(None)?;
     let dist = root.join("dist");
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
-    if o.local && cfg!(windows) || o.kinds == ["windows"] {
+    // Windows itself, or Linux inside the container of the Windows build
+    let in_container = std::env::var_os("NOMINAL_IN_CONTAINER").is_some();
+    if cfg!(windows) && (o.local || o.kinds == ["windows"]) || in_container && o.kinds == ["windows"] {
         native::windows(&root, &dist)?;
     } else if o.kinds == ["macos"] {
         native::macos(&root, &dist, &ver)?;
-    } else if o.kinds.iter().any(|k| *k == "windows" || *k == "macos") {
+    } else if o.kinds.contains(&"macos") || cfg!(windows) {
         return Err("Windows and macOS packages are built on their own system, one at a time".into());
     } else {
         if cfg!(not(unix)) {
@@ -166,7 +199,7 @@ pub fn run(args: &[String]) -> Result {
             images::remind()?;
             let rt = container_runtime()?;
             for name in &o.kinds {
-                let d = DISTROS.iter().find(|d| d.name == *name).ok_or("no such distribution")?;
+                let d = DISTROS.iter().chain([&WINDOWS]).find(|d| d.name == *name).ok_or("no such kind")?;
                 println!("== {}", d.name);
                 container(rt, d, &root, &dist, &ver)?;
             }
@@ -225,7 +258,7 @@ fn container(rt: &str, d: &Distro, root: &Path, dist: &Path, ver: &str) -> Resul
             None => c.arg("--rm"),
         };
         c.args(["-e", &format!("VER={ver}"), "-v", &format!("{cache}:/cache")])
-            .args(["-e", "SCCACHE_DIR=/cache/sccache", "-e", "SCCACHE_CACHE_SIZE=4G"])
+            .args(["-e", "SCCACHE_DIR=/cache/sccache", "-e", "SCCACHE_CACHE_SIZE=4G", "-e", "NOMINAL_IN_CONTAINER=1"])
             .args(["-e", "CARGO_HOME=/cache/cargo", "-e", "RUSTUP_HOME=/opt/rustup"])
             // kept from build to build: only what changed is compiled again
             .args(["-e", "CARGO_TARGET_DIR=/cache/target"])
@@ -235,7 +268,7 @@ fn container(rt: &str, d: &Distro, root: &Path, dist: &Path, ver: &str) -> Resul
         c
     };
     let image = prepared(rt, d, root, || run(Some(&format!("nominal-setup-{}", d.name))))?;
-    sh(run(None).args([&image, "sh", "-euc", &format!("{}{SMOKE}\nchown -R {owner} /out /cache", d.script)]))
+    sh(run(None).args([&image, "sh", "-euc", &format!("{}{}\nchown -R {owner} /out /cache", d.script, d.smoke)]))
         .map_err(|e| format!("{}: {e}", d.name))
 }
 

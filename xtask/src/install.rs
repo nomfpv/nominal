@@ -1,7 +1,7 @@
 //! Build nominal and maki and put them in place: for the packages (`--destdir`), or for the
 //! user who runs it, as a release would install itself.
 
-use crate::{Result, cargo, exe, maki, root, sh, target_dir};
+use crate::{Result, cargo, exe, maki, out_dir, root, sh};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,7 +27,7 @@ pub fn run(args: &[String]) -> Result {
 /// nominal and nominal-setup, built in release.  Returns the folder they are in.
 pub fn nominal(tree: &Path) -> Result<PathBuf> {
     sh(cargo().args(["build", "--release", "--locked", "-p", "nominal", "-p", "nominal-setup"]).current_dir(tree))?;
-    Ok(target_dir(tree).join("release"))
+    Ok(out_dir(tree, "release"))
 }
 
 /// The tree of maki to build: vendor/maki in a source archive, else target/maki of the checkout.

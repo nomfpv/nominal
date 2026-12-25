@@ -1,10 +1,11 @@
-//! The packages of Windows and macOS, built on that system itself.
+//! The packages of Windows and macOS.  macOS is built on macOS; Windows on Windows, or on Linux
+//! in a container with MinGW (package.rs), for x86_64-pc-windows-gnu and linked statically.
 //!
 //! Windows: nominal-install.exe, one file with everything in it, which also puts an uninstaller
 //! in place and lists nominal under the installed apps; and the same programs as a zip.
 //! macOS: a .pkg that puts nominal in /usr/local, set up for each user at the first start.
 
-use crate::{Result, cargo, exe, install, maki, sh, target_dir};
+use crate::{Result, cargo, install, maki, out_dir, sh};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -19,15 +20,32 @@ fn cache_target() -> Result {
     Ok(())
 }
 
-pub fn windows(root: &Path, dist: &Path) -> Result {
-    if cfg!(not(windows)) {
-        return Err("the Windows installer is built on Windows".into());
+/// On Linux: Windows programs with MinGW, everything linked in, so they need no DLL of it.
+fn cross_to_windows() {
+    if cfg!(windows) {
+        return;
     }
+    let vars = [
+        ("CARGO_BUILD_TARGET", "x86_64-pc-windows-gnu"),
+        ("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER", "x86_64-w64-mingw32-gcc"),
+        ("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS", "-C target-feature=+crt-static -C link-arg=-static"),
+        ("CC_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-gcc"),
+        ("CXX_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-g++"),
+        ("AR_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-ar"),
+    ];
+    for (k, v) in vars {
+        // SAFETY: before any thread is started
+        unsafe { std::env::set_var(k, v) };
+    }
+}
+
+pub fn windows(root: &Path, dist: &Path) -> Result {
     cache_target()?;
+    cross_to_windows();
     println!("== windows");
     let built = install::nominal(root)?;
     let raw = maki::build(&install::maki_tree(root)?, "release")?;
-    let target = target_dir(root);
+    let release = out_dir(root, "release");
     sh(cargo().args(["build", "--release", "--locked", "-p", "nominal-installer", "--bin", "nominal-uninstall"]).current_dir(root))?;
 
     // What the installer carries: build.rs of nominal-installer takes it from here
@@ -35,16 +53,16 @@ pub fn windows(root: &Path, dist: &Path) -> Result {
     let _ = fs::remove_dir_all(&payload);
     fs::create_dir_all(&payload).map_err(|e| e.to_string())?;
     let copy = |from: &Path, to: &Path| fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
-    for name in ["nominal", "nominal-setup"] {
-        copy(&built.join(exe(name)), &payload.join(exe(name)))?;
+    for name in ["nominal.exe", "nominal-setup.exe"] {
+        copy(&built.join(name), &payload.join(name))?;
     }
     copy(&raw, &payload.join("maki.exe"))?;
-    copy(&target.join("release/nominal-uninstall.exe"), &payload.join("nominal-uninstall.exe"))?;
+    copy(&release.join("nominal-uninstall.exe"), &payload.join("nominal-uninstall.exe"))?;
     sh(cargo()
         .args(["build", "--release", "--locked", "-p", "nominal-installer", "--bin", "nominal-install"])
         .env("NOMINAL_PAYLOAD", &payload)
         .current_dir(root))?;
-    copy(&target.join("release/nominal-install.exe"), &dist.join("nominal-install-windows-x86_64.exe"))?;
+    copy(&release.join("nominal-install.exe"), &dist.join("nominal-install-windows-x86_64.exe"))?;
 
     // The zip: what older versions download for `nominal update`, and for those without an installer
     let pack = root.join("target/package/windows/zip");
@@ -58,9 +76,13 @@ pub fn windows(root: &Path, dist: &Path) -> Result {
     }
     let zip = dist.join("nominal-windows-x86_64.zip");
     let _ = fs::remove_file(&zip);
-    // the tar of Windows makes zips
-    let tar = std::env::var_os("SystemRoot").map_or("tar".into(), |r| Path::new(&r).join("System32/tar.exe"));
-    sh(Command::new(tar).arg("-a").arg("-cf").arg(&zip).arg("nominal").current_dir(&pack))
+    if cfg!(windows) {
+        // the tar of Windows makes zips
+        let tar = std::env::var_os("SystemRoot").map_or("tar".into(), |r| Path::new(&r).join("System32/tar.exe"));
+        sh(Command::new(tar).arg("-a").arg("-cf").arg(&zip).arg("nominal").current_dir(&pack))
+    } else {
+        sh(Command::new("zip").arg("-qr").arg(&zip).arg("nominal").current_dir(&pack))
+    }
 }
 
 pub fn macos(root: &Path, dist: &Path, ver: &str) -> Result {

@@ -118,6 +118,15 @@ pub fn target_dir(dir: &Path) -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| dir.join("target"), PathBuf::from)
 }
 
+/// The programs of `profile`, also when built for another system (CARGO_BUILD_TARGET).
+pub fn out_dir(dir: &Path, profile: &str) -> PathBuf {
+    let target = target_dir(dir);
+    match std::env::var_os("CARGO_BUILD_TARGET") {
+        Some(triple) => target.join(triple).join(profile),
+        None => target.join(profile),
+    }
+}
+
 pub fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }

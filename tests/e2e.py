@@ -1703,7 +1703,7 @@ def worker_view(check):
         m.wait("Read x.txt")
         m.click("Job 2")
         check(m.wait("‹ Main chat") and "do 2 seconds6" in m.screen(), "a click opens it: its task", m.screen())
-        check("askthem" not in m.screen() and "Read    x.txt" in m.screen(), "its steps are there instead of the chat", m.screen())
+        check("❯ askthem" not in m.screen() and "Read    x.txt" in m.screen(), "its steps are there instead of the chat", m.screen())
         m.key("\t", 0.5)
         check("do 1 seconds6" in m.screen(), "Tab goes on to the next", m.screen())
         check(m.wait("Fake Claude says hi", 15), "its report, when it is done", m.screen())
@@ -2503,9 +2503,9 @@ def handoff_finished(check):
 def handoff_no_other(check):
     """With no other model the offer names no /handoff, and /handoff says so; the Mistral budget works the same"""
     box = Box()
-    box.program("claude", FAKE_CLI)  # no agy: the subscription is the only provider
+    box.program("claude", FAKE_CLI)  # no agy, also not the one of this computer: the subscription is the only provider
     try:
-        m = check.maki(box=box, keys=(), launcher=True)
+        m = check.maki(box=box, keys=(), launcher=True, env=no_subscriptions(box, ("agy",)))
         check(m.ready(), "starts with the subscription alone", m.screen())
         n = len(chat_turns(box))
         m.send("maxed out")
@@ -2647,9 +2647,9 @@ def local_server(check, local, script=None):
     return mock, box
 
 
-def no_subscriptions(box):
+def no_subscriptions(box, programs=("claude", "agy")):
     """PATH without the claude and agy of this computer: a subscription would be the first choice"""
-    names = [n + e for n in ("claude", "agy") for e in (("", ".exe", ".cmd", ".bat") if WINDOWS else ("",))]
+    names = [n + e for n in programs for e in (("", ".exe", ".cmd", ".bat") if WINDOWS else ("",))]
     dirs = [d for d in box.env()["PATH"].split(os.pathsep) if d and not any((Path(d) / n).is_file() for n in names)]
     return {"PATH": os.pathsep.join(dirs)}
 

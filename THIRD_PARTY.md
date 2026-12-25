@@ -3,8 +3,8 @@
 ## The agent
 
 **[maki](https://github.com/tontinton/maki)** 0.8.2, MIT License, Copyright (c) 2026 Tony Solomonik.
-nominal uses its own build: the official source with the changes in [`patches/`](patches), built by
-[a workflow on GitHub](.github/workflows/maki.yml). The license is in every archive. In the installed copy the name in the visible
+nominal uses its own build: the official source with the changes in [`patches/`](patches), built into every package
+(`cargo xtask package`, on GitHub by [the release workflow](.github/workflows/packages.yml)). The license is in every package. In the installed copy the name in the visible
 texts is "miku". The Mistral code in
 `maki/lua/nominal/providers.lua` takes its handling of reasoning from maki's own Mistral plugin.
 

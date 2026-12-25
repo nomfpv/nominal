@@ -51,11 +51,16 @@ can be clicked too.
 > [!WARNING]
 > nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
 
+Everything is on the [page of the newest release](https://github.com/nomfpv/nominal/releases/latest):
+
 | | |
 |---|---|
-| **Windows 10/11** | [nominal-windows-x86_64.zip](https://github.com/nomfpv/nominal/releases/latest/download/nominal-windows-x86_64.zip): unpack it, double-click `Setup.cmd` |
-| **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
-| **macOS** | <a id="macos"></a>no download. You can [build it yourself](INSTALL.md#building-it-on-macos) |
+| **Windows 10/11** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it |
+| **Fedora** | `nominal-….x86_64.rpm`: `sudo dnf install ./nominal-*.rpm` |
+| **Debian, Ubuntu** | `nominal_…_amd64.deb`: `sudo apt install ./nominal_*.deb` |
+| **Arch, CachyOS** | `nominal-….pkg.tar.zst`: `sudo pacman -U nominal-*.pkg.tar.zst` |
+| **other Linux** | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./nominal install` |
+| **macOS** (Apple silicon) | <a id="macos"></a>`nominal-macos-aarch64.pkg`: double-click it. It comes a while after the others |
 
 A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
 terminal in your project:
@@ -64,38 +69,31 @@ terminal in your project:
 nominal
 ```
 
-You have it already? `nominal update`. From 2.1.0 on, new versions come by themselves (`nominal update off` ends that).
+With a Linux package or on macOS, this first start sets nominal up for you: settings, terminal profile, app launcher.
+You have it already? `nominal update`. On Windows and from the tar.gz, new versions come by themselves (`nominal update off`
+ends that); the packages are updated with the new package.
 
-The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway". Windows is where nominal is used
-every day. The Linux version is new and not tested much yet.
+The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway". On macOS: right-click the
+.pkg, "Open". Windows is where nominal is used every day. Linux and macOS are new and not tested much yet.
 
 <details>
 <summary><b>build it yourself</b></summary>
 <br>
 
-**Windows**
+You need [Rust](https://rustup.rs), git, a C and C++ compiler and CMake (maki is built too):
 
-```powershell
-winget install Git.Git Rustlang.Rustup
-# open a new terminal, then:
+```
+# Windows:        winget install Git.Git Rustlang.Rustup Kitware.CMake
+#                 and the Visual Studio Build Tools with "Desktop development with C++"
+# Fedora:         sudo dnf install gcc-c++ git cmake konsole libnotify
+# CachyOS / Arch: sudo pacman -S --needed base-devel git cmake konsole libnotify
 git clone https://github.com/nomfpv/nominal
 cd nominal
-.\Setup.cmd
+cargo xtask install
 ```
 
-If the build says "link.exe not found", see [INSTALL.md](INSTALL.md#installing).
-
-**Linux**
-
-```bash
-# Fedora:         sudo dnf install gcc git curl tar konsole libnotify
-# CachyOS / Arch: sudo pacman -S --needed base-devel git curl tar konsole libnotify
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-# open a new terminal, then:
-git clone https://github.com/nomfpv/nominal
-cd nominal
-./install.sh
-```
+`nominal update` then pulls and builds again. `cargo xtask package --local` makes the package of your Linux instead, and on
+Windows `cargo xtask package` makes the installer.
 
 </details>
 

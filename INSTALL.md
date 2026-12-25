@@ -153,7 +153,11 @@ nominal local auto                       # look on this computer again (the defa
 nominal local off                        # don't look, offer no local models
 ```
 
-- nominal looks once, at its start. After loading another model or changing the context, start it again.
+- nominal looks for the servers when it starts: a server you start later is there once you start nominal again.
+- While you chat with a `local/` model, nominal asks its server again when you begin to type or send, at most every 10 seconds, and
+  the chat's window follows the context the model is loaded with: LM Studio and others that tell it. A smaller context counts at
+  once. A larger one than the chat had before counts after you open `/model`, which also lists what you downloaded in the meantime.
+  Ollama's context is asked before every request.
 - It looks at the usual ports of both, for Ollama at `OLLAMA_HOST` if you have set that.
 - With an address only that server counts. It can also be another one with OpenAI's API, like llama.cpp or vLLM. For LM Studio on
   another computer, turn on "Serve on Local Network" there.

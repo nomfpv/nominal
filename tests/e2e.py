@@ -2282,6 +2282,51 @@ def local_ai_commands(check):
 
 
 @test
+def local_ai_context(check):
+    """The window of a chat follows the context the model is loaded with"""
+    loaded = lm_model("qwen/qwen3-8b", context=32768)
+    models = [loaded]
+    mock, box = local_server(check, lm_studio(models))
+    m = check.maki(box=box, mock=mock, launcher=True, env={"LM_API_TOKEN": "lm-token-for-tests", **no_subscriptions(box)})
+    m.ready()
+    switch(m, "qwen3-8b")
+    m.send("hello there")
+    check(m.wait("of 32.8k"), "the window is the loaded context", m.screen())
+
+    def reload(context, then=lambda: None):
+        loaded["loaded_instances"][0]["config"]["context_length"] = context
+        time.sleep(10.5)  # nominal asks every 10 s at most
+        then()
+        m.type("go on")
+
+    reload(24576)
+    check(m.wait("of 24.6k"), "less context: the window shrinks while the user types", m.screen())
+    m.clear_input()
+
+    def open_model():
+        m.send("/model")
+        m.wait("Models")
+        m.type("downloaded")
+        check(m.wait("later/downloaded-since"), "/model has what came after the start", m.screen())
+        m.key(ESC, 0.7)
+
+    models.append(lm_model("later/downloaded-since"))
+    reload(40960, open_model)
+    check(m.wait("of 41k"), "more context: /model and the window grows", m.screen())
+    m.clear_input()
+
+    reload(8192)
+    check(m.wait("of 8.2k"), "less again", m.screen())
+    m.key(ENTER)
+    check(m.wait("context of 8192 tokens"), "the notice has the new number", m.screen())
+    sent = [{k.lower(): v for k, v in r["headers"].items()}.get("authorization") for r in mock.requests if r["path"] == "/api/v1/models"]
+    check(len(sent) > 3 and set(sent) == {"Bearer lm-token-for-tests"}, "asked with LM_API_TOKEN", sent)
+    switch(m, "deepseek-v4-1-flash")
+    check(m.wait("of 400k"), "with a cloud model the cap is gone", m.screen())
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
 def images(check):
     files = {"work/i%d.png" % i: png() for i in range(25)}
     calls = [("view_image", {"path": "i%d.png" % i}) for i in range(25)]

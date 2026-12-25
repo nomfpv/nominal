@@ -115,6 +115,7 @@ function M.show(files, at)
     title = (" %d file%s changed  +%d -%d "):format(#files, #files == 1 and "" or "s", plus, minus),
     width = "92%",
     height = "92%",
+    closable = true,
     footer = #files > 1 and { { "↑↓", "scroll" }, { "Tab", "next file" }, { "e", "open file" }, { "Esc", "close" } }
       or { { "↑↓", "scroll" }, { "e", "open file" }, { "Esc", "close" } },
   })

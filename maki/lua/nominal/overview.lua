@@ -119,7 +119,7 @@ local function open(session)
   opened = true
   local buf = maki.ui.buf()
   local win = maki.ui.open_win(buf, {
-    title = " Workers ", width = "100%", height = "100%",
+    title = " Workers ", width = "100%", height = "100%", closable = true,
     footer = {
       { "↑↓", "choose" }, { "PgUp PgDn", "scroll" }, { "Tab", "filter" }, { "Enter", "open it" }, { "x", "stop" }, { "X", "stop all" }, { "Esc", "close" },
     },

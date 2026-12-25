@@ -275,6 +275,7 @@ local function read(session, log)
     title = " " .. log.title .. " ",
     width = "90%",
     height = "90%",
+    closable = true,
     footer = {
       { "↑↓ PgUp PgDn", "scroll" },
       { "End", "newest" },

@@ -161,6 +161,8 @@ nominal local off                        # don't look, offer no local models
   once. A larger one than the chat had before counts after you open `/model`, which also lists what you downloaded in the meantime.
   Ollama's context is asked before every request.
 - It looks at the usual ports of both, for Ollama at `OLLAMA_HOST` if you have set that.
+- A local model can take minutes to read a long chat before it answers. With one found, nominal waits up to 15 minutes for the
+  next piece of an answer, from the other providers too.
 - With an address only that server counts. It can also be another one with OpenAI's API, like llama.cpp or vLLM. For LM Studio on
   another computer, turn on "Serve on Local Network" there.
 - If LM Studio asks for a token, put it into `LM_API_TOKEN`. Windows (PowerShell): `setx LM_API_TOKEN "your token"`. Linux, macOS:

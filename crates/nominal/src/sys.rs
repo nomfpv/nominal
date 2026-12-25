@@ -336,9 +336,38 @@ pub fn shows_pictures() -> bool {
     // With two versions open nobody knows which one this is: then both have to be able to
     !paths.is_empty() && paths.iter().all(|p| terminal_draws(p))
 }
+/// Konsole has drawn sixel pictures since 22.04, foot always. maki can't tell from TERM, so without this pictures come in coarse
+/// blocks. Not inside tmux, screen or zellij: they don't pass the pictures on.
 #[cfg(not(windows))]
 pub fn shows_pictures() -> bool {
-    false
+    draws_sixel(|name| env::var(name).ok())
+}
+
+#[cfg(not(windows))]
+fn draws_sixel(get: impl Fn(&str) -> Option<String>) -> bool {
+    if ["TMUX", "STY", "ZELLIJ"].iter().any(|v| get(v).is_some_and(|v| !v.is_empty())) {
+        return false;
+    }
+    let konsole = get("KONSOLE_VERSION").and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 220400);
+    konsole || get("TERM").is_some_and(|t| t == "foot" || t.starts_with("foot-"))
+}
+
+#[cfg(all(test, not(windows)))]
+mod sixel_tests {
+    use super::draws_sixel;
+
+    fn with(vars: &[(&str, &str)]) -> bool {
+        draws_sixel(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()))
+    }
+
+    #[test]
+    fn sixel_in_konsole_and_foot_only() {
+        assert!(with(&[("KONSOLE_VERSION", "261200"), ("TERM", "xterm-256color")]));
+        assert!(!with(&[("KONSOLE_VERSION", "211200")]));
+        assert!(!with(&[("KONSOLE_VERSION", "261200"), ("TMUX", "/tmp/tmux-1000/default,1,0")]));
+        assert!(with(&[("TERM", "foot")]));
+        assert!(!with(&[("TERM", "xterm-256color")]));
+    }
 }
 
 /// The classic console window (PowerShell without Windows Terminal) takes hardly any symbol from another font, and its Consolas has

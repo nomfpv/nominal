@@ -13,3 +13,7 @@ override_dh_auto_test:
 # the programs are stripped by cargo already, there is nothing for these to do
 override_dh_dwz:
 override_dh_strip:
+
+# xz took a minute for maki alone; zstd is a few seconds and hardly bigger
+override_dh_builddeb:
+	dh_builddeb -- -Zzstd -z9

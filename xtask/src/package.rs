@@ -27,6 +27,8 @@ pub const DISTROS: [Distro; 3] = [
         image: "docker.io/library/archlinux:latest",
         setup: r#"
             pacman -Syu --noconfirm --needed base-devel sccache >/dev/null
+            # zstd -20 took a minute for maki alone; -9 is a few seconds and hardly bigger
+            sed -i 's/^COMPRESSZST=.*/COMPRESSZST=(zstd -c -T0 -9 -)/' /etc/makepkg.conf
             bash -c '. /src/packaging/arch/PKGBUILD && pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}"' >/dev/null
             rm -rf /var/cache/pacman/pkg/*"#,
         deps: "packaging/arch/PKGBUILD",

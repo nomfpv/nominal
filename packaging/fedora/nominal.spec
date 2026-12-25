@@ -1,5 +1,7 @@
 # cargo builds the programs stripped; there is no debug info to split off
 %global debug_package %{nil}
+# The changelog is CHANGELOG.md: the time of the build comes from cargo xtask, not from %changelog
+%global source_date_epoch_from_changelog 0
 # zstd level 19 took a minute for maki alone; 9 is a few seconds and hardly bigger
 %global _binary_payload w9T.zstdio
 # The version comes from Cargo.toml: cargo xtask package passes it as -D "ver X.Y.Z"

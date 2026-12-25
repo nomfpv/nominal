@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pyte
 
-from mock import Mock, reply  # noqa: E402
+from mock import Mock, lm_studio, ollama, reply  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
@@ -134,7 +134,7 @@ def nominal_path():
 
 KEY_VARS = {"vibe": "MISTRAL_API_KEY_VIBE", "api": "MISTRAL_API_KEY_API", "freepi": "FREEPI_API_KEY",
             "google": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}
-SECRET = ("KEY", "TOKEN", "MISTRAL", "ANTHROPIC", "CLAUDE", "GEMINI", "GOOGLE", "FREEPI", "NOMINAL", "OPENAI")
+SECRET = ("KEY", "TOKEN", "MISTRAL", "ANTHROPIC", "CLAUDE", "GEMINI", "GOOGLE", "FREEPI", "NOMINAL", "OPENAI", "OLLAMA", "LOCAL_")
 
 
 class Box:
@@ -159,7 +159,8 @@ class Box:
         catalog = {n: {"id": n, "name": n, "env": ["UNSET"], "npm": "@ai-sdk/openai-compatible", "api": "http://127.0.0.1:9",
                        "models": {}} for n in ("opencode", "opencode-go")}
         (cache / "models-dev-catalog.json").write_text(json.dumps(catalog), "utf-8")
-        for name, text in (files or {}).items():
+        # an LM Studio or Ollama on this computer is not part of the tests
+        for name, text in {"home/.nominal/local": "off", **(files or {})}.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             if isinstance(text, bytes):
@@ -216,8 +217,8 @@ class Box:
 
 
 class Maki:
-    def __init__(self, script=None, keys=("vibe",), env=None, args=(), box=None, files=None, launcher=False):
-        self.mock = Mock(script)
+    def __init__(self, script=None, keys=("vibe",), env=None, args=(), box=None, files=None, launcher=False, mock=None):
+        self.mock = mock or Mock(script)
         self.own_box = box is None
         self.box = box or Box(files)
         e = self.box.env()
@@ -355,7 +356,7 @@ def tool_results(body):
 
 class Checks:
     def __init__(self, name):
-        self.name, self.results, self.makis = name, [], []
+        self.name, self.results, self.makis, self.boxes = name, [], [], []
 
     def __call__(self, ok, what, detail=""):
         self.results.append((bool(ok), what, "" if ok else str(detail)))
@@ -391,6 +392,9 @@ def run_one(fn):
                         m.screen() + "\n\n" + m.box.logs()[-6000:], "utf-8")
         for m in check.makis:
             m.close()
+        for mock, box in check.boxes:
+            mock.close()
+            box.remove()
     return check.name, check.results, time.time() - start
 
 
@@ -2124,6 +2128,157 @@ def subscriptions(check):
         for maki in check.makis:
             maki.term.kill()
         box.remove()
+
+
+def lm_model(key, options=("off", "on"), context=0, **more):
+    """As LM Studio lists it. context: it is loaded, with this many tokens"""
+    return {"type": "llm", "key": key, "display_name": key, "max_context_length": 131072,
+            "loaded_instances": [{"id": key, "config": {"context_length": context}}] if context else [],
+            "capabilities": {"vision": False, "trained_for_tool_use": True, "reasoning": {"allowed_options": list(options), "default": options[-1]}},
+            **more}
+
+
+# The loaded one is neither the first nor the only one trained for tools
+LM_MODELS = [
+    {"type": "embedding", "key": "text-embedding-nomic-embed-text-v1.5", "display_name": "Nomic", "loaded_instances": [], "max_context_length": 2048},
+    lm_model("google/gemma-4-26b-a4b"),
+    lm_model("openai/gpt-oss-20b", ("low", "medium", "high")),
+    lm_model("qwen/qwen3-8b", context=24576),
+]
+
+
+def local_server(check, local, script=None):
+    """A mock with local models, and a box that is told its address"""
+    mock = Mock(script, local)
+    box = Box({"home/.nominal/local": mock.url[: -len("/v1")]})
+    check.boxes.append((mock, box))
+    return mock, box
+
+
+def no_subscriptions(box):
+    """PATH without the claude and agy of this computer: a subscription would be the first choice"""
+    names = [n + e for n in ("claude", "agy") for e in (("", ".exe", ".cmd", ".bat") if WINDOWS else ("",))]
+    dirs = [d for d in box.env()["PATH"].split(os.pathsep) if d and not any((Path(d) / n).is_file() for n in names)]
+    return {"PATH": os.pathsep.join(dirs)}
+
+
+def nominal_run(box, *args, **env):
+    env = {**box.env(), **no_subscriptions(box), "NOMINAL_MAKI": maki_path(), **env}
+    p = subprocess.run([nominal_path(), *args], env=env, cwd=box.work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, timeout=60)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def chat_models(mock):
+    return [r["body"]["model"] for r in mock.chats()]
+
+
+@test
+def local_ai(check):
+    """LM Studio's models without any key"""
+    mock, box = local_server(check, lm_studio(LM_MODELS), answering({"runenv": bash("env")}))
+    m = check.maki(box=box, mock=mock, keys=(), launcher=True, env={"LM_API_TOKEN": "lm-token-for-tests", **no_subscriptions(box)})
+    check(m.ready(), "starts without any key", m.screen())
+    m.send("hello there")
+    check(m.wait("Mock answer."), "a message is answered", m.screen())
+    first = m.main_chats()[0]
+    check(first["path"] == "/v1/chat/completions" and first["body"]["model"] == "qwen/qwen3-8b", "by the loaded model, under its whole id",
+          (first["path"], first["body"]["model"]))
+    check("reasoning_effort" not in first["body"], "no effort for a model that has none", first["body"].get("reasoning_effort"))
+    asked = [r for r in mock.requests if r["path"] == "/api/v1/models"] + [first]
+    sent = [{k.lower(): v for k, v in r["headers"].items()}.get("authorization") for r in asked]
+    check(len(asked) > 1 and set(sent) == {"Bearer lm-token-for-tests"}, "LM_API_TOKEN goes along", sent)
+    m.send("runenv")
+    check(m.wait("done tool"), "a command runs", m.screen())
+    leaked = [l for l in tool_results(m.main_chats()[-1]["body"])[-1].split("\n") if "lm-token-for-tests" in l]
+    check(not leaked, "the model's shell doesn't see the token", leaked)
+    m.send("/compact")
+    check(m.wait(lambda: any("tools" not in r["body"] for r in mock.chats())), "a side request", m.screen())
+    time.sleep(1.5)  # the title
+    check(set(chat_models(mock)) == {"qwen/qwen3-8b"}, "title and summary load no other model", chat_models(mock))
+
+    m.send("/model")
+    m.wait("LM Studio")
+    m.type("-")  # unfolds the list, all of them have one
+    check(m.wait(lambda: all(x["key"] in m.screen() for x in LM_MODELS[1:])), "/model has the chat models", m.screen())
+    check("nomic" not in m.screen().lower(), "and not the one for embeddings", m.screen())
+    m.key(BACKSPACE)
+    m.type("gpt-oss")
+    m.key(ENTER, 1.0)
+    n = len(m.main_chats())
+    m.send("and now you")
+    check(m.wait_chats(n + 1), "another model is asked", m.screen())
+    body = m.main_chats()[-1]["body"]
+    check(body["model"] == "openai/gpt-oss-20b" and body.get("reasoning_effort") in ("low", "medium", "high"), "with an effort, because it has them",
+          (body["model"], body.get("reasoning_effort")))
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
+def local_ai_and_key(check):
+    mock, box = local_server(check, lm_studio(LM_MODELS))
+    m = check.maki(box=box, mock=mock, launcher=True, env=no_subscriptions(box))
+    m.ready()
+    m.send("hello there")
+    check(m.wait("Mock answer."), "a message is answered", m.screen())
+    check(set(chat_models(mock)) == {"deepseek-v4-1-flash-1017"}, "with a key its model stays the default", chat_models(mock))
+    switch(m, "qwen3-8b")
+    n = len(m.main_chats())
+    m.send("and now you")
+    check(m.wait_chats(n + 1) and chat_models(mock)[-1] == "qwen/qwen3-8b", "the local one is in /model too", m.screen())
+
+
+@test
+def local_ai_ollama(check):
+    mock, box = local_server(check, ollama(["qwen3:8b", "gemma4:4b"]))
+    m = check.maki(box=box, mock=mock, keys=(), launcher=True, env=no_subscriptions(box))
+    check(m.ready(), "starts without any key", m.screen())
+    m.send("hello there")
+    check(m.wait("Mock answer."), "a message is answered", m.screen())
+    m.send("/model")
+    m.wait("Ollama")
+    m.type(":")
+    check(m.wait(lambda: "Ollama" in m.screen() and "gemma4:4b" in m.screen()), "/model has Ollama's models", m.screen())
+    check(set(chat_models(mock)) == {"qwen3:8b"}, "all went to its first model", chat_models(mock))
+    code, out = nominal_run(box, "agent", "models")
+    check(code == 0 and "ollama/qwen3:8b" in out, "nominal agent models has them as ollama/", out)
+
+
+@test
+def local_ai_commands(check):
+    mock, box = local_server(check, lm_studio(LM_MODELS), lambda body: reply("the report"))
+    run = lambda *args, **env: nominal_run(box, *args, **env)
+    server = re.compile(r"^(LM Studio|Ollama|Local server) at ", re.M)
+    address = mock.url[: -len("/v1")]
+    code, out = run("local")
+    check(code == 0 and "LM Studio" in out and address in out and "qwen/qwen3-8b" in out and "nomic" not in out, "nominal local shows what it found", out)
+    check(server.search(out) and re.search(r"qwen/qwen3-8b +24k +loaded", out), "with the context it is loaded with", out)
+    code, out = run("agent", "models")
+    check(code == 0 and "local/openai/gpt-oss-20b" in out and "nomic" not in out, "nominal agent models has them", out)
+    code, out = run("agent", "run", "--model", "local/openai/gpt-oss-20b", "say something")
+    check(code == 0 and "the report" in out, "a worker on a local model", out)
+    check(set(chat_models(mock)) == {"openai/gpt-oss-20b"}, "on the one that was asked for", chat_models(mock))
+    code, out = run("agent", "run", "--model", "local/qwen/qwen3-8b", "say something")
+    check(code == 0 and "the report" in out and chat_models(mock)[-1] == "qwen/qwen3-8b", "and on the loaded one", out)
+
+    code, out = run("local", "off")
+    check(code == 0, "nominal local off", out)
+    seen = len(mock.requests)
+    out = run("agent", "models")[1]
+    check("local/" not in out and len(mock.requests) == seen, "then the models are gone and nobody is asked", out)
+    code, out = run("local", address)
+    check(code == 0 and "local/qwen/qwen3-8b" in run("agent", "models")[1], "nominal local <address> brings them back", out)
+
+    for rubbish in ("rubbish", [1, 2], {"error": "no"}, {"models": "x", "data": 5}, {"models": [1, {}, {"key": 5}], "data": [None, {"id": []}]}):
+        mock.local = lambda path: rubbish
+        code, out = run("local")
+        check(code == 0 and out.strip() and not server.search(out), "no server: %s" % json.dumps(rubbish), out)
+        code, out = run("agent", "models", MISTRAL_API_KEY_VIBE="fake-key-for-tests")
+        check(code == 0 and "local/" not in out and "mistral-vibe/" in out, "and the other models are there", out)
+    m = check.maki(box=box, mock=mock, launcher=True, env=no_subscriptions(box))
+    m.ready()
+    m.send("hello there")
+    check(m.wait("the report"), "nominal starts with such a server", m.screen())
 
 
 @test

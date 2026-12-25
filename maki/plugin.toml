@@ -1,5 +1,5 @@
 min_maki_version = "0.8.2"
-providers = ["mistral-vibe", "mistral-api", "freepi", "claude-sub", "antigravity"]
+providers = ["mistral-vibe", "mistral-api", "freepi", "claude-sub", "antigravity", "local"]
 
 [permissions]
 fs_read = true

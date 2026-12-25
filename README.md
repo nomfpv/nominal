@@ -15,6 +15,7 @@ with its result and its time.
 
 - **Your subscriptions work**: Claude, Google Antigravity and Mistral Vibe, or a plain API key. Switch in the middle of a chat with
   <kbd>Ctrl</kbd>+<kbd>L</kbd>.
+- **Models on your own computer**: LM Studio and Ollama are [found by themselves](INSTALL.md#local-ai), without a key.
 - **It knows your project from the first message**: a map and the places your question is about go along, so the model doesn't search
   for them step by step.
 - **Say more while it works**: your message goes into the running work, nothing is interrupted.
@@ -57,8 +58,8 @@ can be clicked too.
 | **Linux** (x86_64) | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./install.sh` |
 | **macOS** | <a id="macos"></a>no download. You can [build it yourself](INSTALL.md#building-it-on-macos) |
 
-A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in you need none. Then open a new
-terminal in your project:
+A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in, or with LM Studio or Ollama running,
+you need none. Then open a new terminal in your project:
 
 ```
 nominal

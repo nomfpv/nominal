@@ -68,6 +68,10 @@ for p in patches/*.patch; do git -C target/maki apply "$PWD/$p"; done
 NOMINAL_MAKI_BUILT="$PWD/target/maki/target/release/maki" ./install.sh
 ```
 
+For working on maki itself, `scripts/maki-dev.sh` keeps the tree and cargo's cache in `target/maki` and builds
+without LTO: after the first build, a change takes seconds instead of minutes. `scripts/maki-dev.sh install` installs the result.
+
+
 To read PDFs and videos, nominal uses two more programs:
 
 | Program | Windows | Fedora | CachyOS, Arch | Debian, Ubuntu | macOS |

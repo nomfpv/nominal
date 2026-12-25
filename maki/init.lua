@@ -24,15 +24,16 @@ local OFFERS = {
   { "local", "local/*", providers.first("local") },
   { "ollama", "ollama/*", providers.first("ollama") },
 }
-local allowed, default = {}, nil
+local allowed, default, defaults = {}, nil, {}
 for _, o in ipairs(OFFERS) do
   if keys[o[1]] then
     allowed[#allowed + 1] = o[2]
     default = default or o[3]
+    defaults[o[2]:gsub("/%*$", "")] = o[3] -- "provider/*" -> the default model of that provider
   end
 end
 
-util.offered = { allowed = allowed, default = default }
+util.offered = { allowed = allowed, default = default, defaults = defaults }
 
 local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
 local BUFFER = math.min(40000, compact // 5) -- tokens kept free for writing the summary
@@ -89,6 +90,7 @@ require("nominal.guard")
 require("nominal.start")
 require("nominal.side")
 require("nominal.stage")
+require("nominal.handoff")
 require("nominal.overview")
 require("nominal.speed")
 require("nominal.project")

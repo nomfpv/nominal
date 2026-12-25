@@ -272,6 +272,8 @@ maki.api.create_autocmd("User", {
   pattern = "NominalGo",
   callback = function(ev)
     local session = ev.data.session_id
+    stop_timer(session) -- a retry that was waiting must not start a second turn next to the /go (also after /handoff)
+    run(session).errors = 0
     local g = goals[session]
     if g and g.status == "paused" and run(session).interrupted then
       g.status = "active"

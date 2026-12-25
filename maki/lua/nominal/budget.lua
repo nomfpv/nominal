@@ -4,8 +4,7 @@ local providers = require("nominal.providers")
 
 local TTL = 60
 local SLUGS = { ["mistral-vibe"] = "vibe", ["mistral-api"] = "api" }
-local cached, asked = nil, -TTL
-local current -- a slow answer must not overwrite the bar of a newer model
+local cached, asked = nil, -TTL -- both budgets of the last answer, vibe and api
 
 local function fetch(slug)
   if os.time() - asked < TTL then
@@ -30,7 +29,6 @@ local function show(model)
   model = model or maki.model.get()
   local spec = model and (model.spec or model.id) or ""
   local slug = spec:match("^([^/]+)/") or ""
-  current = slug
   if SLUGS[slug] then
     maki.async.spawn(function()
       fetch(slug)
@@ -40,9 +38,9 @@ local function show(model)
 end
 
 local M = {}
--- { percent, used, total, currency } of the model in use, as last asked
-function M.current()
-  local name = SLUGS[current or ""]
+-- { percent, used, total, currency } of a Mistral provider, as last asked
+function M.of(slug)
+  local name = SLUGS[slug or ""]
   return name and cached and cached[name]
 end
 

@@ -56,6 +56,7 @@ local MENU = {
   {
     "Model",
     { "Choose the model", "Ctrl+L", "/model" },
+    { "Go on with another model", "/handoff", "/handoff" },
     { "Choose how long it thinks", "Alt+T", "/thinking" },
     { "Budget and tokens used", "/usage", "/usage" },
     { "Which of my models is the fastest", "/speed", "/speed" },

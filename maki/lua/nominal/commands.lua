@@ -52,6 +52,7 @@ maki.api.register_command({
 util.alt("g", function()
   go("")
 end, "Continue after an interruption")
+M.go = go -- /handoff sends the failed turn on with the new model the same way
 
 -- A message sent while a command blocks moves that command to the background, so the model can answer
 local running = {} -- session -> tool id -> true, for bash calls of the main chat

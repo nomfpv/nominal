@@ -12,6 +12,9 @@
   saves limit, but takes longer. [More about it](INSTALL.md#a-model-for-simple-work)
 - **Models on your own computer**: if LM Studio or Ollama runs, its models are in `/model`, for workers too. You need no key for that.
   `nominal local` shows what was found, or takes the address of a server elsewhere. [More about it](INSTALL.md#local-ai)
+- **`/handoff`**: when a limit of the model in use reaches 90%, a note above the input says how much is used, when it is
+  new, and which model `/handoff` goes on with (subscriptions first); after a failed turn with a used-up limit the note
+  offers the same. `/handoff [model]` switches the chat to that model — and continues a failed or stopped answer at once
 
 ## 2.2.0
 

@@ -37,6 +37,7 @@ local MENU = {
     "Chat",
     { "New chat", "/new", "/new" },
     { "Earlier chats", "Ctrl+P", "/sessions" },
+    { "Go on with a chat of Claude Code from this folder", "/resume-claude", "/resume-claude" },
     { "Continue after an interruption", "Alt+G", "/go" },
     { "Work on a goal until it is done …", "/goal", "/goal " },
     { "Goal: show it", "/goal i", "/goal i" },

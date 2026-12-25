@@ -109,6 +109,7 @@ cd nominal
 | <kbd>Alt</kbd>+<kbd>G</kbd> | go on after a stop | `/view` | look at files and pictures |
 | <kbd>Alt</kbd>+<kbd>B</kbd> | right side: calm, everything, hidden | `/speed` | your models by measured speed |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | running command to the background | `/effects` | light and movement, on or off |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | earlier chats | `/resume-claude` | go on with a chat of Claude Code |
 
 <details>
 <summary><b>commands outside of a chat</b></summary>

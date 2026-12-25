@@ -272,7 +272,15 @@ on("TurnStart", function(session, c, data)
   -- First of all the turn is there: while this asks for the model, the first tool may start already
   local now = { at = motion.clock(), s = 0, up = 0, down = 0, steps = {}, running = {}, tools = 0, text = util.short(data.text, 120) }
   now.model, now.asked, now.tokens, now.seconds = "", now.at, 0, 0
-  c.now, c.last, c.agents = now, nil, {}
+  c.now, c.last = now, nil
+  -- The ended ones go, the ones still at work stay: a command in the background goes on across turns, and its end must still find it
+  local still = {}
+  for id, a in pairs(c.agents or {}) do
+    if not a.ended then
+      still[id] = a
+    end
+  end
+  c.agents = still
   c.results.turn = nil
   for id in pairs(c.calls) do
     if c.results[id] then
@@ -420,7 +428,7 @@ end)
 
 on("TaskStatusChanged", function(_, c, data)
   -- A tool that was moved to the background goes on as a task with the same id
-  if c.moved[data.id] or (data.plugin and c.calls[data.id]) then
+  if c.moved[data.id] or (data.plugin and c.calls[data.id] and not c.agents[data.id]) then
     local b = c.moved[data.id]
     if data.status == "working" then
       c.moved[data.id] = b or { id = data.id, name = data.name == c.calls[data.id] and data.name or data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock() }
@@ -434,7 +442,7 @@ on("TaskStatusChanged", function(_, c, data)
   end
   local a = c.agents[data.id]
   if not a then
-    a = { id = data.id, name = data.name, at = motion.clock(), nr = 0 }
+    a = { id = data.id, name = data.name, at = motion.clock(), nr = 0, plugin = data.plugin }
     for _ in pairs(c.agents) do
       a.nr += 1
     end

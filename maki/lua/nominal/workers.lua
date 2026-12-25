@@ -142,11 +142,15 @@ local function read_claude(session, c, now)
 end
 
 local function read_tasks(session, c)
-  local model
+  local model, listed = nil, {}
   for _, a in ipairs(meter.workers(session)) do
+    listed[a.id] = true
     local w = c.by[a.id] or { id = a.id, source = "task", tools = 0 }
     c.by[a.id] = w
-    if not w.sure then
+    if a.plugin == "batch" or a.plugin == "bash" then
+      -- A command that went to the background: no model works on it
+      w.who, w.family, w.sure = "command", "default", true
+    elseif not w.sure then
       local asked = meter.asked(session, a.id)
       model = model or (maki.session.read({ session = session }) or {}).model or ""
       local front = maki.model.get() or {}
@@ -157,6 +161,13 @@ local function read_tasks(session, c)
     local r = a.ended and meter.result(session, a.id)
     w.name, w.at, w.ended, w.tokens = a.name, a.at, a.ended, a.tokens
     w.state = not a.ended and "running" or type(r) == "table" and r.state or "done"
+  end
+  -- A task can end and leave the list between two looks: it is over, with the result that was noted for it
+  for id, w in pairs(c.by) do
+    if w.source == "task" and not w.ended and not listed[id] then
+      local r = meter.result(session, id)
+      w.state, w.ended = type(r) == "table" and r.state or "done", motion.clock()
+    end
   end
 end
 
@@ -261,7 +272,7 @@ function M.stop(session, w)
   elseif w.source == "agent" then
     return maki.fs.write(maki.fs.joinpath(M.DIR, w.id .. ".stop"), "")
   elseif w.source == "task" then
-    return maki.task.stop(w.id)
+    return maki.task.stop(w.id, { session = session })
   end
   return nil, "This one belongs to Claude's answer. Esc Esc stops the answer and all of them."
 end

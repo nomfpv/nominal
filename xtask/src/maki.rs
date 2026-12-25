@@ -57,7 +57,7 @@ pub fn source_with(src: &Path, patches: &Path) -> Result<PathBuf> {
         c.arg("-C").arg(&src).args(["-c", "core.autocrlf=false"]).args(args);
         c
     };
-    let head = output(git(&["rev-parse", "HEAD"]).stderr(Stdio::null())).unwrap_or_default();
+    let head = if src.join(".git").exists() { output(&mut git(&["rev-parse", "HEAD"])).unwrap_or_default() } else { String::new() };
     if head != COMMIT {
         let _ = fs::remove_dir_all(&src);
         fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;

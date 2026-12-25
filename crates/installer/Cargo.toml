@@ -3,6 +3,7 @@ name = "nominal-installer"
 description = "nominal-install.exe and nominal-uninstall.exe for Windows (cargo xtask package windows)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 
 [[bin]]

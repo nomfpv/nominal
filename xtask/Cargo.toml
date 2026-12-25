@@ -3,6 +3,7 @@ name = "xtask"
 description = "Build and packaging commands for nominal (cargo xtask help)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]

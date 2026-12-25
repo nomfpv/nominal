@@ -1,0 +1,2192 @@
+diff --git a/maki-lua/src/agent_autocmd.rs b/maki-lua/src/agent_autocmd.rs
+index 46db20d..747e875 100644
+--- a/maki-lua/src/agent_autocmd.rs
++++ b/maki-lua/src/agent_autocmd.rs
+@@ -104,6 +104,8 @@ pub enum HostEvent<'a> {
+     PathClicked {
+         path: &'a str,
+         line: u32,
++        /// nominal: Ctrl was held
++        ctrl: bool,
+     },
+     /// A click on an item a plugin put into the chat.
+     ChatItemClicked {
+@@ -265,7 +267,7 @@ impl HostEventKind {
+             ),
+             Self::TurnError => (&[], &["message"]),
+             Self::PlanReady => (&[], &["path"]),
+-            Self::PathClicked => (&["path"], &["line"]),
++            Self::PathClicked => (&["path"], &["line", "ctrl"]),
+             Self::ChatItemClicked => (&[], &["id"]),
+             Self::SessionReset => (&[], &[]),
+             Self::SessionEnd => (&[], &["reason", "deadline_ms"]),
+@@ -715,6 +717,7 @@ mod tests {
+             HostEventKind::PathClicked => HostEvent::PathClicked {
+                 path: SAMPLE_TEXT,
+                 line: 1,
++                ctrl: false,
+             },
+             HostEventKind::ChatItemClicked => HostEvent::ChatItemClicked { id: SAMPLE_TEXT },
+             HostEventKind::SessionReset => HostEvent::SessionReset {},
+diff --git a/maki-lua/src/api/ui/mod.rs b/maki-lua/src/api/ui/mod.rs
+index d26381c..eb30113 100644
+--- a/maki-lua/src/api/ui/mod.rs
++++ b/maki-lua/src/api/ui/mod.rs
+@@ -1348,6 +1348,10 @@ fn parse_claimed_keys(opts: &Table, focus: bool) -> LuaResult<Vec<Key>> {
+ ///   - keys (table): keys this window takes while it is on screen, in `maki.keymap` notation, e.g. `{ "<Tab>", "<CR>" }`. `maki.keymap.set` with `{ buffer = buf }` is the newer way to give a popup keys, with a handler per key, a mode, and `ev.fallback()`. Requires `focus = false`, since a focused window already gets every key. A claimed key goes to this window's `recv` and never reaches the chat input or global `maki.keymap.set` bindings. The window's buffer bindings are asked first. Claims are released automatically when the window closes, and a hidden or zero-size window claims nothing. Host pickers and the slash command palette take keys first while open over the window. `<C-c>` and `<C-z>` are refused.
+ ///   - visible (boolean): whether the window is initially visible. Default true. See `win:hide()` for what hiding does.
+ ///   - needs_input (boolean): whether the window means the session needs user input. Default false.
++///   - closable (boolean): a ✕ in the top border closes the window with a click. Default false.
++///   - clickable (integer[]): the 1-based rows of the buffer a click does something on. The row under the mouse lights up. Default none.
++///   - buttons (string[]): words in a clickable row that are buttons of their own and light up alone under the mouse. A ✕ always is one. Default none.
++///   - image (string): a picture file the window shows instead of its lines, as sharp as the terminal can draw it. Default none.
+ ///   - stack (boolean): offset the window past the other stacked windows sharing its anchor, in open order, with a one row gap. Closing one moves the rest up. Floating windows only. Default false.
+ ///   - session (string): id of the session that owns the window, e.g. `ev.data.session_id` or `ctx:session_id()`. Default: the session of the running tool call, else the focused tab's. A `maki.async.run` task keeps the tool call's session, a `maki.async.spawn` task does not.
+ /// @return (Win) Window handle.
+@@ -1392,6 +1396,10 @@ fn open_win(
+     let visible = opts.opt_bool("visible").unwrap_or(true);
+     let needs_input = opts.opt_bool("needs_input").unwrap_or(false);
+     let stack = opts.opt_bool("stack").unwrap_or(false);
++    let closable = opts.opt_bool("closable").unwrap_or(false);
++    let clickable: Vec<usize> = opts.get::<Option<Vec<usize>>>("clickable")?.unwrap_or_default();
++    let image: Option<String> = opts.get("image")?;
++    let buttons: Vec<String> = opts.get::<Option<Vec<String>>>("buttons")?.unwrap_or_default();
+ 
+     let config = FloatConfig {
+         width,
+@@ -1413,6 +1421,10 @@ fn open_win(
+         needs_input,
+         stack,
+         keys,
++        closable,
++        clickable,
++        buttons,
++        image,
+     };
+ 
+     let (term_cols, term_rows) = crossterm::terminal::size().unwrap_or((80, 24));
+diff --git a/maki-lua/src/api/ui/win.rs b/maki-lua/src/api/ui/win.rs
+index 141b20b..6969ed6 100644
+--- a/maki-lua/src/api/ui/win.rs
++++ b/maki-lua/src/api/ui/win.rs
+@@ -120,10 +120,11 @@ fn event_table(lua: &Lua, event: WinEvent) -> LuaResult<Table> {
+             tbl.set("text", text)?;
+             Ok(tbl)
+         }
+-        WinEvent::Click { row, col } => {
++        WinEvent::Click { row, col, ctrl } => {
+             let tbl = tagged(lua, "click")?;
+             tbl.set("row", row)?;
+             tbl.set("col", col)?;
++            tbl.set("ctrl", ctrl)?;
+             Ok(tbl)
+         }
+         WinEvent::Scroll { delta } => {
+@@ -182,6 +183,7 @@ fn win_extra<M: mlua::UserDataMethods<WinHandle>>(methods: &mut M) {
+                 }
+                 Arc::clone(&this.event_rx)
+             };
++            crate::runtime::set_user_action(&lua, false);
+             let next = async { rx.lock().await.recv().await };
+             let event = match timeout_ms {
+                 Some(ms) => match timeout(Duration::from_millis(ms), next).await {
+@@ -195,6 +197,11 @@ fn win_extra<M: mlua::UserDataMethods<WinHandle>>(methods: &mut M) {
+                     if matches!(event, WinEvent::Close) {
+                         ud.borrow::<WinHandle>()?.closed.store(true, Relaxed);
+                     }
++                    // nominal: what the user clicked or pressed here may do
++                    // what only the user may, like `maki.task.stop`
++                    if matches!(event, WinEvent::Click { .. } | WinEvent::Key { .. }) {
++                        crate::runtime::set_user_action(&lua, true);
++                    }
+                     Ok(mlua::Value::Table(event_table(&lua, event)?))
+                 }
+                 None => {
+@@ -223,6 +230,9 @@ fn win_extra<M: mlua::UserDataMethods<WinHandle>>(methods: &mut M) {
+ ///   - split (string): edge docking, "above", "below", "left", "right", "panel", or "".
+ ///   - order (integer): paint order among split windows.
+ ///   - needs_input (boolean): whether the window means the session needs user input.
++///   - closable (boolean): a ✕ in the top border closes the window with a click.
++///   - buttons (string[]): words in a clickable row that light up on their own under the mouse.
++///   - clickable (integer[]): the 1-based rows of the buffer a click does something on.
+ /// @return
+ /// @example
+ /// win:set_config({ title = "Updated!", width = "80%" })
+@@ -263,6 +273,9 @@ fn set_config(_lua: &Lua, this: &WinHandle, opts: Table) -> LuaResult<()> {
+         patch.order = Some(o);
+     }
+     patch.needs_input = opts.opt_bool("needs_input");
++    patch.closable = opts.opt_bool("closable");
++    patch.clickable = opts.get::<Option<Vec<usize>>>("clickable")?;
++    patch.buttons = opts.get::<Option<Vec<String>>>("buttons")?;
+     patch.width = try_parse_dimension(&opts, "width");
+     patch.height = try_parse_dimension(&opts, "height");
+     // A missing key leaves the window where it is. Lua has no way to say
+diff --git a/maki-lua/src/api/util/command.rs b/maki-lua/src/api/util/command.rs
+index 5e1fe10..7e905ec 100644
+--- a/maki-lua/src/api/util/command.rs
++++ b/maki-lua/src/api/util/command.rs
+@@ -405,6 +405,16 @@ pub struct FloatConfig {
+     /// so no patch field: the list the user sees in the footer is the list
+     /// the window opened with, and it dies with the window.
+     pub keys: Vec<Key>,
++    /// nominal: a ✕ in the top border closes the window with a click.
++    pub closable: bool,
++    /// nominal: the 1-based rows of the buffer a click does something on. The
++    /// row under the mouse lights up and the pointer turns into a hand.
++    pub clickable: Vec<usize>,
++    /// nominal: words in a clickable row that are buttons of their own, they
++    /// light up alone under the mouse. A ✕ always is one.
++    pub buttons: Vec<String>,
++    /// nominal: a picture file the window shows instead of its lines.
++    pub image: Option<String>,
+ }
+ 
+ impl Default for FloatConfig {
+@@ -429,6 +439,10 @@ impl Default for FloatConfig {
+             needs_input: false,
+             stack: false,
+             keys: Vec::new(),
++            closable: false,
++            clickable: Vec::new(),
++            buttons: Vec::new(),
++            image: None,
+         }
+     }
+ }
+@@ -460,7 +474,10 @@ impl FloatConfig {
+             split,
+             order,
+             visible,
+-            needs_input
++            needs_input,
++            closable,
++            clickable,
++            buttons
+         );
+     }
+ }
+@@ -484,6 +501,9 @@ pub struct FloatConfigPatch {
+     pub order: Option<u16>,
+     pub visible: Option<bool>,
+     pub needs_input: Option<bool>,
++    pub closable: Option<bool>,
++    pub clickable: Option<Vec<usize>>,
++    pub buttons: Option<Vec<String>>,
+ }
+ 
+ pub enum WinEvent {
+@@ -501,6 +521,8 @@ pub enum WinEvent {
+     Click {
+         row: usize,
+         col: u16,
++        /// nominal: Ctrl was held
++        ctrl: bool,
+     },
+     /// The wheel over a floating window without focus, up is positive.
+     Scroll {
+diff --git a/maki-lua/src/runtime.rs b/maki-lua/src/runtime.rs
+index b14dc1b..2052953 100644
+--- a/maki-lua/src/runtime.rs
++++ b/maki-lua/src/runtime.rs
+@@ -2821,6 +2821,14 @@ pub(crate) fn active_task_cancel(lua: &Lua) -> Option<(u64, CancelToken)> {
+     Some((cell.id, cell.cancel.clone()))
+ }
+ 
++/// nominal: a click or a key in a plugin's window is the user acting, until
++/// the window waits for its next event.
++pub(crate) fn set_user_action(lua: &Lua, user: bool) {
++    if let Some(handle) = lua.app_data_ref::<TaskHandle>() {
++        lock_cell(&handle).user_action = user;
++    }
++}
++
+ pub(crate) fn is_user_action(lua: &Lua) -> bool {
+     lua.app_data_ref::<TaskHandle>()
+         .is_some_and(|handle| lock_cell(&handle).user_action)
+diff --git a/maki-ui/src/app/mod.rs b/maki-ui/src/app/mod.rs
+index 402cb3e..452a420 100644
+--- a/maki-ui/src/app/mod.rs
++++ b/maki-ui/src/app/mod.rs
+@@ -593,6 +593,21 @@ pub struct App {
+     pub(super) retry_info: Option<RetryInfo>,
+     pub(super) zones: ZoneRegistry,
+     pub(super) selection_state: Option<SelectionState>,
++    /// nominal: a drag in the input selects its text, from this byte, in
++    /// this area. It copies nothing and the selection stays.
++    pub(super) input_drag: Option<(usize, Rect)>,
++    /// A window or picker covered part of the screen in the last frame.
++    pub(super) covered: bool,
++    /// The whole screen is sent again with the next frame. Text drawn over a
++    /// sixel picture erases all of it, and the diff alone would never send the
++    /// picture again once the window on it closes.
++    pub(super) repaint_all: bool,
++    /// nominal: where the mouse is, for what lights up under it.
++    pub(super) mouse_at: Option<Position>,
++    /// nominal: Ctrl was held on the last click.
++    pub(super) click_ctrl: bool,
++    /// nominal: the pointer is a hand, over what a click does something with.
++    pub(super) pointer: bool,
+     pub(super) clipboard: ClipboardState,
+     pub(super) last_esc: Option<Instant>,
+     /// The last key was a `Ctrl+C` that copied, see [`Self::handle_ctrl`].
+@@ -751,6 +766,12 @@ impl App {
+             retry_info: None,
+             zones: ZoneRegistry::new(),
+             selection_state: None,
++            input_drag: None,
++            covered: false,
++            repaint_all: false,
++            mouse_at: None,
++            click_ctrl: false,
++            pointer: false,
+             clipboard: ClipboardState::new(),
+             last_esc: None,
+             quit_copied: false,
+@@ -2643,6 +2664,16 @@ impl App {
+         KeyboardOwner::iter().filter_map(|owner| self.overlay(owner))
+     }
+ 
++    /// nominal: whether the pointer should be a hand.
++    pub(crate) fn pointer(&self) -> bool {
++        self.pointer
++    }
++
++    /// Whether the next frame must be sent whole, once.
++    pub(crate) fn take_repaint_all(&mut self) -> bool {
++        std::mem::take(&mut self.repaint_all)
++    }
++
+     pub fn any_overlay_open(&self) -> bool {
+         self.overlays().any(Overlay::is_open)
+     }
+diff --git a/maki-ui/src/app/mouse.rs b/maki-ui/src/app/mouse.rs
+index 07a5536..8e71236 100644
+--- a/maki-ui/src/app/mouse.rs
++++ b/maki-ui/src/app/mouse.rs
+@@ -7,7 +7,7 @@ use crate::selection::{
+     self, ContentRegion, DocPos, EdgeScroll, RowPos, ScreenSelection, Selection, SelectionState,
+     SelectionZone,
+ };
+-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
++use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+ use maki_lua::agent_autocmd::HostEvent;
+ use ratatui::layout::{Position, Rect};
+ 
+@@ -37,15 +37,35 @@ impl App {
+             MouseEventKind::Down(MouseButton::Right) if cfg!(windows) => {
+                 self.mouse_paste_rx.push(spawn_read(clipboard::read_text));
+             }
++            // nominal: what is under the mouse lights up, and the pointer
++            // turns into a hand over what a click does something with
++            MouseEventKind::Moved => {
++                let at = Position::new(event.column, event.row);
++                self.mouse_at = Some(at);
++                self.float_mgr.hover(Some(at));
++            }
+             MouseEventKind::Down(MouseButton::Left) => {
++                self.click_ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
++                if self
++                    .float_mgr
++                    .close_at(Position::new(event.column, event.row))
++                {
++                    return;
++                }
+                 if let Some(zone) = self.zone_at(event.row, event.column) {
+                     if self.has_modal_overlay() && zone.zone != SelectionZone::Overlay {
+                         return;
+                     }
+-                    // Move the cursor to the click position in the input area.
++                    // nominal: in the input a drag selects its text, as in any
++                    // text field. Nothing is copied, and the selection stays
++                    // until a key replaces or removes it. The zone takes the
++                    // lines around the box too, so a drag there copies nothing.
+                     if zone.zone == SelectionZone::Input {
+-                        self.input_box
+-                            .handle_click(zone.area, event.row, event.column);
++                        let inner = selection::inset_rows(zone.area);
++                        self.input_box.handle_click(inner, event.row, event.column);
++                        self.input_drag = Some((self.input_box.cursor_byte(), inner));
++                        self.selection_state = None;
++                        return;
+                     }
+                     let pos = self.doc_pos(zone.zone, zone.area, event.row, event.column);
+                     self.selection_state = Some(SelectionState::Dragging {
+@@ -56,9 +76,17 @@ impl App {
+                 }
+             }
+             MouseEventKind::Drag(MouseButton::Left) => {
++                if let Some((anchor, inner)) = self.input_drag {
++                    self.input_box
++                        .select_to(inner, event.row, event.column, anchor);
++                    return;
++                }
+                 self.handle_drag(event.row, event.column);
+             }
+             MouseEventKind::Up(MouseButton::Left) => {
++                if self.input_drag.take().is_some() {
++                    return;
++                }
+                 if let Some(SelectionState::Dragging { sel, .. }) = self.selection_state {
+                     if !sel.is_empty() {
+                         self.selection_state = Some(SelectionState::PendingCopy { sel });
+@@ -68,7 +96,8 @@ impl App {
+                         if zone == SelectionZone::Messages {
+                             self.click_messages(event.row, event.column);
+                         } else if zone == SelectionZone::Overlay {
+-                            self.float_mgr.click(Position::new(event.column, event.row));
++                            self.float_mgr
++                                .click_with(Position::new(event.column, event.row), self.click_ctrl);
+                         }
+                     }
+                 }
+@@ -106,6 +135,7 @@ impl App {
+                 self.fire_session_event(HostEvent::PathClicked {
+                     path: &link.path,
+                     line: link.line,
++                    ctrl: self.click_ctrl,
+                 });
+             }
+             ClickOutcome::Item(id) => {
+diff --git a/maki-ui/src/app/tests.rs b/maki-ui/src/app/tests.rs
+index 7690832..e55cd9b 100644
+--- a/maki-ui/src/app/tests.rs
++++ b/maki-ui/src/app/tests.rs
+@@ -4850,17 +4850,40 @@ fn stale_done_does_not_drain_queue() {
+     assert_eq!(app.status, Status::Idle);
+ }
+ 
++/// nominal: a drag in the input selects its text like a text field does.
++/// Nothing is copied, the selection stays after the button goes up, and
++/// Backspace takes the selected text away. The lines around the box belong
++/// to it, so a drag there copies nothing either.
+ #[test]
+-fn mouse_down_in_input_creates_input_zone_selection() {
++fn a_drag_in_the_input_selects_its_text_and_copies_nothing() {
+     let mut app = test_app();
++    type_text(&mut app, "hello world");
+     let input = Rect::new(0, 15, 80, 5);
+     set_zone(&mut app, SelectionZone::Messages, Rect::new(0, 0, 80, 15));
+     set_zone(&mut app, SelectionZone::Input, input);
+ 
+-    app.update(mouse_event(MouseEventKind::Down(MouseButton::Left), 10, 16));
+-    let state = app.selection_state.as_ref().unwrap();
+-    assert_eq!(state.sel().zone, SelectionZone::Input);
+-    assert_eq!(state.sel().area, input);
++    app.update(mouse_event(MouseEventKind::Down(MouseButton::Left), 0, 16));
++    app.update(mouse_event(MouseEventKind::Drag(MouseButton::Left), 79, 16));
++    app.update(mouse_event(MouseEventKind::Up(MouseButton::Left), 79, 16));
++    assert!(
++        app.selection_state.is_none(),
++        "no screen selection, so no copy"
++    );
++    assert!(
++        app.input_box.buffer.selection().is_some(),
++        "the text stays selected"
++    );
++
++    app.update(Msg::Key(key(KeyCode::Backspace)));
++    assert_eq!(app.input_box.buffer.value(), "");
++
++    app.update(mouse_event(MouseEventKind::Down(MouseButton::Left), 5, 15));
++    app.update(mouse_event(MouseEventKind::Drag(MouseButton::Left), 40, 19));
++    app.update(mouse_event(MouseEventKind::Up(MouseButton::Left), 40, 19));
++    assert!(
++        app.selection_state.is_none(),
++        "a drag over the lines copies nothing"
++    );
+ }
+ 
+ #[test]
+diff --git a/maki-ui/src/app/view.rs b/maki-ui/src/app/view.rs
+index 3b39452..a8f5300 100644
+--- a/maki-ui/src/app/view.rs
++++ b/maki-ui/src/app/view.rs
+@@ -8,6 +8,7 @@ use crate::components::status_bar::{StatusBarContext, UsageStats};
+ use crate::components::usage_modal::UsageModalContext;
+ use crate::selection::{self, SelectableZone, SelectionZone, ZoneRegistry};
+ use crate::theme;
++use ratatui::style::Modifier;
+ use maki_lua::{CursorStyle, Split};
+ use maki_providers::RequestOptions;
+ use ratatui::Frame;
+@@ -122,8 +123,14 @@ impl App {
+             let overlay_rect = self.render_top_modals(frame, overlay_rect, caret);
+             (overlay_rect, caret, prompt_caret, picker_caret)
+         });
++        let covered = overlay_rect.width > 0 || self.any_overlay_open();
++        if self.covered && !covered {
++            self.repaint_all = true;
++        }
++        self.covered = covered;
+         self.register_zones(&layout, overlay_rect);
+         self.apply_selection(frame, render_chat, &thumbs);
++        self.pointer = self.light_hover(frame, render_chat);
+         let position = self.keyboard_caret(owner, caret, prompt_caret, picker_caret);
+         // `present` hides the terminal cursor for every frame. Shown again after
+         // each one it flickers as soon as something moves on the screen.
+@@ -222,26 +229,38 @@ impl App {
+             queue_panel::height(self.active_queue_len())
+         };
+ 
+-        let mut constraints = vec![Constraint::Length(queue_height)];
+-        for &(_, h) in &panel_reqs {
+-            constraints.push(Constraint::Length(h));
+-        }
+-        // The last row of a panel is the line above the input
++        // nominal: the panels first, then the queue right above the input, so
++        // what waits to be sent stands below what goes on
++        let mut constraints: Vec<Constraint> =
++            panel_reqs.iter().map(|&(_, h)| Constraint::Length(h)).collect();
++        // The last row of a panel is the line above the input, unless the
++        // queue stands between them
++        let overlap = !panel_reqs.is_empty();
+         if let Some(Constraint::Length(h)) = constraints.last_mut()
+-            && !panel_reqs.is_empty()
++            && overlap
+         {
+             *h = h.saturating_sub(1);
+         }
++        constraints.push(Constraint::Length(queue_height));
+         constraints.push(Constraint::Min(1));
+ 
+         let areas = Layout::vertical(constraints).split(bottom_area);
+-        let queue_area = areas[0];
++        // nominal: its marks in line with the mark of the input
++        let queue_area = Rect {
++            x: bottom_area.x + input_x,
++            width: input_width,
++            ..areas[panel_reqs.len()]
++        };
+         let mut panel_windows: Vec<(usize, Rect)> = panel_reqs
+             .iter()
+             .enumerate()
+-            .map(|(i, &(idx, _))| (idx, areas[1 + i]))
++            .map(|(i, &(idx, _))| (idx, areas[i]))
+             .collect();
+-        if let Some((_, last)) = panel_windows.last_mut() {
++        // Its last row is drawn on the line above the input; with a queue in
++        // between, `view` moves that row down past the queue
++        if let Some((_, last)) = panel_windows.last_mut()
++            && overlap
++        {
+             last.height += 1;
+         }
+         let input_area = Rect {
+@@ -262,6 +281,47 @@ impl App {
+         }
+     }
+ 
++    /// nominal: the path under the mouse lights up. Returns whether the mouse
++    /// is on something a click does something with, for a hand as pointer.
++    fn light_hover(&self, frame: &mut Frame, render_chat: usize) -> bool {
++        let Some(at) = self.mouse_at else {
++            return false;
++        };
++        if self.float_mgr.points_at_target() {
++            return true;
++        }
++        let in_messages = self
++            .zone_at(at.y, at.x)
++            .is_some_and(|zone| zone.zone == SelectionZone::Messages)
++            && !self.has_modal_overlay();
++        if !in_messages || !self.chats[render_chat].has_link_at(at.y, at.x, self.msg_area()) {
++            return false;
++        }
++        let buf = frame.buffer_mut();
++        let underlined = |x: u16, buf: &ratatui::buffer::Buffer| {
++            buf.cell((x, at.y))
++                .is_some_and(|c| c.modifier.contains(Modifier::UNDERLINED))
++        };
++        if !underlined(at.x, buf) {
++            return true; // a picture: the hand alone
++        }
++        let mut from = at.x;
++        while from > buf.area.x && underlined(from - 1, buf) {
++            from -= 1;
++        }
++        let mut to = at.x;
++        while to + 1 < buf.area.right() && underlined(to + 1, buf) {
++            to += 1;
++        }
++        let lit = theme::current().accent;
++        for x in from..=to {
++            if let Some(cell) = buf.cell_mut((x, at.y)) {
++                cell.set_style(lit.add_modifier(Modifier::BOLD));
++            }
++        }
++        true
++    }
++
+     fn render_background(&self, frame: &mut Frame) {
+         let bg = Block::new().style(ratatui::style::Style::new().bg(theme::current().background));
+         bg.render(frame.area(), frame.buffer_mut());
+@@ -325,13 +385,16 @@ impl App {
+         } else if layout.bottom_area.height > 0 {
+             let queue_entries = self.active_queue_entries();
+             let focus = self.queue.focus().filter(|_| self.is_main_chat());
+-            queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
+             let placeholder = self.input_placeholder();
+             let panel_hint = self
+                 .plan_toggle_ready()
+                 .then(|| self.plan_form.hint_line())
+                 .flatten()
+                 .or_else(|| self.lua_hint_line());
++            // nominal: the name of the chat stands at the right of the line
++            // above the input, after a hint if one is there
++            let panel_hint = self.with_chat_name(panel_hint, layout.input_area.width);
++            let top_hint = panel_hint.clone();
+             let caret = self.input_box.view(
+                 frame,
+                 layout.input_area,
+@@ -342,6 +405,40 @@ impl App {
+             for &(idx, rect) in &layout.panel_windows {
+                 self.float_mgr.view_panel(frame, idx, rect);
+             }
++            // nominal: the queue stands between the panels and the input. The
++            // last panel row, the line over the input, goes down onto it
++            if layout.queue_area.height > 0
++                && let Some(&(_, last)) = layout.panel_windows.last()
++            {
++                let from = last.bottom() - 1;
++                let to = layout.input_area.y;
++                if to > from {
++                    let buf = frame.buffer_mut();
++                    for x in last.left()..last.right() {
++                        let cell = buf[(x, from)].clone();
++                        buf[(x, to)] = cell;
++                    }
++                }
++            }
++            if layout.queue_area.height > 0 {
++                let row = Rect { x: layout.bottom_area.x, width: layout.bottom_area.width, ..layout.queue_area };
++                frame.render_widget(ratatui::widgets::Clear, row);
++            }
++            queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
++            // nominal: a panel drew over the line above the input; its name
++            // and hint stay readable on it
++            if !layout.panel_windows.is_empty()
++                && let Some(hint) = top_hint
++            {
++                let w = (hint.width() as u16).min(layout.input_area.width);
++                let area = Rect {
++                    x: layout.input_area.right() - w,
++                    y: layout.input_area.y,
++                    width: w,
++                    height: 1,
++                };
++                frame.render_widget(hint, area);
++            }
+             self.command_palette
+                 .view(frame, layout.input_area, &self.input_box.buffer);
+             return (caret, None);
+@@ -528,14 +625,10 @@ impl App {
+         });
+ 
+         if layout.input_area.height > 0 && !layout.bottom_takeover && self.chat_accepts_input() {
+-            let input_inner = Rect::new(
+-                layout.input_area.x,
+-                layout.input_area.y + 1,
+-                layout.input_area.width,
+-                layout.input_area.height.saturating_sub(2),
+-            );
++            // nominal: the whole box with its lines; the mouse code takes the
++            // text area from it with `selection::inset_rows`
+             self.zones.push(SelectableZone {
+-                area: input_inner,
++                area: layout.input_area,
+                 zone: SelectionZone::Input,
+             });
+         }
+@@ -611,6 +704,37 @@ impl App {
+         )
+     }
+ 
++    /// nominal: {hint} with the chat's name after it, as long as both fit.
++    fn with_chat_name(&self, hint: Option<Line<'static>>, width: u16) -> Option<Line<'static>> {
++        let title = self.state.session.title.trim();
++        if title.is_empty() || title == "New session" {
++            return hint;
++        }
++        let room = usize::from(width).saturating_sub(4 + hint.as_ref().map_or(0, |h| h.width() + 3));
++        if room < 8 {
++            return hint;
++        }
++        let name: String = if unicode_width::UnicodeWidthStr::width(title) > room {
++            let mut cut = String::new();
++            for ch in title.chars() {
++                if unicode_width::UnicodeWidthStr::width(cut.as_str()) + 2 > room {
++                    break;
++                }
++                cut.push(ch);
++            }
++            format!("{}…", cut.trim_end())
++        } else {
++            title.to_string()
++        };
++        let mut line = hint.unwrap_or_default();
++        if !line.spans.is_empty() {
++            line.spans.push(Span::styled(" · ", theme::current().tool_dim));
++        }
++        line.spans.push(Span::styled(format!(" {name} "), theme::current().tool_dim));
++        line.spans.push(Span::styled("─", self.separator_style()));
++        Some(line)
++    }
++
+     fn lua_hint_line(&self) -> Option<Line<'static>> {
+         let spans: Vec<_> = self
+             .hints
+diff --git a/maki-ui/src/appearance.rs b/maki-ui/src/appearance.rs
+index 5d340c5..a4321ff 100644
+--- a/maki-ui/src/appearance.rs
++++ b/maki-ui/src/appearance.rs
+@@ -23,6 +23,46 @@ pub(crate) enum Background {
+ 
+ static BACKGROUND: OnceLock<Option<Background>> = OnceLock::new();
+ 
++/// nominal: the terminal's own background as it answered (`rgb:…`), to give it
++/// back on leaving after the theme's took its place. Konsole knows no OSC 111.
++static ORIGINAL: OnceLock<Option<String>> = OnceLock::new();
++
++/// nominal: asks for the terminal's background once, at startup like `init`.
++pub(crate) fn remember_ground() {
++    ORIGINAL.get_or_init(|| {
++        let buf = tty_probe::query(b"\x1b]11;?\x1b\\")?;
++        let start = find(&buf, b"\x1b]11;")? + 5;
++        let body = &buf[start..];
++        let end = body.iter().position(|&c| c == 0x07 || c == 0x1b)?;
++        let spec = std::str::from_utf8(&body[..end]).ok()?;
++        // As #rrggbb: Konsole takes that back, not the rgb:rrrr/gggg/bbbb it answers with
++        let hex = spec.strip_prefix("rgb:").or_else(|| spec.strip_prefix("rgba:"))?;
++        let mut out = String::from("#");
++        for part in hex.split('/').take(3) {
++            let len = u32::try_from(part.len()).ok().filter(|l| (1..=4).contains(l))?;
++            let value = u32::from_str_radix(part, 16).ok()?;
++            let byte = (f64::from(value) / f64::from((1u32 << (4 * len)) - 1) * 255.0).round() as u8;
++            out.push_str(&format!("{byte:02x}"));
++        }
++        (out.len() == 7).then_some(out)
++    });
++}
++
++/// nominal: whether the terminal told its background, so it can be given
++/// back. One that stays quiet keeps its own: it might take a colour and then
++/// not know how to undo it.
++pub(crate) fn ground_known() -> bool {
++    ORIGINAL.get().is_some_and(Option::is_some)
++}
++
++/// nominal: what turns the terminal's background back to its own.
++pub(crate) fn ground_reset() -> String {
++    match ORIGINAL.get().cloned().flatten() {
++        Some(spec) => format!("\x1b]11;{spec}\x1b\\"),
++        None => "\x1b]111\x1b\\".to_string(),
++    }
++}
++
+ /// Same rules as `tty_probe::query`: raw mode, before the input reader.
+ /// Only the first call decides. A `/reload` comes back here, but by then
+ /// the input reader owns the tty and would swallow the reply.
+diff --git a/maki-ui/src/chat.rs b/maki-ui/src/chat.rs
+index ffd89c2..c4096ab 100644
+--- a/maki-ui/src/chat.rs
++++ b/maki-ui/src/chat.rs
+@@ -501,6 +501,11 @@ impl Chat {
+         self.messages_panel.handle_click(row, col, area)
+     }
+ 
++    /// nominal: whether a click there would open a path.
++    pub fn has_link_at(&self, row: u16, col: u16, area: Rect) -> bool {
++        self.messages_panel.has_link_at(row, col, area)
++    }
++
+     pub fn toggle_click(&mut self, row: u16, area: Rect) -> ClickOutcome {
+         self.messages_panel.toggle_click(row, area)
+     }
+diff --git a/maki-ui/src/components/input.rs b/maki-ui/src/components/input.rs
+index b2ffba6..b43c61f 100644
+--- a/maki-ui/src/components/input.rs
++++ b/maki-ui/src/components/input.rs
+@@ -728,6 +728,27 @@ impl InputBox {
+         self.follow_cursor = true;
+     }
+ 
++    /// nominal: where the cursor is, in bytes of the text.
++    pub fn cursor_byte(&self) -> usize {
++        self.buffer.cursor_byte()
++    }
++
++    /// nominal: a drag from {anchor} to (row, col) selects the text between.
++    /// Above the box it goes to the start, below it to the end.
++    pub fn select_to(&mut self, area: Rect, row: u16, col: u16, anchor: usize) {
++        if let Some((y, x)) = self.click_position(area, row, col) {
++            self.buffer.set_cursor(y, x);
++        } else if row < area.y {
++            self.buffer.set_cursor(0, 0);
++        } else if row >= area.y.saturating_add(area.height) {
++            self.buffer.move_to_end();
++        } else {
++            return;
++        }
++        self.buffer.select_from(anchor);
++        self.follow_cursor = true;
++    }
++
+     /// Convert a mouse click at terminal (row, col) within the input content
+     /// area into a (line_index, char_index) in the text buffer, accounting
+     /// for scroll offset, word-wrap, and the chevron/padding prefix.
+diff --git a/maki-ui/src/components/lua_float.rs b/maki-ui/src/components/lua_float.rs
+index 790ae50..1207056 100644
+--- a/maki-ui/src/components/lua_float.rs
++++ b/maki-ui/src/components/lua_float.rs
+@@ -7,6 +7,10 @@ use ratatui::Frame;
+ use ratatui::layout::{HorizontalAlignment, Position, Rect};
+ use ratatui::text::{Line, Span};
+ use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
++use ratatui_image::picker::Picker;
++use ratatui_image::sliced::{SignedPosition, SlicedImage, SlicedProtocol};
++
++use crate::terminal_image::InlineImage;
+ use tokio::sync::mpsc::UnboundedReceiver;
+ use tokio::sync::mpsc::UnboundedSender;
+ use tokio::sync::mpsc::error::TryRecvError;
+@@ -76,6 +80,10 @@ struct FloatWindow {
+     /// scroll math stays consistent between frames.
+     viewport_h: u16,
+     last_content: Rect,
++    /// nominal: where the ✕ of a closable window was drawn on the last frame.
++    close_cell: Option<Rect>,
++    /// nominal: the picture of `config.image`, with the path it was made for.
++    picture: Option<(String, InlineImage)>,
+     cursor: usize,
+     visible: bool,
+     /// Whether the window asked for focus when it opened. A window that did
+@@ -170,6 +178,10 @@ pub(crate) struct FloatManager {
+     /// How many times a window started waiting on the user, by opening,
+     /// showing or being reconfigured to need input.
+     prompts_opened: u64,
++    /// nominal: where the mouse is, for the ✕ and the clickable row under it.
++    hover: Option<Position>,
++    /// nominal: how pictures are drawn, made when the first window shows one.
++    picker: Option<Option<Picker>>,
+ }
+ 
+ impl FloatManager {
+@@ -182,6 +194,8 @@ impl FloatManager {
+             painting_caret: None,
+             next_id: 0,
+             prompts_opened: 0,
++            hover: None,
++            picker: None,
+         }
+     }
+ 
+@@ -282,6 +296,8 @@ impl FloatManager {
+             cached_lines,
+             viewport_h: 1,
+             last_content: Rect::default(),
++            close_cell: None,
++            picture: None,
+             cursor: 0,
+             visible,
+             opened_focused: focus,
+@@ -584,6 +600,7 @@ impl FloatManager {
+     /// Every caller resolves {popup} first and skips a window it left with no
+     /// cells, so reaching here is what puts a window on screen this frame.
+     fn render_window(&mut self, frame: &mut Frame, idx: usize, popup: Rect) {
++        let lit_row = self.hover_target_in(idx);
+         let t = theme::current();
+         let win = &mut self.windows[idx];
+         win.painting = true;
+@@ -624,6 +641,14 @@ impl FloatManager {
+ 
+         let inner = block.inner(popup);
+         frame.render_widget(block, popup);
++        win.close_cell = None;
++        if win.config.closable && border_type.is_some() && popup.width >= 8 {
++            let cell = Rect::new(popup.right() - 4, popup.y, 3, 1);
++            let lit = self.hover.is_some_and(|at| cell.contains(at));
++            let style = if lit { t.accent } else { t.panel_title };
++            frame.render_widget(Span::styled(" ✕ ", style), cell);
++            win.close_cell = Some(cell);
++        }
+ 
+         let content_area = inner;
+ 
+@@ -669,6 +694,8 @@ impl FloatManager {
+         let top = layout.reserved_top;
+         let scrollable = layout.scrollable;
+ 
++        let hover_at = self.hover.filter(|at| scroll_area.contains(*at));
++        let hover_y = hover_at.map(|at| at.y);
+         let vh = win.viewport_h as usize;
+         let end = (top + win.scroll_offset + vh).min(top + scrollable);
+         let visible = &win.cached_lines[top + win.scroll_offset..end];
+@@ -681,6 +708,34 @@ impl FloatManager {
+                 if win.config.cursor_line && top + win.scroll_offset + i == win.cursor {
+                     line = line.style(t.item_selected);
+                 }
++                // nominal: the clickable row under the mouse lights up
++                let row = top + win.scroll_offset + i + 1;
++                if hover_y == Some(scroll_area.y + i as u16) && lit_row == Some((win.id, row)) {
++                    // The text lights up as a path in the chat does, not its background.
++                    // A button lights alone, bold in its own colour; the text of the row
++                    // without them and without what stands past its first wide gap.
++                    let col = hover_at.map_or(0, |at| at.x.saturating_sub(scroll_area.x) as usize);
++                    let reach = Reach::of(&line, &win.config.buttons);
++                    let bold = ratatui::style::Modifier::BOLD;
++                    if let Some(i) = reach.button_at(col) {
++                        let span = &mut line.spans[i];
++                        span.style = span.style.add_modifier(bold);
++                    } else {
++                        let lit = t.accent.add_modifier(bold);
++                        let mut x = 0;
++                        for span in &mut line.spans {
++                            let at = x;
++                            x += span.width();
++                            if at >= reach.text_end
++                                || span.content.trim().is_empty()
++                                || Reach::is_button(&span.content, &win.config.buttons)
++                            {
++                                continue;
++                            }
++                            span.style = span.style.patch(lit);
++                        }
++                    }
++                }
+                 line
+             })
+             .collect();
+@@ -708,6 +763,15 @@ impl FloatManager {
+             frame.render_widget(Paragraph::new(pinned), pa);
+         }
+ 
++        // nominal: a picture instead of the lines, as sharp as the terminal draws
++        if let Some(path) = win.config.image.clone() {
++            let picker = self
++                .picker
++                .get_or_insert_with(|| crate::terminal_image::picker(true))
++                .as_ref();
++            draw_picture(frame, win, &path, content_area, picker);
++        }
++
+         if scrollable as u16 > win.viewport_h {
+             render_vertical_scrollbar(
+                 frame,
+@@ -740,7 +804,60 @@ impl FloatManager {
+ 
+     /// Tells the window under a click which of its lines it hit. Only windows
+     /// without focus hear this, a focused one takes keys.
+-    pub fn click(&self, pos: Position) -> bool {
++    /// nominal: the mouse moved. Returns whether what is under it changed
++    /// the picture: a ✕ or a clickable row lights up or goes dark.
++    pub fn hover(&mut self, pos: Option<Position>) -> bool {
++        let before = self.hover_target();
++        self.hover = pos;
++        before != self.hover_target()
++    }
++
++    /// The window and row under the mouse that something answers to: 0 for
++    /// its ✕, else a clickable row.
++    /// The target under the mouse when it lies in the window at {idx}.
++    fn hover_target_in(&self, idx: usize) -> Option<(u32, usize)> {
++        self.hover_target().filter(|(id, _)| *id == self.windows[idx].id)
++    }
++
++    fn hover_target(&self) -> Option<(u32, usize)> {
++        let at = self.hover?;
++        let win = self
++            .windows
++            .iter()
++            .rev()
++            .filter(|w| w.visible)
++            .find(|w| w.close_cell.is_some_and(|c| c.contains(at)) || w.last_content.contains(at))?;
++        if win.close_cell.is_some_and(|c| c.contains(at)) {
++            return Some((win.id, 0));
++        }
++        let rel = usize::from(at.y - win.last_content.y);
++        let layout = win.layout();
++        let row = if rel < layout.reserved_top { rel } else { rel + win.scroll_offset } + 1;
++        let col = usize::from(at.x - win.last_content.x);
++        (win.config.clickable.contains(&row) && on_text(win, row, col)).then_some((win.id, row))
++    }
++
++    /// nominal: whether the mouse is on something a click does something with.
++    pub fn points_at_target(&self) -> bool {
++        self.hover_target().is_some()
++    }
++
++    /// nominal: a click on the ✕ of a window closes it.
++    pub fn close_at(&mut self, pos: Position) -> bool {
++        let Some(id) = self
++            .windows
++            .iter()
++            .rev()
++            .find(|w| w.visible && w.close_cell.is_some_and(|c| c.contains(pos)))
++            .map(|w| w.id)
++        else {
++            return false;
++        };
++        self.remove_windows(|w| w.id == id);
++        true
++    }
++
++    pub fn click_with(&self, pos: Position, ctrl: bool) -> bool {
+         let Some(win) =
+             self.windows.iter().rev().find(|w| {
+                 w.visible && Some(w.id) != self.focused_id && w.last_content.contains(pos)
+@@ -755,9 +872,17 @@ impl FloatManager {
+         } else {
+             row + win.scroll_offset
+         };
++        // nominal: a clickable row answers only on its text, not on the empty
++        // room beside it
++        if win.config.clickable.contains(&(row + 1))
++            && !on_text(win, row + 1, usize::from(pos.x - win.last_content.x))
++        {
++            return true;
++        }
+         let _ = win.event_tx.send(WinEvent::Click {
+             row: row + 1,
+             col: pos.x - win.last_content.x + 1,
++            ctrl,
+         });
+         true
+     }
+@@ -795,6 +920,67 @@ impl FloatManager {
+     }
+ }
+ 
++/// nominal: the picture of a window, centred in {area}. It is decoded on its
++/// own thread, a frame meanwhile says so.
++fn draw_picture(
++    frame: &mut Frame,
++    win: &mut FloatWindow,
++    path: &str,
++    area: Rect,
++    picker: Option<&Picker>,
++) {
++    if area.width == 0 || area.height == 0 {
++        return;
++    }
++    if win.picture.as_ref().is_none_or(|(p, _)| p != path) {
++        let file = std::path::Path::new(path);
++        win.picture = crate::image::media_type_for(file)
++            .and_then(|t| crate::image::load_file_image(file, t).ok())
++            .map(|source| {
++                (
++                    path.to_owned(),
++                    InlineImage::new(source, None).with_rows(area.height),
++                )
++            });
++    }
++    let Some((_, image)) = win.picture.as_mut() else {
++        frame.render_widget(Line::from("This picture can't be read"), area);
++        return;
++    };
++    let _ = image.poll();
++    if let Some(picker) = picker {
++        image.prepare(picker, area.width);
++    }
++    let Some(protocol) = image.protocol(area.width) else {
++        frame.render_widget(Line::from("Loading the picture …"), area);
++        return;
++    };
++    let size = protocol.size();
++    let w = size.width.min(area.width);
++    let h = size.height.min(area.height);
++    let at = Rect::new(
++        area.x + (area.width - w) / 2,
++        area.y + (area.height - h) / 2,
++        w,
++        h,
++    );
++    crate::terminal_image::ground_under(frame.buffer_mut(), at);
++    match protocol {
++        SlicedProtocol::Sliced(rows) => {
++            for (i, row) in rows.iter().take(h as usize).enumerate() {
++                frame.render_widget(
++                    ratatui_image::Image::new(row),
++                    Rect::new(at.x, at.y + i as u16, at.width, 1),
++                );
++            }
++        }
++        other => frame.render_widget(
++            SlicedImage::new(other, SignedPosition::from((0, 0))),
++            at,
++        ),
++    }
++}
++
+ fn send_key(win: &FloatWindow, key: Key) {
+     let _ = win.event_tx.send(WinEvent::Key { key });
+ }
+@@ -977,6 +1163,76 @@ fn adjust_scroll(
+ /// animation frame, so plugins animate without redrawing (floats already
+ /// repaint every tick while open). `"spinner:<style>"` takes `<style>`, so
+ /// rows can keep the glyph on e.g. their selection background.
++/// nominal: whether column {col} of buffer row {row} (1-based) is on text: a
++/// character, or a single space between two. The room around it is empty.
++fn on_text(win: &FloatWindow, row: usize, col: usize) -> bool {
++    let Some(sline) = win.cached_lines.get(row - 1) else {
++        return false;
++    };
++    let line = snapshot_to_line(sline);
++    let reach = Reach::of(&line, &win.config.buttons);
++    if reach.button_at(col).is_some() {
++        return true;
++    }
++    let blank = |c: usize| reach.cells.get(c).is_none_or(|&(b, _)| b);
++    col < reach.text_end && (!blank(col) || (col > 0 && !blank(col - 1) && !blank(col + 1)))
++}
++
++/// nominal: what of a clickable row answers the mouse. Its text runs up to
++/// the first wide gap (what stands further right, a time say, is no part of
++/// it); a ✕ or a word of `buttons` is a button of its own wherever it stands.
++struct Reach {
++    /// Per cell: blank, and the index of the button span it belongs to.
++    cells: Vec<(bool, Option<usize>)>,
++    text_end: usize,
++}
++
++impl Reach {
++    const GAP: usize = 3;
++
++    fn is_button(text: &str, buttons: &[String]) -> bool {
++        let text = text.trim();
++        !text.is_empty() && (text == "✕" || buttons.iter().any(|b| b == text))
++    }
++
++    fn of(line: &Line<'_>, buttons: &[String]) -> Self {
++        let mut cells = Vec::new();
++        for (i, span) in line.spans.iter().enumerate() {
++            let button = Self::is_button(&span.content, buttons).then_some(i);
++            for ch in span.content.chars() {
++                let blank = ch.is_whitespace();
++                for _ in 0..unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0).max(1) {
++                    cells.push((blank, if blank { None } else { button }));
++                }
++            }
++        }
++        let mut text_end = cells.len();
++        let mut seen = false;
++        let mut run = 0;
++        for (c, &(blank, button)) in cells.iter().enumerate() {
++            if button.is_some() {
++                text_end = text_end.min(c);
++                break;
++            }
++            if blank {
++                run += 1;
++                if seen && run >= Self::GAP {
++                    text_end = c + 1 - run;
++                    break;
++                }
++            } else {
++                seen = true;
++                run = 0;
++            }
++        }
++        Self { cells, text_end }
++    }
++
++    fn button_at(&self, col: usize) -> Option<usize> {
++        self.cells.get(col).and_then(|&(_, b)| b)
++    }
++}
++
+ fn snapshot_to_line(sline: &SnapshotLine) -> Line<'_> {
+     Line::from(
+         sline
+@@ -2731,6 +2987,8 @@ mod tests {
+             cached_lines,
+             viewport_h: 1,
+             last_content: Rect::default(),
++            close_cell: None,
++            picture: None,
+             cursor: 0,
+             visible: true,
+             opened_focused: true,
+diff --git a/maki-ui/src/components/messages/mod.rs b/maki-ui/src/components/messages/mod.rs
+index d07d963..e92b615 100644
+--- a/maki-ui/src/components/messages/mod.rs
++++ b/maki-ui/src/components/messages/mod.rs
+@@ -1126,6 +1126,11 @@ impl MessagesPanel {
+         self.end_mark = Some(mark);
+     }
+ 
++    /// nominal: whether a click at {row} and {col} would open a path.
++    pub fn has_link_at(&self, row: u16, col: u16, area: Rect) -> bool {
++        self.link_at(row, col, area).is_some()
++    }
++
+     fn link_at(&self, row: u16, col: u16, area: Rect) -> Option<Link> {
+         let (seg, pos) = self.segment_at(row, area)?;
+         let col = col.checked_sub(area.x + seg.gutter_cols(self.viewport_width))?;
+@@ -1148,7 +1153,16 @@ impl MessagesPanel {
+         let tool_id = seg.tool_id.as_deref()?;
+         let msg = self.find_tool_msg(tool_id)?;
+         if let Some(badge) = &msg.background {
+-            return Some(ClickOutcome::OpenTask(badge.id.clone()));
++            // nominal: a command shows its output live in the panel beside the
++            // chat while it runs, and folds open here once it is over
++            let command = matches!(msg.role.tool_name(), Some("bash" | "batch"));
++            if !command {
++                return Some(ClickOutcome::OpenTask(badge.id.clone()));
++            }
++            if badge.outcome.is_none() {
++                return Some(ClickOutcome::Item(format!("live-{}", badge.id)));
++            }
++            return None;
+         }
+         let col = col.checked_sub(area.x + seg.gutter_cols(area.width))?;
+         (pos.row == 0 && hint_columns(seg.lines().first()?)?.contains(&col))
+@@ -2112,6 +2126,11 @@ impl MessagesPanel {
+                 let hangs = self.hangs(i);
+                 let view = message_view(msg, self.thinking_lines, self.viewport_width, followed);
+                 let images = message_images(msg).collect::<Vec<_>>();
++                let picture_paths = if matches!(msg.role, DisplayRole::Assistant) {
++                    link::picture_paths(&msg.text)
++                } else {
++                    Vec::new()
++                };
+                 self.push_gap(i, hangs);
+                 let mut seg = Segment::with_lines(view.lines, Some(i));
+                 seg.gutter = view.gutter;
+@@ -2121,6 +2140,7 @@ impl MessagesPanel {
+                 }
+                 seg.truncation.output = view.collapsed;
+                 seg.set_images(images.into_iter());
++                seg.picture_paths = picture_paths;
+                 let idx = self.cache.len();
+                 self.cache.push(seg);
+                 self.cache.settle_gap(idx.wrapping_sub(1));
+@@ -2243,8 +2263,10 @@ impl MessagesPanel {
+ }
+ 
+ /// An image the message carries is all there is to see, so a terminal without
+-/// graphics gets an `[image]` line in its place. A tool's image already has a
+-/// header naming the file above it, so it needs no stand-in.
++/// graphics gets an `[image]` line in its place.
++///
++/// nominal: what a tool read is not drawn. Its header names the file as a link,
++/// and the model shows a picture to the user with `![what](path)` in its answer.
+ fn message_images(
+     msg: &DisplayMessage,
+ ) -> impl Iterator<Item = (ImageSource, Option<&'static str>)> + '_ {
+@@ -2255,12 +2277,6 @@ fn message_images(
+             let nameless = !matches!(msg.role, DisplayRole::Assistant);
+             (source.clone(), nameless.then_some(IMAGE_PLACEHOLDER))
+         })
+-        .chain(
+-            msg.tool_output
+-                .iter()
+-                .flat_map(|output| output.images())
+-                .map(|source| (source.clone(), None)),
+-        )
+ }
+ 
+ fn message_style(role: &DisplayRole) -> RoleStyle {
+@@ -2381,7 +2397,7 @@ fn message_view(
+         && msg.plan_path.is_none()
+         && !(msg.text == IMAGE_PLACEHOLDER && !msg.images.is_empty());
+     let mut lines = if is_answer {
+-        let semantic = Renderer::unwrapped().render(&msg.text, body);
++        let semantic = Renderer::unwrapped().render(&link::without_marks(&msg.text), body);
+         let (lines, marks) = steps::answer(&semantic, style.text_style, body, followed);
+         rails = marks;
+         lines
+diff --git a/maki-ui/src/components/messages/render.rs b/maki-ui/src/components/messages/render.rs
+index c69f795..a29ff49 100644
+--- a/maki-ui/src/components/messages/render.rs
++++ b/maki-ui/src/components/messages/render.rs
+@@ -91,6 +91,7 @@ impl RenderCursor {
+             .saturating_sub(self.skip)
+             .min(self.bottom.saturating_sub(self.y));
+         let area = Rect::new(self.viewport.x + left, self.y, width, visible_rows);
++        crate::terminal_image::ground_under(frame.buffer_mut(), area);
+         if let SlicedProtocol::Sliced(rows) = protocol {
+             // Not `SlicedImage::new`: upstream renders `.skip(skip).take(len - drop)`
+             // rows into `area`, which is `skip` rows too many when an image is
+diff --git a/maki-ui/src/components/messages/segment.rs b/maki-ui/src/components/messages/segment.rs
+index 9ee28bd..bbada9f 100644
+--- a/maki-ui/src/components/messages/segment.rs
++++ b/maki-ui/src/components/messages/segment.rs
+@@ -97,6 +97,8 @@ impl HighlightKey {
+ pub(super) struct Segment {
+     lines: Vec<Line<'static>>,
+     pub images: Vec<InlineImage>,
++    /// nominal: the paths of the pictures in [`Self::images`] an answer shows, for a click on one.
++    pub picture_paths: Vec<String>,
+     pub tool_id: Option<String>,
+     /// Drawn on the first row only, left of the body. The height cache does
+     /// not see it, so set it before `set_lines`.
+@@ -184,9 +186,20 @@ impl Segment {
+         &self.lines
+     }
+ 
++    /// nominal: whether something finds the spans of line {i} again by
++    /// number (a spinner, a typewriter, the running time on the header), so
++    /// a path on it must not split them.
++    fn counted(&self, i: usize) -> bool {
++        self.spinner_lines.iter().any(|&(l, _)| l == i)
++            || self.reveals.iter().any(|r| r.line == i)
++            || (i == 0 && self.elapsed.is_some())
++    }
++
+     pub fn set_lines(&mut self, mut lines: Vec<Line<'static>>) {
+-        for line in &mut lines {
+-            link::mark(line, self.tool_id.is_none());
++        for (i, line) in lines.iter_mut().enumerate() {
++            // nominal: also a path amid the output of a tool, except on a line
++            // whose spans a spinner or a typewriter find again by number
++            link::mark(line, self.tool_id.is_none() || !self.counted(i));
+         }
+         self.lines = lines;
+         self.stale = false;
+@@ -270,12 +283,19 @@ impl Segment {
+     }
+ 
+     /// The path at display row {rel_row} and body column {col}.
+-    /// A picture drawn below the text answers with the first path in it.
++    /// A picture drawn below the text answers with its own path.
+     pub fn link_at(&self, rel_row: u16, col: u16, width: u16) -> Option<Link> {
+-        if rel_row >= self.text_height(width) {
+-            return (!self.images.is_empty())
+-                .then(|| link::first_picture(&self.lines))
+-                .flatten();
++        let text_rows = self.text_height(width);
++        if rel_row >= text_rows {
++            let mut top = text_rows;
++            let nth = self.images.iter().position(|image| {
++                top = top.saturating_add(image.height());
++                rel_row < top
++            })?;
++            return self.picture_paths.get(nth).map(|path| Link {
++                path: path.clone(),
++                line: 0,
++            });
+         }
+         let walk = self.rows_from(rel_row, width);
+         let line = &self.lines[walk.line()?];
+@@ -428,12 +448,12 @@ impl Segment {
+         });
+         self.truncation = tl.truncation;
+         if let Some((s, e)) = reused {
+-            self.set_lines(tl.lines);
+-            self.highlight_range = Some((s, e));
+-            self.pending_highlight = None;
+             self.spinner_lines = tl.spinner_lines;
+             self.reveals = tl.reveals;
+             self.elapsed = tl.elapsed;
++            self.set_lines(tl.lines);
++            self.highlight_range = Some((s, e));
++            self.pending_highlight = None;
+             self.snapshot_base = tl.snapshot_base;
+         } else {
+             self.apply_highlight(tl, worker);
+@@ -444,8 +464,12 @@ impl Segment {
+         self.pending_highlight == Some(id)
+     }
+ 
+-    pub fn apply_highlight_result(&mut self, lines: Vec<Line<'static>>) {
++    pub fn apply_highlight_result(&mut self, mut lines: Vec<Line<'static>>) {
+         if let Some((start, end)) = self.highlight_range {
++            // nominal: the coloured lines show their paths as the plain ones did
++            for (i, line) in lines.iter_mut().enumerate() {
++                link::mark(line, !self.counted(start + i));
++            }
+             let new_end = start + lines.len();
+             self.lines.splice(start..end, lines);
+             self.highlight_range = Some((start, new_end));
+diff --git a/maki-ui/src/components/messages/tests.rs b/maki-ui/src/components/messages/tests.rs
+index d32e8be..0a68732 100644
+--- a/maki-ui/src/components/messages/tests.rs
++++ b/maki-ui/src/components/messages/tests.rs
+@@ -27,25 +27,22 @@ const UNDECODABLE_IMAGE: &str = "invalid image";
+ const VIEW_WIDTH: u16 = 80;
+ const VIEW_HEIGHT: u16 = 24;
+ 
++/// nominal: a picture a tool read is not drawn in the chat, its header names
++/// the file. The model shows one with `![what](path)` in its answer.
+ #[test_case(false ; "live")]
+ #[test_case(true ; "loaded")]
+-fn tool_images_survive_snapshot_rebuilds(loaded: bool) {
++fn tool_images_stay_out_of_the_chat(loaded: bool) {
+     const TOOL_ID: &str = "image_tool";
+     const CAPTION: &str = "image caption";
+-    const SAME_IMAGE: &str = "a rebuild must reuse the image, not decode it again";
+-    const NO_FALLBACK_ROW: &str = "the header names the image, so an undrawable one takes no row";
+ 
+     let source = ImageSource::new(ImageMediaType::Png, Arc::from(UNDECODABLE_IMAGE));
+     let mut panel = panel_with_tools(&[(TOOL_ID, BASH_TOOL_NAME)]);
+-    // No picker, so nothing is ever decoded and the test never touches the
+-    // decode thread. What it watches is the segment keeping its image across
+-    // rebuilds, without leaving anything behind in the transcript.
+     panel.image_picker = None;
+     rebuild(&mut panel);
+     panel.tool_done(ToolDoneEvent {
+         call: None,
+         output: Arc::new(ToolOutput::Image {
+-            source: source.clone(),
++            source,
+             text: CAPTION.into(),
+         }),
+         ..done(TOOL_ID)
+@@ -55,19 +52,9 @@ fn tool_images_survive_snapshot_rebuilds(loaded: bool) {
+         rebuild(&mut panel);
+     }
+     panel.tool_snapshot(TOOL_ID, BufferSnapshot::plain_text(CAPTION.into()), None);
+-    let terminal = render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
++    render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
+     let index = panel.cache.find_by_tool_id(TOOL_ID).unwrap();
+-    let segment = panel.cache.get(index).unwrap();
+-    assert_eq!(segment.images.len(), 1);
+-    assert!(
+-        Arc::ptr_eq(&segment.images[0].source().data, &source.data),
+-        "{SAME_IMAGE}"
+-    );
+-    assert_eq!(
+-        image_fallback(segment, &terminal),
+-        (0, false),
+-        "{NO_FALLBACK_ROW}"
+-    );
++    assert!(panel.cache.get(index).unwrap().images.is_empty());
+ }
+ 
+ #[test]
+@@ -3328,12 +3315,14 @@ fn clicking_the_hint_counts_from_the_panels_left_edge() {
+     );
+ }
+ 
++/// nominal: a command still running in the background shows its output live
++/// beside the chat, so the click goes to the plugin that draws it.
+ #[test]
+-fn clicking_a_moved_row_opens_its_task() {
++fn clicking_a_moved_command_shows_it_live() {
+     let mut panel = moved_panel();
+     assert_eq!(
+         panel.handle_click(0, 0, view_area()),
+-        ClickOutcome::OpenTask(MOVABLE_ID.into())
++        ClickOutcome::Item(format!("live-{MOVABLE_ID}"))
+     );
+ }
+ 
+diff --git a/maki-ui/src/components/queue_panel.rs b/maki-ui/src/components/queue_panel.rs
+index 8aa8296..ea7448a 100644
+--- a/maki-ui/src/components/queue_panel.rs
++++ b/maki-ui/src/components/queue_panel.rs
+@@ -7,10 +7,9 @@ use ratatui::Frame;
+ use ratatui::layout::Rect;
+ use ratatui::style::Style;
+ use ratatui::text::{Line, Span};
+-use ratatui::widgets::{Block, BorderType, Paragraph};
++use ratatui::widgets::Paragraph;
+ 
+ const ELLIPSIS: &str = "...";
+-const QUEUE_LABEL: &str = " Queue ";
+ const FOCUSED_HINT: &str = " - Enter to delete";
+ 
+ pub struct QueueEntry<'a> {
+@@ -18,19 +17,24 @@ pub struct QueueEntry<'a> {
+     pub color: ratatui::style::Color,
+ }
+ 
++/// nominal: one row per waiting message, no box around them. They stand
++/// right above the input, in line with its text.
+ pub fn height(queue_len: usize) -> u16 {
+-    if queue_len == 0 {
+-        0
+-    } else {
+-        queue_len as u16 + 2
+-    }
++    queue_len as u16
+ }
+ 
++const MARK: &str = "› ";
++/// nominal: what waits for the turn says so, in the yellow of the lines above
++const LABEL: &str = "Queued  ";
++const LABEL_COLOR: ratatui::style::Color = ratatui::style::Color::Rgb(0xe8, 0xcf, 0xa0);
++
+ pub fn view(frame: &mut Frame, area: Rect, entries: &[QueueEntry], focus: Option<usize>) {
+     if entries.is_empty() {
+         return;
+     }
+-    let content_width = area.width.saturating_sub(2) as usize;
++    let content_width = area
++        .width
++        .saturating_sub((LABEL.len() + MARK.chars().count()) as u16) as usize;
+     let lines: Vec<Line> = entries
+         .iter()
+         .enumerate()
+@@ -46,25 +50,30 @@ pub fn view(frame: &mut Frame, area: Rect, entries: &[QueueEntry], focus: Option
+             } else {
+                 (Style::new().fg(entry.color), ("", "", ""))
+             };
+-            truncate_line(&flat, content_width, style, hint_parts)
++            let mut line = truncate_line(&flat, content_width, style, hint_parts);
++            let mark = if focus == Some(i) {
++                style
++            } else {
++                theme::current().tool_dim
++            };
++            line.spans.insert(0, Span::styled(MARK, mark));
++            line.spans.insert(
++                0,
++                Span::styled(
++                    LABEL,
++                    Style::new()
++                        .fg(LABEL_COLOR)
++                        .add_modifier(ratatui::style::Modifier::BOLD),
++                ),
++            );
++            line
+         })
+         .collect();
+ 
+-    let block = Block::bordered()
+-        .border_type(BorderType::Rounded)
+-        .border_style(if focus.is_some() {
+-            theme::current().queue_delete
+-        } else {
+-            theme::current().panel_border
+-        })
+-        .title_top(Line::from(QUEUE_LABEL).left_aligned())
+-        .title_style(theme::current().panel_title);
+-
+-    let paragraph = Paragraph::new(lines)
+-        .style(Style::new().fg(theme::current().foreground))
+-        .block(block);
+-
+-    frame.render_widget(paragraph, area);
++    frame.render_widget(
++        Paragraph::new(lines).style(Style::new().fg(theme::current().foreground)),
++        area,
++    );
+ }
+ 
+ fn truncate_line(
+@@ -106,10 +115,10 @@ mod tests {
+     use test_case::test_case;
+ 
+     #[test]
+-    fn height_includes_borders() {
++    fn one_row_per_message() {
+         assert_eq!(height(0), 0);
+-        assert_eq!(height(1), 3);
+-        assert_eq!(height(3), 5);
++        assert_eq!(height(1), 1);
++        assert_eq!(height(3), 3);
+     }
+ 
+     #[test_case(None,    "queue_panel"         ; "nothing_focused")]
+diff --git a/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel.snap b/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel.snap
+index 5d4c206..f1e57c5 100644
+--- a/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel.snap
++++ b/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel.snap
+@@ -1,8 +1,7 @@
+ ---
+ source: maki-ui/src/components/queue_panel.rs
++assertion_line: 136
+ expression: terminal.backend()
+ ---
+-"╭ Queue ───────────────────────────╮"
+-"│first prompt - Ctrl+Q to delete   │"
+-"│a second prompt that runs past ...│"
+-"╰──────────────────────────────────╯"
++"Queued  › firs... - Ctrl+Q to delete"
++"Queued  › a second prompt that ru..."
+diff --git a/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel_focused.snap b/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel_focused.snap
+index af104fe..ece44d2 100644
+--- a/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel_focused.snap
++++ b/maki-ui/src/components/snapshots/maki_ui__components__queue_panel__tests__queue_panel_focused.snap
+@@ -1,8 +1,7 @@
+ ---
+ source: maki-ui/src/components/queue_panel.rs
++assertion_line: 136
+ expression: terminal.backend()
+ ---
+-"╭ Queue ───────────────────────────╮"
+-"│first prompt - Ctrl+Q to delete   │"
+-"│a second prom... - Enter to delete│"
+-"╰──────────────────────────────────╯"
++"Queued  › firs... - Ctrl+Q to delete"
++"Queued  › a sec... - Enter to delete"
+diff --git a/maki-ui/src/event_loop.rs b/maki-ui/src/event_loop.rs
+index 1bf22d4..eb3c7ba 100644
+--- a/maki-ui/src/event_loop.rs
++++ b/maki-ui/src/event_loop.rs
+@@ -688,6 +688,10 @@ pub(crate) struct EventLoop<'t> {
+     stored_writes: TaskTracker,
+     /// Whether the cwd was gone last frame, so the flash shows once per loss.
+     cwd_lost: bool,
++    /// nominal: whether the pointer was last set to a hand
++    pointer_shown: bool,
++    /// nominal: the theme background last given the terminal as its own (OSC 11).
++    ground_shown: Option<ratatui::style::Color>,
+     _model_fetch_task: AbortOnDropHandle<()>,
+ }
+ 
+@@ -1110,6 +1114,8 @@ impl<'t> EventLoop<'t> {
+             waiting: SlotWaiters::default(),
+             stored_writes: TaskTracker::new(),
+             cwd_lost: false,
++            pointer_shown: false,
++            ground_shown: None,
+             _model_fetch_task: bg.task,
+         })
+     }
+@@ -1129,6 +1135,53 @@ impl<'t> EventLoop<'t> {
+                 style: app.cursor_style().map(cursor_style),
+             })
+         })?;
++        // nominal: a hand over what a click does something with (OSC 22).
++        // Terminals that don't know it ignore it.
++        let pointer = self.sessions[self.focused].app.pointer();
++        if pointer != self.pointer_shown {
++            self.pointer_shown = pointer;
++            let shape = if pointer { "pointer" } else { "" };
++            let _ = std::io::Write::write_fmt(self.terminal.backend_mut(), format_args!("\x1b]22;{shape}\x1b\\"));
++            let _ = std::io::Write::flush(self.terminal.backend_mut());
++        }
++        // nominal: the terminal's own background becomes the theme's. What the
++        // terminal paints in it on its own, next to a sixel or where a picture
++        // was, then looks like the ground instead of a grey patch.
++        let ground = if crate::appearance::ground_known() {
++            crate::theme::current().background
++        } else {
++            ratatui::style::Color::Reset
++        };
++        let lost = matches!(ground, ratatui::style::Color::Rgb(..))
++            && !crate::terminal::GROUND_SET.load(std::sync::atomic::Ordering::Relaxed);
++        if Some(ground) != self.ground_shown || lost {
++            self.ground_shown = Some(ground);
++            if let ratatui::style::Color::Rgb(r, g, b) = ground {
++                let _ = std::io::Write::write_fmt(
++                    self.terminal.backend_mut(),
++                    format_args!("\x1b]11;#{r:02x}{g:02x}{b:02x}\x1b\\"),
++                );
++                crate::terminal::GROUND_SET.store(true, std::sync::atomic::Ordering::Relaxed);
++            } else if crate::terminal::GROUND_SET.swap(false, std::sync::atomic::Ordering::Relaxed) {
++                let _ = std::io::Write::write_all(
++                    self.terminal.backend_mut(),
++                    crate::appearance::ground_reset().as_bytes(),
++                );
++            }
++            let _ = std::io::Write::flush(self.terminal.backend_mut());
++        }
++        if self.sessions[self.focused].app.take_repaint_all() {
++            // Both buffers blank: the next diff sends every cell, the pictures too. Not `Terminal::clear`,
++            // which asks the terminal for the cursor while the input reader holds the answer. The cleared
++            // screen is never seen, it is in one synchronized update with the frame.
++            crossterm::queue!(
++                self.terminal.backend_mut(),
++                crossterm::terminal::BeginSynchronizedUpdate,
++                crossterm::terminal::Clear(crossterm::terminal::ClearType::All)
++            )?;
++            self.terminal.swap_buffers();
++            return self.paint();
++        }
+         Ok(())
+     }
+ 
+@@ -2390,7 +2443,7 @@ impl<'t> EventLoop<'t> {
+                 let (msg, leftover) = self.aggregate_scroll(mouse, scroll_lines);
+                 (Some(msg), leftover)
+             }
+-            MouseEventKind::Drag(MouseButton::Left) => {
++            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Moved => {
+                 let (drag, leftover) = self.coalesce_drag(mouse);
+                 (Some(Msg::Mouse(drag)), leftover)
+             }
+@@ -2435,7 +2488,7 @@ impl<'t> EventLoop<'t> {
+         let mut leftover = None;
+         while let Some(next) = self.input.try_next() {
+             match next {
+-                Event::Mouse(m) if matches!(m.kind, MouseEventKind::Drag(MouseButton::Left)) => {
++                Event::Mouse(m) if m.kind == latest.kind => {
+                     latest = m;
+                 }
+                 other => {
+diff --git a/maki-ui/src/lib.rs b/maki-ui/src/lib.rs
+index 479d8c3..8c76ffe 100644
+--- a/maki-ui/src/lib.rs
++++ b/maki-ui/src/lib.rs
+@@ -139,6 +139,7 @@ pub async fn run(params: EventLoopParams, initial_prompt: Option<String>) -> Res
+         let (_guard, mut terminal) = terminal::TerminalGuard::init(params.max_log_bytes)?;
+         color_compat::init();
+         appearance::init(params.ui_config.theme.as_ref());
++        appearance::remember_ground();
+         let el = event_loop::EventLoop::new(&mut terminal, params).await?;
+         el.run(initial_prompt).await?
+     };
+diff --git a/maki-ui/src/link.rs b/maki-ui/src/link.rs
+index 7ae4687..cabe5a6 100644
+--- a/maki-ui/src/link.rs
++++ b/maki-ui/src/link.rs
+@@ -44,7 +44,6 @@ struct Found {
+     at: Range<usize>,
+     path: Range<usize>,
+     line: u32,
+-    picture: bool,
+ }
+ 
+ impl Found {
+@@ -57,7 +56,7 @@ impl Found {
+ }
+ 
+ /// All paths in {text}, in their order. A picture counts by its ending, any
+-/// other word only if there is such a file.
++/// other word only if there is such a file or folder.
+ fn find(text: &str, is_file: impl Fn(&str) -> bool) -> Vec<Found> {
+     let mut found: Vec<Found> = pictures(text)
+         .into_iter()
+@@ -65,7 +64,6 @@ fn find(text: &str, is_file: impl Fn(&str) -> bool) -> Vec<Found> {
+             path: at.clone(),
+             at,
+             line: 0,
+-            picture: true,
+         })
+         .collect();
+     let pictures = found.len();
+@@ -99,7 +97,6 @@ fn find(text: &str, is_file: impl Fn(&str) -> bool) -> Vec<Found> {
+                 at: from..from + word.len(),
+                 path: from..from + path.len(),
+                 line,
+-                picture: false,
+             });
+         }
+     }
+@@ -128,7 +125,7 @@ fn full(path: &str) -> PathBuf {
+         .strip_prefix('/')
+         .filter(|p| p.as_bytes().get(1) == Some(&b':'))
+         .unwrap_or(path);
+-    match path.strip_prefix("~/") {
++    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+         Some(rest) => {
+             maki_storage::paths::home().map_or_else(|| path.into(), |home| home.join(rest))
+         }
+@@ -146,7 +143,9 @@ fn is_file(path: &str) -> bool {
+         {
+             return *is;
+         }
+-        let is = full(path).is_file();
++        // A folder opens too: in the file manager
++        let path_of = full(path);
++        let is = path_of.is_file() || path_of.is_dir();
+         if known.len() >= MAX_KNOWN {
+             known.clear();
+         }
+@@ -155,21 +154,98 @@ fn is_file(path: &str) -> bool {
+     })
+ }
+ 
+-/// The pictures an answer names, to show them below it.
++/// nominal: the model decides which pictures the user sees. Only the ones it
++/// writes as `![what](path)` are shown below its answer, a path it only names
++/// stays a link. Returns the whole mark and the path in it.
++fn marks(text: &str) -> Vec<(Range<usize>, Range<usize>)> {
++    let mut out = Vec::new();
++    let mut from = 0;
++    while let Some(i) = text[from..].find("![") {
++        let start = from + i;
++        from = start + 2;
++        let Some(close) = text[from..].find("](") else {
++            break;
++        };
++        let alt = &text[from..from + close];
++        if alt.contains('\n') {
++            continue;
++        }
++        let open = from + close + 2;
++        let Some(end) = text[open..].find(')') else {
++            break;
++        };
++        let inner = &text[open..open + end];
++        if inner.contains('\n') {
++            continue;
++        }
++        // `![a](<my file.png>)` keeps the spaces of the path
++        let (lead, trail) = if inner.starts_with('<') && inner.ends_with('>') && inner.len() > 2 {
++            (1, 1)
++        } else {
++            (0, 0)
++        };
++        let path = open + lead..open + end - trail;
++        if !path.is_empty() {
++            out.push((start..open + end + 1, path));
++        }
++        from = open + end + 1;
++    }
++    out
++}
++
++/// {text} as it is shown: a picture mark stands as its path, which is a link.
++pub(crate) fn without_marks(text: &str) -> std::borrow::Cow<'_, str> {
++    let marks = marks(text);
++    if marks.is_empty() {
++        return text.into();
++    }
++    let mut out = String::with_capacity(text.len());
++    let mut at = 0;
++    for (whole, path) in marks {
++        out.push_str(&text[at..whole.start]);
++        out.push_str(&text[path]);
++        at = whole.end;
++    }
++    out.push_str(&text[at..]);
++    out.into()
++}
++
++/// The pictures an answer shows, to draw them below it.
+ pub(crate) fn pictures_in(text: &str) -> Vec<ImageSource> {
+-    let mut paths: Vec<PathBuf> = Vec::new();
+-    for at in pictures(text) {
+-        let path = full(&text[at]);
+-        let remote = path.to_string_lossy().starts_with(r"\\");
+-        if !remote && !paths.contains(&path) {
+-            paths.push(path);
++    shown(text).into_iter().map(|(_, source)| source).collect()
++}
++
++/// The paths of the pictures drawn below {text}, in their order.
++pub(crate) fn picture_paths(text: &str) -> Vec<String> {
++    shown(text).into_iter().map(|(path, _)| path).collect()
++}
++
++/// The pictures shown below {text}, in their order, with the path as it was
++/// written. One file named twice, also in another spelling, is shown once.
++fn shown(text: &str) -> Vec<(String, ImageSource)> {
++    let mut seen: Vec<PathBuf> = Vec::new();
++    let mut out = Vec::new();
++    for (_, at) in marks(text) {
++        if out.len() >= MAX_PICTURES {
++            break;
++        }
++        let path = full(&text[at.clone()]);
++        if path.to_string_lossy().starts_with(r"\\") {
++            continue;
+         }
++        let same = path.canonicalize().unwrap_or_else(|_| path.clone());
++        if seen.contains(&same) {
++            continue;
++        }
++        let Some(source) =
++            image::media_type_for(&path).and_then(|t| image::load_file_image(&path, t).ok())
++        else {
++            continue;
++        };
++        seen.push(same);
++        out.push((text[at].to_owned(), source));
+     }
+-    paths
+-        .iter()
+-        .filter_map(|path| image::load_file_image(path, image::media_type_for(path)?).ok())
+-        .take(MAX_PICTURES)
+-        .collect()
++    out
+ }
+ 
+ /// The byte ranges of all picture paths in {text}. A path with spaces is found
+@@ -250,7 +326,11 @@ fn is_absolute(path: &str) -> bool {
+     let drive =
+         b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+     let unix = b.len() > 1 && b[0] == b'/' && !b[1].is_ascii_whitespace();
+-    drive || unix || path.starts_with("~/") || path.starts_with(FILE_URL)
++    drive
++        || unix
++        || path.starts_with("~/")
++        || path.starts_with("~\\")
++        || path.starts_with(FILE_URL)
+ }
+ 
+ fn text_of(line: &Line<'_>) -> String {
+@@ -260,16 +340,6 @@ fn text_of(line: &Line<'_>) -> String {
+         .collect()
+ }
+ 
+-pub(crate) fn first_picture(lines: &[Line<'_>]) -> Option<Link> {
+-    lines.iter().find_map(|line| {
+-        let text = text_of(line);
+-        pictures(&text).into_iter().next().map(|at| Link {
+-            path: text[at].to_owned(),
+-            line: 0,
+-        })
+-    })
+-}
+-
+ /// Paths look like something to click: files in the colour of paths, pictures
+ /// underlined. Other code remembers spans of tool rows by number, so there
+ /// {split} is off and only spans that lie in a path as a whole change.
+@@ -290,13 +360,11 @@ pub(crate) fn mark(line: &mut Line<'static>, split: bool) {
+     for span in line.spans.drain(..) {
+         let (start, end) = (at, at + span.content.len());
+         at = end;
+-        let style = |path: &Found| {
+-            let style = span.style.patch(theme::current().tool_path);
+-            if path.picture {
+-                style.add_modifier(Modifier::UNDERLINED)
+-            } else {
+-                style
+-            }
++        // nominal: every path is underlined, it is something to click
++        let style = |_: &Found| {
++            span.style
++                .patch(theme::current().tool_path)
++                .add_modifier(Modifier::UNDERLINED)
+         };
+         let whole = paths
+             .iter()
+diff --git a/maki-ui/src/selection.rs b/maki-ui/src/selection.rs
+index 62bcb8f..ac6339d 100644
+--- a/maki-ui/src/selection.rs
++++ b/maki-ui/src/selection.rs
+@@ -97,6 +97,16 @@ impl RowPos {
+     }
+ }
+ 
++/// nominal: the text area of the input box, inside the line above and below it.
++pub fn inset_rows(area: Rect) -> Rect {
++    Rect::new(
++        area.x,
++        area.y + 1,
++        area.width,
++        area.height.saturating_sub(2),
++    )
++}
++
+ /// Selection is locked to one zone for its entire lifetime.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum SelectionZone {
+diff --git a/maki-ui/src/terminal.rs b/maki-ui/src/terminal.rs
+index fe70029..9594e89 100644
+--- a/maki-ui/src/terminal.rs
++++ b/maki-ui/src/terminal.rs
+@@ -602,6 +602,10 @@ pub(crate) fn suspend(terminal: &mut Tui) {
+     resume(terminal);
+ }
+ 
++/// nominal: whether the terminal's background was set to the theme's (OSC 11),
++/// so leaving gives it back its own (OSC 111).
++pub(crate) static GROUND_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ pub(crate) fn teardown() {
+     pop_terminal_modes();
+     terminal::disable_raw_mode().ok();
+@@ -632,6 +636,10 @@ pub(crate) fn cursor_style(style: CursorStyle) -> SetCursorStyle {
+ }
+ 
+ fn pop_terminal_modes() {
++    // nominal: the background goes back to the terminal's own
++    if GROUND_SET.swap(false, std::sync::atomic::Ordering::Relaxed) {
++        let _ = stdout().write_all(crate::appearance::ground_reset().as_bytes());
++    }
+     write_mux_sequence(POP_WINDOW_TITLE_SEQUENCE);
+     // An error or panic mid-frame leaves the synchronized update open, and the
+     // terminal would hold its output until its own timeout.
+diff --git a/maki-ui/src/terminal_image.rs b/maki-ui/src/terminal_image.rs
+index c3e3b52..dbe1796 100644
+--- a/maki-ui/src/terminal_image.rs
++++ b/maki-ui/src/terminal_image.rs
+@@ -59,6 +59,26 @@ pub(crate) fn picker(inline_images: bool) -> Option<Picker> {
+     Some(picker)
+ }
+ 
++/// nominal: before a sixel the terminal erases the cells under it (CSI X), in
++/// the background colour last set. Unset that is the terminal's own, a grey
++/// that shows wherever the picture leaves a sliver of its cells, and stays
++/// behind where it stood once it moves. Giving the cells the ground they stand
++/// on makes the erase invisible.
++pub(crate) fn ground_under(buf: &mut ratatui::buffer::Buffer, area: ratatui::layout::Rect) {
++    let area = area.intersection(buf.area);
++    if area.is_empty() {
++        return;
++    }
++    let here = buf[(area.x, area.y)].bg;
++    let bg = match here {
++        ratatui::style::Color::Reset => crate::theme::current().background,
++        other => other,
++    };
++    if bg != ratatui::style::Color::Reset {
++        buf.set_style(area, ratatui::style::Style::new().bg(bg));
++    }
++}
++
+ /// The launcher knows whether Windows Terminal is new enough for sixel. Without
+ /// any graphics a picture is drawn in half blocks: coarse, but it is there.
+ fn fallback_protocol(pictures: Option<&str>) -> ProtocolType {
+@@ -91,6 +111,8 @@ pub(crate) struct InlineImage {
+     /// `None` where the text around the image already names it. Both the row
+     /// count and the row itself read this, so layout and paint cannot disagree.
+     fallback: Option<&'static str>,
++    /// nominal: rows the picture may take, more in the viewer than in the chat.
++    max_rows: u16,
+ }
+ 
+ impl InlineImage {
+@@ -99,16 +121,24 @@ impl InlineImage {
+             source,
+             state: ImageState::Idle { height: 0 },
+             fallback,
++            max_rows: MAX_IMAGE_ROWS,
+         }
+     }
+ 
++    /// nominal: a picture as big as {rows} rows allow.
++    pub fn with_rows(mut self, rows: u16) -> Self {
++        self.max_rows = rows.max(1);
++        self
++    }
++
+     #[cfg(test)]
+     pub(crate) fn new_prepared(source: ImageSource, picker: &Picker, width: u16) -> Result<Self> {
+-        let protocol = encode(&source, picker, width)?;
++        let protocol = encode(&source, picker, width, MAX_IMAGE_ROWS)?;
+         Ok(Self {
+             source,
+             state: ImageState::Ready { width, protocol },
+             fallback: None,
++            max_rows: MAX_IMAGE_ROWS,
+         })
+     }
+ 
+@@ -152,6 +182,7 @@ impl InlineImage {
+         let (tx, result) = oneshot::channel();
+         let source = self.source.clone();
+         let picker = picker.clone();
++        let rows = self.max_rows;
+         self.state = ImageState::Pending {
+             width,
+             height: self.height(),
+@@ -159,7 +190,7 @@ impl InlineImage {
+         };
+         let _ = DECODE_JOBS.send(Box::new(move || {
+             if !tx.is_closed() {
+-                let _ = tx.send(encode(&source, &picker, width));
++                let _ = tx.send(encode(&source, &picker, width, rows));
+             }
+         }));
+     }
+@@ -200,7 +231,7 @@ impl InlineImage {
+     }
+ }
+ 
+-fn encode(source: &ImageSource, picker: &Picker, width: u16) -> Result<SlicedProtocol> {
++fn encode(source: &ImageSource, picker: &Picker, width: u16, rows: u16) -> Result<SlicedProtocol> {
+     ensure!(
+         source.data.len() <= MAX_IMAGE_BYTES.div_ceil(3) * 4,
+         "Image exceeds 20MB limit"
+@@ -220,9 +251,23 @@ fn encode(source: &ImageSource, picker: &Picker, width: u16) -> Result<SlicedPro
+     let font = picker.font_size();
+     let size = Size::new(
+         width.min(u16::MAX / font.width),
+-        MAX_IMAGE_ROWS.min(u16::MAX / font.height),
++        rows.min(u16::MAX / font.height),
++    );
++    // nominal: the picture fills whole cells. Fitted as it is, the rest of
++    // its last cells is padded with transparent pixels, which the terminal
++    // shows in a colour of its own as a strip right and below
++    let (fw, fh) = (f64::from(font.width.max(1)), f64::from(font.height.max(1)));
++    let fit = (f64::from(size.width) * fw / f64::from(w))
++        .min(f64::from(size.height) * fh / f64::from(h))
++        .min(1.0);
++    let cols = ((f64::from(w) * fit / fw).round() as u16).clamp(1, size.width.max(1));
++    let rows = ((f64::from(h) * fit / fh).round() as u16).clamp(1, size.height.max(1));
++    let image = image.resize_exact(
++        u32::from(cols) * u32::from(font.width),
++        u32::from(rows) * u32::from(font.height),
++        image::imageops::FilterType::CatmullRom,
+     );
+-    Ok(SlicedProtocol::new(picker, image, Some(size))?)
++    Ok(SlicedProtocol::new(picker, image, Some(Size::new(cols, rows)))?)
+ }
+ 
+ #[cfg(test)]
+@@ -287,7 +332,7 @@ mod tests {
+         // decode thread, which is how this test would start failing at 3am on a
+         // loaded machine.
+         let (tx, result) = oneshot::channel();
+-        assert!(tx.send(encode(&source, &picker, IMAGE_WIDTH)).is_ok());
++        assert!(tx.send(encode(&source, &picker, IMAGE_WIDTH, super::MAX_IMAGE_ROWS)).is_ok());
+         image.state = ImageState::Pending {
+             width: IMAGE_WIDTH,
+             height: 1,
+diff --git a/maki-ui/src/text_buffer.rs b/maki-ui/src/text_buffer.rs
+index 9c6de0c..eeeb0ba 100644
+--- a/maki-ui/src/text_buffer.rs
++++ b/maki-ui/src/text_buffer.rs
+@@ -1658,6 +1658,11 @@ impl TextBuffer {
+     }
+ 
+     /// `false` when nothing was selected.
++    /// nominal: selects from {anchor} to the cursor, for a drag of the mouse.
++    pub fn select_from(&mut self, anchor: usize) {
++        self.select(Some(anchor));
++    }
++
+     pub fn deselect(&mut self) -> bool {
+         self.anchor.take().is_some()
+     }
+diff --git a/plugins/bash/init.lua b/plugins/bash/init.lua
+index c0f5ad8..a40642d 100644
+--- a/plugins/bash/init.lua
++++ b/plugins/bash/init.lua
+@@ -562,6 +562,10 @@ local opts = maki.api.register_options(output_limits.extend({
+     default = false,
+     desc = "Start the reply with a note naming the file tool when a plain `cat`, `head`, `tail`, `sed -n`, `grep`, `rg`, `find` or `ls` did what that tool does, so the model stops using bash to read and search files. The command still runs. The note also shows under the command's output.",
+   },
++  live_log = {
++    default = false,
++    desc = "nominal: a command of the main chat writes its output to its log from the start and fires a `BashLive` event (`data.state` \"start\" and \"end\"), so a plugin can show it live. The chat shows the output once the command ended.",
++  },
+   background_log_bytes = {
+     default = LOG_MAX_BYTES,
+     min = 1024,
+@@ -694,6 +698,24 @@ maki.api.register_tool({
+     local tail, log, log_err
+     local log_gate = maki.async.semaphore(1)
+     local has_output = false
++    -- nominal: the live panel shows this command while it runs, the chat once it ended
++    local live = opts.live_log and ctx:session_id() ~= nil and ctx:task_id() == "main"
++    local log_needed = false
++    local function tell(state, code)
++      if live and log then
++        maki.api.exec_autocmds("BashLive", {
++          data = {
++            state = state,
++            code = code,
++            path = log.path,
++            session_id = ctx:session_id(),
++            tool_id = ctx:tool_use_id(),
++            title = input.description or command,
++            command = command,
++          },
++        })
++      end
++    end
+     local finishing, finished = false, false
+ 
+     -- The log opens right before the collector drops its first line, so it
+@@ -757,6 +779,7 @@ maki.api.register_tool({
+       if not opened then
+         return nil, open_err
+       end
++      log_needed = true
+       if finishing or finished then
+         return nil, FINISHED_ERR
+       end
+@@ -768,7 +791,9 @@ maki.api.register_tool({
+     local function capture(line, bytes)
+       if not has_output then
+         has_output = true
+-        view:clear()
++        if not live then
++          view:clear()
++        end
+       end
+       -- A bash inside a moved batch never runs its own hook, so its first
+       -- output after the move does the same switch.
+@@ -779,8 +804,11 @@ maki.api.register_tool({
+           use_tail()
+         end
+       end
+-      if collected and not log and not log_err and not collected:fits(bytes) then
+-        open_log()
++      if collected and not log_needed and not collected:fits(bytes) then
++        log_needed = true
++        if not log and not log_err then
++          open_log()
++        end
+       end
+       if collected then
+         collected:append(line, bytes)
+@@ -790,7 +818,9 @@ maki.api.register_tool({
+       if log then
+         log:push(line .. "\n")
+       end
+-      view:append(line)
++      if not live then
++        view:append(line)
++      end
+     end
+ 
+     local function final_output()
+@@ -808,7 +838,7 @@ maki.api.register_tool({
+     -- The view ends on the log line the reply ends on: the UI repeats an
+     -- error reply under a view that lacks the reply's last line.
+     local function reply_text(llm_output)
+-      if log then
++      if log and log_needed then
+         local log_line = FULL_OUTPUT_LINE:format(log.path)
+         view:append({ { log_line, "dim" } })
+         llm_output = llm_output .. "\n" .. log_line
+@@ -835,6 +865,14 @@ maki.api.register_tool({
+       end
+       finished = true
+       local output = final_output()
++      -- nominal: what ran in the live panel now stands in the chat
++      if live then
++        view:clear()
++        for _, line in ipairs(maki.split(output, "\n")) do
++          view:append(line)
++        end
++        tell("end", exit_code)
++      end
+       -- Full mode promises the whole output, so a cut there is an error, the
+       -- way a `maki.fs` read past its limit is one.
+       local over_full_limit = collected ~= nil and not max_bytes and collected:truncated()
+@@ -877,6 +915,15 @@ maki.api.register_tool({
+     end
+ 
+     view:append({ { "Waiting for output...", "dim" } })
++    if live then
++      if open_log() then
++        view:clear()
++        view:append({ { "Running, the output is live on the right", "dim" } })
++        tell("start")
++      else
++        live = false
++      end
++    end
+ 
+     local job, err = maki.fn.jobstart(command, {
+       cwd = workdir,
+@@ -893,6 +940,7 @@ maki.api.register_tool({
+       end,
+     })
+     if not job then
++      tell("end")
+       return { llm_output = "error: " .. err, is_error = true }
+     end
+ 
+@@ -911,6 +959,13 @@ maki.api.register_tool({
+         return
+       end
+       finished = true
++      if live then
++        view:clear()
++        for _, line in ipairs(maki.split(final_output(), "\n")) do
++          view:append(line)
++        end
++        tell("end")
++      end
+       local cut = partial.cut(view, final_output(), reason, timeout_secs, started_at)
+       cut.llm_output = reply_text(cut.llm_output)
+       ctx:finish(cut)
+diff --git a/src/main.rs b/src/main.rs
+index 9b4464a..3265c29 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -37,6 +37,12 @@ impl Drop for ExitOnPanic {
+ #[tokio::main]
+ async fn main() {
+     color_eyre::install().ok();
++    // nominal: started by nominal, the process is called so: a terminal names
++    // its tab after the program in front (Konsole's %n), which is this one
++    #[cfg(target_os = "linux")]
++    if std::env::var_os("NOMINAL_KEYS").is_some() {
++        let _ = std::fs::write("/proc/self/comm", "nominal");
++    }
+     let _exit = ExitOnPanic;
+     let result = cmd::dispatch(Cli::parse()).await;
+     // Detached export tasks die with the process; drain them here, before

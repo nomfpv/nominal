@@ -7,7 +7,7 @@
 use crate::ask::{argument, one_line};
 use crate::cli::{self, Job, Kind, kill};
 use crate::launch::{self, Mode};
-use crate::{Result, sys};
+use crate::{Result, local, sys};
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
@@ -126,6 +126,9 @@ fn models() {
         if launch::stored(id).is_some() {
             models.split(' ').for_each(|m| println!("  {provider}{m}"));
         }
+    }
+    for s in local::find() {
+        s.ids().for_each(|m| println!("  {}/{m}   runs {}, in {}", s.id, s.place(), s.name));
     }
     if Kind::Claude.installed() {
         println!("--agent claude (the user's Claude subscription)");
@@ -335,19 +338,24 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
     Ok(o)
 }
 
+/// The model with its provider in front. Without one it is the first that has it, also for names with a / of their own like
+/// LM Studio's qwen/qwen3-8b.
+fn whole(m: &str, ids: &[&str], servers: &[local::Server]) -> Option<String> {
+    let own = OWN.iter().filter(|(id, ..)| ids.contains(id)).find(|(_, _, all)| all.split(' ').any(|x| x == m));
+    own.map(|(_, provider, _)| format!("{provider}{m}"))
+        .or_else(|| servers.iter().find(|s| s.ids().any(|x| x == m)).map(|s| format!("{}/{m}", s.id)))
+        .or_else(|| m.contains('/').then(|| m.to_owned()))
+}
+
 /// nominal itself, without a window
 fn own(a: &Value, fast: bool) -> Result<Command> {
     let (mut cmd, ids) = launch::maki(if fast { Mode::Fast } else { Mode::Normal })?;
     if ids.is_empty() {
-        return Err("no API key yet. Add one with: nominal setup".into());
+        return Err("no API key yet. Add one with: nominal setup. A running LM Studio or Ollama is enough too, see: nominal local".into());
     }
     if let Some(m) = a["model"].as_str() {
-        // Without the provider: the first one that has it
-        let whole = OWN.iter().filter(|(id, ..)| ids.contains(id)).find(|(_, _, all)| all.split(' ').any(|x| x == m));
-        let m = whole.map_or(m.to_owned(), |(_, provider, _)| format!("{provider}{m}"));
-        if !m.contains('/') {
-            return Err(format!("no key here has the model {m}. See: nominal agent models"));
-        }
+        let servers = if ids.iter().any(|i| ["local", "ollama"].contains(i)) { local::find() } else { Vec::new() };
+        let m = whole(m, &ids, &servers).ok_or_else(|| format!("nothing here has the model {m}. See: nominal agent models"))?;
         cmd.args(["-m", &m]).env("NOMINAL_MODEL", &m);
     }
     let never = format!("{NEVER}{}", if a["read_only"] == true { WRITES } else { "" });
@@ -658,6 +666,22 @@ mod tests {
         event(&mut a, &json!({"type": "result", "is_error": true, "result": "Budget exhausted"}), &mut done);
         assert_eq!(a["error"], "Budget exhausted");
         assert_eq!(a["report"], "All good");
+    }
+
+    #[test]
+    fn finds_the_provider() {
+        let one = |id, m: &str| local::Server { id, name: "", url: String::new(), models: vec![json!({"id": m})] };
+        let servers = [one("local", "qwen/qwen3-8b"), one("ollama", "qwen3:8b")];
+        for (m, want) in [
+            ("qwen/qwen3-8b", Some("local/qwen/qwen3-8b")),
+            ("local/qwen/qwen3-8b", Some("local/qwen/qwen3-8b")),
+            ("qwen3:8b", Some("ollama/qwen3:8b")),
+            ("mistral-large-4", Some("mistral-api/mistral-large-4")),
+            ("google/gemini-4-neon", Some("google/gemini-4-neon")),
+            ("deepseek-v4.1-flash", None),
+        ] {
+            assert_eq!(whole(m, &["api", "local", "ollama"], &servers).as_deref(), want, "{m}");
+        }
     }
 
     #[test]

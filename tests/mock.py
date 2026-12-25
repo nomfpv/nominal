@@ -1,7 +1,8 @@
 """A mock of the Mistral API on 127.0.0.1 for tests/e2e.py. Standard library only.
 
 Every request is recorded in Mock.requests. What a chat request gets back is decided by Mock.script, a function that
-takes the request body and returns a reply made with reply(), or None for the default answer.
+takes the request body and returns a reply made with reply(), or None for the default answer. Mock.local makes it a
+server for local models as well: lm_studio(..), ollama(..) or any function from a path to what it answers there.
 """
 
 import json
@@ -23,9 +24,36 @@ BUDGET = {
 }
 
 
+def lm_studio(models):
+    """models: as LM Studio lists them in /api/v1/models. A path it doesn't know gets an error with status 200."""
+
+    def v0(m):
+        more = m.get("capabilities", {})
+        return {"id": m["key"], "type": "embeddings" if m["type"] == "embedding" else "vlm" if more.get("vision") else "llm",
+                "state": "loaded" if m["loaded_instances"] else "not-loaded", "max_context_length": m["max_context_length"],
+                "capabilities": ["tool_use"] if more.get("trained_for_tool_use") else []}
+
+    return lambda path: {
+        "/api/v1/models": {"models": models},
+        "/api/v0/models": {"object": "list", "data": [v0(m) for m in models]},
+        "/v1/models": {"object": "list", "data": [{"id": m["key"], "object": "model"} for m in models]},
+    }.get(path, {"error": "Unexpected endpoint or method. (%s)" % path})
+
+
+def ollama(names, context=32768):
+    """The first one is loaded, with this context."""
+    return {
+        "/api/tags": {"models": [{"name": n, "model": n} for n in names]},
+        "/api/ps": {"models": [{"name": n, "model": n, "context_length": context} for n in names[:1]]},
+        "/api/show": {"capabilities": ["completion", "tools"], "model_info": {"general.architecture": "x", "x.context_length": 40960}},
+        "/v1/models": {"object": "list", "data": [{"id": n, "object": "model"} for n in names]},
+    }.get
+
+
 class Mock:
-    def __init__(self, script=None):
+    def __init__(self, script=None, local=None):
         self.script = script
+        self.local = local
         self.requests = []  # {"method", "path", "headers", "body", "time"}
         self.lock = threading.Lock()
         mock = self
@@ -49,7 +77,10 @@ class Mock:
 
             def do_GET(self):
                 self.record(None)
-                if self.path.endswith("/billing/budget"):
+                if mock.local and "/billing/" not in self.path:
+                    found = mock.local(self.path.split("?")[0])
+                    self.send_json(200 if found else 404, found or {"message": "not found"})
+                elif self.path.endswith("/billing/budget"):
                     self.send_json(200, BUDGET)
                 elif self.path.endswith("/models?limit=1000"):  # Anthropic
                     ids = ["claude-opus-5-6", "claude-sonnet-5-6"]
@@ -63,6 +94,8 @@ class Mock:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 body = json.loads(raw or b"{}")
                 self.record(body)
+                if mock.local and self.path == "/api/show":
+                    return self.send_json(200, mock.local(self.path))
                 if not self.path.split("?")[0].endswith(("/chat/completions", "/messages")):
                     return self.send_json(404, {"message": "not found"})
                 r = (mock.script and mock.script(body)) or reply("Mock answer.")

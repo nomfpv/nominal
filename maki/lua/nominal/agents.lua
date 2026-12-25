@@ -55,12 +55,14 @@ local KEYS = { -- as maki knows it, as nominal does
   freepi = { "FREEPI_API_KEY", "FREEPI_API_KEY" },
   google = { "GEMINI_API_KEY", "NOMINAL_GOOGLE_KEY" },
   claude = { "ANTHROPIC_API_KEY", "NOMINAL_CLAUDE_API_KEY" },
+  ["local"] = { "LOCAL_API_KEY", "LM_API_TOKEN" },
 }
 local function environment(session)
   local out = { NOMINAL_CHAT = workers.chat_name(session) }
   for id in (util.env("NOMINAL_KEYS") or ""):gmatch("%S+") do
     if KEYS[id] then
-      out[KEYS[id][2]] = util.env(KEYS[id][1])
+      local key = util.env(KEYS[id][1])
+      out[KEYS[id][2]] = key ~= "none" and key or nil -- "none" stands for a local server without a token
     end
   end
   return out

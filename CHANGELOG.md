@@ -1,5 +1,10 @@
 # What's new
 
+## Next
+
+- **Models on your own computer**: if LM Studio or Ollama runs, its models are in `/model`, for workers too. You need no key for that.
+  `nominal local` shows what was found, or takes the address of a server elsewhere. [More about it](INSTALL.md#local-ai)
+
 ## 2.1.1
 
 - **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the

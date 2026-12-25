@@ -2281,6 +2281,45 @@ def local_ai_commands(check):
     check(m.wait("the report"), "nominal starts with such a server", m.screen())
 
 
+LM_FULL = ("The number of tokens to keep from the initial prompt is greater than the context length. Try to load the model "
+           "with a larger context length, or provide a shorter input")
+
+
+@test
+def local_ai_full_context(check):
+    """LM Studio's words for a context that is full are none maki knows"""
+    refuse = {"chats": 0, "all": False}
+
+    def script(body):
+        if refuse["all"] or body.get("tools") and refuse["chats"]:
+            refuse["chats"] = 0
+            return reply(status=400, error=LM_FULL)
+        return None if body.get("tools") else reply("A summary.")
+
+    mock, box = local_server(check, lm_studio(LM_MODELS), script)
+    m = check.maki(box=box, mock=mock, keys=(), launcher=True, env=no_subscriptions(box))
+    m.ready()
+    for n, text in enumerate(("first words", "second words"), 1):
+        m.send(text)
+        check(m.wait_chats(n) and m.wait("Mock answer."), "answered: " + text, m.screen())
+        time.sleep(0.5)
+    refuse["chats"] = 1
+    m.send("third words")
+    check(m.wait_chats(4), "after the refusal it is asked again", m.screen())
+    last = history_text(m.main_chats()[-1]["body"])
+    check("A summary." in last and "first words" not in last, "with a summary in place of the chat", last)
+    time.sleep(1)
+
+    refuse["all"] = True
+    n = len(mock.chats())
+    m.send("fourth words")
+    check(m.wait("context length exceeded"), "if that doesn't help, the error is shown", m.screen())
+    time.sleep(3)
+    asked = len(mock.chats())
+    time.sleep(2)
+    check(asked == len(mock.chats()) and asked - n < 10, "and nothing is asked over and over", (n, asked, len(mock.chats())))
+
+
 @test
 def local_ai_context(check):
     """The window of a chat follows the context the model is loaded with"""

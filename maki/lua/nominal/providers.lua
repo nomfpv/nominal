@@ -496,6 +496,12 @@ local function local_server(server)
       sent.note("local", body)
       return body
     end,
+    -- maki summarizes a chat that is too long only if it knows the words for it, and LM Studio's are none of them
+    map_error = function(_, status, message)
+      if status == 400 and message:find("greater than the context length", 1, true) then
+        return { status = status, message = message .. " (context length exceeded)" }
+      end
+    end,
   })
 end
 

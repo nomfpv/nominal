@@ -103,6 +103,9 @@ fn main() -> ExitCode {
 
 fn run(mut args: Vec<OsString>) -> Result<u8> {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("").to_owned();
+    if !first.starts_with('_') && !matches!(first.as_str(), "install" | "help" | "--help" | "-h" | "--version" | "-V") {
+        install::first_start()?;
+    }
     let mut rest = || args.split_off(1);
     match first.as_str() {
         "here" => launch::start(launch::Mode::Normal, rest()),
@@ -141,6 +144,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "_stop" => sys::press_esc_twice(),
         "_pixels" => pixels(&sys::strings(rest())?),
         "_open" => sys::open(&sys::strings(rest())?),
+        "_miku" => install::miku(&sys::strings(rest())?),
         _ => {
             if args.is_empty() && launch::moved(launch::Mode::Normal)? {
                 return Ok(0);

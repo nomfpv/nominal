@@ -1,5 +1,7 @@
 //! `nominal install`: puts the programs, maki, the config and the desktop parts in place. Everything it needs except maki
-//! itself is inside this program. Running it again is safe: files the user may have changed are kept.
+//! itself is inside this program; maki lies next to it in every package and release. Running it again is safe: files the
+//! user may have changed are kept. Installed by a package, the programs are in place already and only each user's part is
+//! set up, by the first start after the package came or changed.
 
 use crate::{Result, launch, mcp, sys};
 use sha2::{Digest, Sha256};
@@ -8,19 +10,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Pinned on purpose, so no update slips in unreviewed. New version: change this and the checksums from the release.
+/// The version of maki that nominal's own build is made of: see patches/ and xtask/src/maki.rs
 const MAKI: &str = "0.8.2";
-/// The tag of our own build of it, see patches/ and .github/workflows/maki.yml. The last number is ours.
-const MAKI_TAG: &str = "maki-0.8.2-2";
-const MAKI_FILE: Option<(&str, &str)> = if cfg!(all(windows, target_arch = "x86_64")) {
-    Some(("x86_64-pc-windows-msvc.zip", "ce85df327a6c4bceb1c514b3b6605346ac0a6d02d78282c0ec61be543617d1a2"))
-} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    Some(("x86_64-unknown-linux-musl.tar.gz", "fa467e3fec1561695d4a1ff2cf6cb351bb26d4e74bfbccef9d50b054052d841f"))
-} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    Some(("aarch64-unknown-linux-musl.tar.gz", "2ba1bfed1851a172670f65f3e27c85c6c7b6d64a431976b104b645fe6151ff2e"))
-} else {
-    None
-};
 
 /// The file of a nominal release for this system
 const RELEASE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
@@ -173,28 +164,36 @@ fn step(s: &str) {
 pub fn run(args: &[String]) -> Result<u8> {
     let has = |f: &str| args.iter().any(|a| a == f);
     let source = args.iter().position(|a| a == "--source").and_then(|i| args.get(i + 1));
-    let bin = sys::bin_dir()?;
-    fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
-    for f in fs::read_dir(&bin).into_iter().flatten().flatten() {
-        if f.path().extension().is_some_and(|e| e.to_string_lossy().starts_with("old")) {
-            let _ = fs::remove_file(f.path());
-        }
-    }
-
-    step("Programs");
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let packaged = sys::packaged();
+    let bin = match &packaged {
+        Some(dir) => dir.clone(),
+        None => sys::bin_dir()?,
+    };
     let exe = |n: &str| bin.join(format!("{n}{}", sys::EXE));
-    place(&me, &exe("nominal"))?;
-    let window = me.with_file_name(format!("nominal-setup{}", sys::EXE));
-    if window.is_file() {
-        place(&window, &exe("nominal-setup"))?;
-    }
-    if let Some(s) = source {
-        write(&bin.join("source"), s.as_bytes())?;
-    }
+    if packaged.is_none() {
+        fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+        for f in fs::read_dir(&bin).into_iter().flatten().flatten() {
+            if f.path().extension().is_some_and(|e| e.to_string_lossy().starts_with("old")) {
+                let _ = fs::remove_file(f.path());
+            }
+        }
 
-    step(&format!("miku (maki {MAKI})"));
-    maki(&bin)?;
+        step("Programs");
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        place(&me, &exe("nominal"))?;
+        let window = me.with_file_name(format!("nominal-setup{}", sys::EXE));
+        if window.is_file() {
+            place(&window, &exe("nominal-setup"))?;
+        }
+        if let Some(s) = source {
+            write(&bin.join("source"), s.as_bytes())?;
+        }
+
+        step(&format!("miku (maki {MAKI})"));
+        maki(&me, &bin)?;
+        #[cfg(windows)]
+        listed_version();
+    }
 
     step("Settings and plugins");
     config()?;
@@ -205,7 +204,7 @@ pub fn run(args: &[String]) -> Result<u8> {
 
     if !has("--no-desktop") {
         step("Terminal, commands and shortcuts");
-        desktop(&bin)?;
+        desktop(&bin, &sys::bin_dir()?.parent().unwrap_or(&bin).join("desktop"))?;
     }
     mcp::first_setup()?;
     #[cfg(unix)]
@@ -222,8 +221,74 @@ pub fn run(args: &[String]) -> Result<u8> {
     if cfg!(windows) && has("--no-desktop") {
         println!("\nWithout the desktop part nothing was added to PATH. The program is {}", exe("nominal").display());
     }
+    if packaged.is_some() {
+        retire_own_copy()?;
+        write(&set_up()?, env!("CARGO_PKG_VERSION").as_bytes())?;
+    }
     println!("\nDone. Open a new terminal and type: nominal\nInside, press F1 for the menu. All commands: nominal help");
     Ok(0)
+}
+
+/// Before the package, nominal was installed for each user in ~/.local/share/nominal/bin. The package takes over: the links
+/// in ~/.local/bin point to it now (desktop part), and that copy goes, so that no old version starts.
+fn retire_own_copy() -> Result<()> {
+    let old = sys::bin_dir()?;
+    if !old.join(format!("nominal{}", sys::EXE)).is_file() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        // Links that still lead there now lead to the package
+        let me = sys::packaged().map(|d| d.join("nominal")).ok_or("not a package")?;
+        let links = sys::home()?.join(".local").join("bin");
+        for e in fs::read_dir(&links).into_iter().flatten().flatten() {
+            if fs::read_link(e.path()).is_ok_and(|to| to.starts_with(&old)) {
+                let to = if e.file_name() == "nominal-setup" { me.with_file_name("nominal-setup") } else { me.clone() };
+                let _ = fs::remove_file(e.path());
+                let _ = std::os::unix::fs::symlink(to, e.path());
+            }
+        }
+    }
+    fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
+    println!("  the copy in {} is replaced by the package", old.display());
+    Ok(())
+}
+
+/// Where a package install notes the version it set up for this user
+fn set_up() -> Result<PathBuf> {
+    Ok(sys::nominal_dir()?.join("set-up"))
+}
+
+/// Installed by a package: the first start of a new version sets up this user's part, as `nominal install` does.
+/// The desktop part only where there is a desktop.
+pub fn first_start() -> Result<()> {
+    if sys::packaged().is_none() || fs::read_to_string(set_up()?).is_ok_and(|v| v.trim() == env!("CARGO_PKG_VERSION")) {
+        return Ok(());
+    }
+    let remote = ["SSH_CONNECTION", "SSH_TTY", "NOMINAL_NO_DESKTOP"].iter().any(|v| std::env::var_os(v).is_some());
+    let screen = cfg!(target_os = "macos") || std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    println!("Setting up nominal {} for you", env!("CARGO_PKG_VERSION"));
+    let desktop = !remote && screen;
+    run(&if desktop { vec![] } else { vec!["--no-desktop".to_owned()] })?;
+    // No key yet: the window for it
+    if desktop && nominal_keys::KEYS.iter().all(|k| nominal_keys::get(k).is_none()) {
+        let _ = launch::setup();
+    }
+    Ok(())
+}
+
+/// The version that Windows lists under installed apps, when the installer put it there
+#[cfg(windows)]
+fn listed_version() {
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\nominal";
+    let listed = Command::new("reg").args(["query", KEY]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    if listed.is_ok_and(|s| s.success()) {
+        let mut c = Command::new("reg");
+        let _ = c
+            .args(["add", KEY, "/v", "DisplayVersion", "/d", env!("CARGO_PKG_VERSION"), "/f"])
+            .stdout(std::process::Stdio::null())
+            .status();
+    }
 }
 
 fn config() -> Result<()> {
@@ -272,47 +337,31 @@ fn must(cmd: &mut Command, what: &str) -> Result<()> {
     }
 }
 
-fn maki(bin: &Path) -> Result<()> {
+/// maki comes next to this program, in every package and release; from the repository `cargo xtask install` builds it
+fn maki(me: &Path, bin: &Path) -> Result<()> {
     let (target, stamp) = (bin.join(format!("maki{}", sys::EXE)), bin.join("maki.version"));
-    let want = format!("{MAKI_TAG} as miku");
-    // One that was built by hand, for computers without a download. The next install with a download replaces it.
-    if let Some(built) = std::env::var_os("NOMINAL_MAKI_BUILT") {
-        let program = fs::read(&built).map_err(|e| format!("{}: {e}", PathBuf::from(&built).display()))?;
-        return put_maki(program, &target).and_then(|()| write(&stamp, b"built by hand"));
-    }
-    if target.is_file() && fs::read_to_string(&stamp).is_ok_and(|v| v.trim() == want) {
-        return Ok(());
-    }
-    let Some((file, sum)) = MAKI_FILE else {
+    let beside = me.with_file_name(target.file_name().unwrap_or_default());
+    let same = |a: &Path, b: &Path| a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b));
+    let from = match std::env::var_os("NOMINAL_MAKI_BUILT") {
+        Some(built) => Some(PathBuf::from(built)),
+        None => Some(beside).filter(|b| b.is_file() && !same(b, &target)),
+    };
+    let Some(from) = from else {
         if target.is_file() {
-            println!("  the one built by hand stays");
+            println!("  the one there stays");
             return Ok(());
         }
-        return Err("there is no ready-made maki for this kind of computer. Build it yourself, INSTALL.md says how".into());
+        return Err("maki is missing: it comes with every nominal release. From the repository: cargo xtask install".into());
     };
-    // A new, empty folder: nothing but the archive and its contents
-    let tmp = bin.join(format!("download-{}", std::process::id()));
-    fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
-    let result = (|| {
-        let archive = tmp.join(file);
-        if let Some(local) = std::env::var_os("NOMINAL_MAKI_ARCHIVE") {
-            fs::copy(&local, &archive).map_err(|e| format!("{}: {e}", PathBuf::from(&local).display()))?;
-        } else {
-            let url = format!("https://github.com/nomfpv/nominal/releases/download/{MAKI_TAG}/maki-{file}");
-            download(&url, &archive, "the download of maki")?;
-        }
-        if sha256(&archive)? != sum {
-            return Err("the maki download has the wrong checksum, so it was not installed".into());
-        }
-        unpack(&archive, &tmp.join("x"))?;
-        let name = target.file_name().unwrap_or_default();
-        let found = find(&tmp.join("x"), name.as_ref()).ok_or("maki is not in its download")?;
-        // After the checksum, and only in nominal's own copy
-        put_maki(fs::read(&found).map_err(|e| e.to_string())?, &target)?;
-        write(&stamp, want.as_bytes())
-    })();
-    let _ = fs::remove_dir_all(&tmp);
-    result
+    let program = fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+    put_maki(program, &target)?;
+    write(&stamp, format!("nominal {}", env!("CARGO_PKG_VERSION")).as_bytes())
+}
+
+/// `_miku <from> <to>`: maki with its name in nominal, for the packages
+pub fn miku(args: &[String]) -> Result<u8> {
+    let [from, to] = args else { return Err("usage: nominal _miku <maki> <target>".into()) };
+    put_maki(fs::read(from).map_err(|e| format!("{from}: {e}"))?, Path::new(to)).map(|()| 0)
 }
 
 /// Gives maki its name here and puts it in its place
@@ -398,8 +447,7 @@ pub fn glow(args: &[String]) -> Result<u8> {
 }
 
 /// The desktop part is a script per system: this is what the systems are good at, and it is easy to read
-fn desktop(bin: &Path) -> Result<()> {
-    let dir = bin.parent().unwrap_or(bin).join("desktop");
+fn desktop(bin: &Path, dir: &Path) -> Result<()> {
     let put = |name: &str, text: &str| write(&dir.join(name), text.as_bytes());
     let mut cmd;
     write(&dir.join("nominal.png"), include_bytes!("../../../desktop/nominal.png"))?;
@@ -410,7 +458,7 @@ fn desktop(bin: &Path) -> Result<()> {
         put("glow.hlsl", include_str!("../../../desktop/glow.hlsl"))?;
         let glow = if glows() { esc(&dir.join("glow.hlsl")) } else { String::new() };
         let profile = include_str!("../../../desktop/nominal.json");
-        put("nominal.json", &profile.replace("{{BIN}}", &esc(bin)).replace("{{DIR}}", &esc(&dir)).replace("{{GLOW}}", &glow))?;
+        put("nominal.json", &profile.replace("{{BIN}}", &esc(bin)).replace("{{DIR}}", &esc(dir)).replace("{{GLOW}}", &glow))?;
         put("windows.ps1", include_str!("../../../desktop/windows.ps1"))?;
         cmd = Command::new("powershell.exe");
         cmd.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(dir.join("windows.ps1"));
@@ -425,7 +473,7 @@ fn desktop(bin: &Path) -> Result<()> {
         cmd = Command::new("bash");
         cmd.arg(dir.join("linux.sh"));
     }
-    must(cmd.arg(bin).arg(&dir), "setting up the desktop")
+    must(cmd.arg(bin).arg(dir), "setting up the desktop")
 }
 
 /// The repository this was installed from, if it is still there
@@ -438,29 +486,33 @@ pub fn from_repository() -> bool {
 }
 
 pub fn update() -> Result<u8> {
+    if let Some(dir) = sys::packaged() {
+        println!(
+            "nominal came as a package ({}): update it like your other programs, or install the newest package from\n  {LATEST}",
+            dir.display()
+        );
+        return Ok(0);
+    }
     let Some(source) = repository() else { return update_from_release() };
     step(&format!("git pull in {}", source.display()));
     must(Command::new("git").arg("-C").arg(&source).args(["pull", "--ff-only"]), "git pull")?;
-    if cfg!(windows) {
-        let mut c = Command::new("powershell.exe");
-        must(c.args(["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(source.join("install.ps1")), "the installer")?;
-    } else {
-        must(Command::new("bash").arg(source.join("install.sh")), "the installer")?;
-    }
+    must(Command::new("cargo").args(["xtask", "install"]).current_dir(&source), "the build")?;
     Ok(0)
 }
 
+const LATEST: &str = "https://github.com/nomfpv/nominal/releases/latest";
+
 /// For those who installed from a release and have no repository
 pub fn update_from_release() -> Result<u8> {
-    const FROM: &str = "https://github.com/nomfpv/nominal/releases/latest/download";
+    let from = format!("{LATEST}/download");
     let file = RELEASE.ok_or("there is no ready-made nominal for this kind of computer: clone the repository and run its installer")?;
     let tmp = sys::bin_dir()?.join(format!("download-{}", std::process::id()));
     fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
     let result = (|| {
         step("Downloading the newest nominal release");
         let (archive, sums) = (tmp.join(file), tmp.join("sha256sums.txt"));
-        download(&format!("{FROM}/{file}"), &archive, "the download of nominal")?;
-        download(&format!("{FROM}/sha256sums.txt"), &sums, "the download of the checksums")?;
+        download(&format!("{from}/{file}"), &archive, "the download of nominal")?;
+        download(&format!("{from}/sha256sums.txt"), &sums, "the download of the checksums")?;
         let sums = fs::read_to_string(&sums).map_err(|e| e.to_string())?;
         if !listed(&sums, file, &sha256(&archive)?) {
             return Err("the download has the wrong checksum, so nothing was installed".into());

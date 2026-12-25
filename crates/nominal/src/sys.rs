@@ -39,6 +39,14 @@ pub fn bin_dir() -> Result<PathBuf> {
     Ok(var("XDG_DATA_HOME").map_or_else(|| home().map(|h| h.join(".local/share")), Ok)?.join("nominal/bin"))
 }
 
+/// The system folder a package put nominal in (/usr/lib/nominal), with a file "packaged" next to the program. Then there
+/// is no install folder of its own: each user only gets the settings and the desktop part.
+pub fn packaged() -> Option<PathBuf> {
+    let me = env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = me.parent()?;
+    dir.join("packaged").is_file().then(|| dir.to_path_buf())
+}
+
 /// A program that comes with nominal: next to this one, else in the install folder
 pub fn sibling(name: &str) -> Result<PathBuf> {
     let file = format!("{name}{EXE}");

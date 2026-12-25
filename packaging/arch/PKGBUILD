@@ -1,0 +1,26 @@
+# Maintainer: nomfpv <nomfpv@users.noreply.github.com>
+pkgname=nominal
+# set by cargo xtask package from Cargo.toml
+pkgver=0
+pkgrel=1
+pkgdesc="AI coding agent in the terminal"
+arch=('x86_64' 'aarch64')
+url="https://github.com/nomfpv/nominal"
+license=('LicenseRef-nominal-1.0' 'MIT')
+depends=('git' 'curl')
+optdepends=('konsole: the terminal nominal is made for'
+            'libnotify: notifications'
+            'libglvnd: the setup window'
+            'libxkbcommon: the setup window')
+makedepends=('rust' 'cmake' 'pkgconf')
+# cargo brings its own flags
+options=('!lto' '!debug')
+source=("${url}/releases/download/v${pkgver}/nominal-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$pkgname-$pkgver"
+  cargo xtask install --destdir "$pkgdir"
+  "$pkgdir/usr/lib/nominal/maki" --version
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

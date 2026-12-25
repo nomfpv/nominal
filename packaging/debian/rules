@@ -1,0 +1,15 @@
+#!/usr/bin/make -f
+# Needs a newer Rust than Debian 13 has: sudo apt install rustup && rustup default stable
+
+%:
+	dh $@ --buildsystem=none
+
+# builds nominal and maki (from vendor/maki) and lays them out
+override_dh_auto_install:
+	cargo xtask install --destdir debian/nominal
+
+override_dh_auto_test:
+
+# the programs are stripped by cargo already, there is nothing for these to do
+override_dh_dwz:
+override_dh_strip:

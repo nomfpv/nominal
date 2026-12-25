@@ -1,0 +1,9 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: nominal
+Source: https://github.com/nomfpv/nominal
+
+Files: *
+Copyright: 2026 nomfpv
+License: nominal-1.0
+ See /usr/share/doc/nominal/LICENSE. maki in vendor/maki is under the MIT
+ license, see /usr/share/doc/nominal/THIRD_PARTY.md.

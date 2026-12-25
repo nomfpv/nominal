@@ -1,0 +1,17 @@
+[package]
+name = "nominal-installer"
+description = "nominal-install.exe and nominal-uninstall.exe for Windows (cargo xtask package windows)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "nominal-install"
+path = "src/bin/install.rs"
+
+[[bin]]
+name = "nominal-uninstall"
+path = "src/bin/uninstall.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

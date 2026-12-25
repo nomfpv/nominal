@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- **A worker continued with `nominal agent run --resume` is back on the board** while it works, and `Alt+W` and `x` know it
+  again. Before, the UI held on to its old end and let it go, so nothing moved. Its file is only read again when it changed,
+  and one stopped with the answer stays stopped until a run with a newer start begins
+
 ## 2.1.1
 
 - **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the

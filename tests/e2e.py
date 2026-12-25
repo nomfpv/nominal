@@ -1635,6 +1635,40 @@ def worker_model(check):
 
 
 @test
+def worker_resume(check):
+    """A worker continued with --resume is back on the board and stoppable, even after the UI had let it go"""
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(1, 2)}), box=box, env={"NOMINAL_WORKERS_STAY": "4"})
+        m.ready()
+        m.send("askthem")
+        check(m.wait("done tool", 25), "the worker is done", m.screen())
+        board = lambda: m.screen().split("Workers  ")[-1]
+        check("1 of 1 done" in board(), "the board says so", m.screen())
+        check(m.wait(lambda: "Workers  " not in m.screen() or "Job 1" not in board(), 15), "after a while it leaves the board", m.screen())
+        check(m.gone("Workers  ", 15), "and the board itself ends", m.screen())
+        # what `nominal agent run --resume <id>` writes: the same id, back to running
+        agents = box.home / ".nominal" / "agents"
+        f = next(p for p in agents.glob("*.json") if json.loads(p.read_text("utf-8"))["name"] == "Job 1")
+        a = json.loads(f.read_text("utf-8"))
+        check(a["status"] != "running" and a["ended"], "its file says it has ended", a)
+        a.update(status="running", seen=round(time.time() * 1000), started=round(time.time() * 1000), ended=None, step="reading it again")
+        f.write_text(json.dumps(a), "utf-8")
+        check(m.wait(lambda: "1 working" in board() and "Job 1" in board(), 15), "it works again on the board", m.screen())
+        m.key(alt("w"), 0.6)
+        check(m.wait("Job 1", 3), "it is in the overview again", m.screen())
+        m.key("x", 0.4)
+        check((agents / (f.stem + ".stop")).exists(), "x stops it again, not refused as ended")
+        m.key(ESC, 0.5)
+        check("1 working" in board(), "and it is still working on the board", m.screen())
+        check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
 def task_model(check):
     """A subagent of maki on another model than the chat"""
     call = {"description": "Tasky", "prompt": "sleepy thing", "subagent_type": "general", "model": "mistral-vibe/mistral-5-flash", "thinking": "low"}

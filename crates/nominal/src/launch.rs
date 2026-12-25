@@ -57,6 +57,15 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     let servers = local::find();
     cmd.envs(local::environment(&servers));
     ids.extend(servers.iter().map(|s| s.id));
+    // A proxy can't reach this computer, where the bridge for the subscriptions is, nor a server next to it
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    if ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].iter().any(|v| var(v).is_some()) {
+        let old = var("no_proxy").or_else(|| var("NO_PROXY")).unwrap_or_default();
+        let hosts: Vec<&str> = std::iter::once("127.0.0.1").chain(servers.iter().map(local::Server::host)).collect();
+        let all = no_proxy(&old, &hosts);
+        // maki reads the first, and the second only without it. On Windows they are one
+        cmd.env("no_proxy", &all).env("NO_PROXY", &all);
+    }
     cmd.env("NOMINAL_KEYS", ids.join(" "))
         .env("NOMINAL_COMPACT_K", compact_k().to_string())
         .env("NOMINAL_FAST", if mode == Mode::Fast { "1" } else { "" })
@@ -76,6 +85,17 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
         cmd.env("NOMINAL_BIN", me);
     }
     Ok((cmd, ids))
+}
+
+/// The hosts in front of what the user has there: maki stops reading the list at an entry with a blank. "*" already means all.
+fn no_proxy(old: &str, hosts: &[&str]) -> String {
+    if old == "*" {
+        return old.into();
+    }
+    let mut all = hosts.to_vec();
+    all.dedup();
+    all.extend((!old.is_empty()).then_some(old));
+    all.join(",")
 }
 
 pub fn compact_k() -> u32 {
@@ -258,6 +278,15 @@ pub fn banner() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_proxy_is_not_for_these_hosts() {
+        assert_eq!(no_proxy("", &["127.0.0.1", "127.0.0.1", "::1"]), "127.0.0.1,::1");
+        assert_eq!(no_proxy("a b,c", &["127.0.0.1", "192.168.1.5"]), "127.0.0.1,192.168.1.5,a b,c");
+        assert_eq!(no_proxy("*", &["127.0.0.1"]), "*");
+        let v6 = local::Server { id: "local", name: "", url: "http://[fd00::1]:1234".into(), models: Vec::new() };
+        assert_eq!(v6.host(), "fd00::1");
+    }
 
     #[test]
     fn the_asked_model_in_every_spelling() {

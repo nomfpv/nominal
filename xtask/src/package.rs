@@ -106,16 +106,16 @@ pub const WINDOWS: Distro = Distro {
         mkdir -p /cache/tree
         rsync -a --delete --exclude /target --exclude /dist --exclude /.git /src/ /cache/tree/
         cd /cache/tree
-        cargo xtask package windows
-        cp dist/nominal-install-windows-x86_64.exe dist/nominal-windows-x86_64.zip /out/"#,
+        cargo xtask package windows"#,
     // Only DLLs of Windows itself: nothing of MinGW that a Windows without it lacks
     smoke: r#"
         cd /cache/tree/target/package/windows/payload
-        for f in *.exe /out/nominal-install-windows-x86_64.exe; do
+        for f in *.exe /cache/tree/dist/nominal-install-windows-x86_64.exe; do
             dlls=$(x86_64-w64-mingw32-objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u)
             echo "$f: $(echo $dlls)"
-            if echo "$dlls" | grep -E 'libstdc|libgcc|libwinpthread|mingw'; then echo "$f needs a DLL of MinGW"; exit 1; fi
-        done"#,
+            if echo "$dlls" | grep -qE 'libstdc|libgcc|libwinpthread|mingw'; then echo "$f needs a DLL of MinGW"; exit 1; fi
+        done
+        cp /cache/tree/dist/nominal-install-windows-x86_64.exe /cache/tree/dist/nominal-windows-x86_64.zip /out/"#,
 };
 
 /// After installing: maki starts, and the first start sets up a new user.

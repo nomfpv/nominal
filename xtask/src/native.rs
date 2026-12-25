@@ -32,6 +32,8 @@ fn cross_to_windows() {
         ("CC_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-gcc"),
         ("CXX_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-g++"),
         ("AR_x86_64_pc_windows_gnu", "x86_64-w64-mingw32-ar"),
+        // C++ of maki's dependencies (luau of mlua, cc): libstdc++ inside, not as a DLL of MinGW
+        ("CXXSTDLIB_x86_64_pc_windows_gnu", "static:-bundle=stdc++"),
     ];
     for (k, v) in vars {
         // SAFETY: before any thread is started

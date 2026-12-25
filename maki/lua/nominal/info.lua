@@ -129,7 +129,7 @@ end
 function M.name(spec)
   local id = (spec or ""):match("([^/]+)$") or ""
   id = id:gsub("^claude%-", ""):gsub("^zai%-", ""):gsub("%-(%d%d%d%d)$", "")
-  id = id:gsub("(%d)%-(%d)", "%1.%2"):gsub("%-", " ")
+  id = id:gsub("(%d)%-(%d+)%f[^%w]", "%1.%2"):gsub("%-", " ") -- a version, but not the size in qwen3-8b
   return (id:gsub("%f[%a]%a", string.upper):gsub("Glm", "GLM"):gsub("Deepseek", "DeepSeek"))
 end
 

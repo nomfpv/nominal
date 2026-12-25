@@ -78,7 +78,7 @@ Linux and macOS you still get the `nominal` command in `~/.local/bin`.
 
 ## Keys and costs
 
-Add keys with `nominal setup`, or in a terminal:
+You need one key, or a [subscription](#subscriptions), or a [model on your own computer](#local-ai). Add keys with `nominal setup`, or in a terminal:
 
 ```
 nominal key                  # which keys are stored
@@ -120,6 +120,55 @@ That means:
 
 With an Anthropic API key (`claude`), Claude runs with nominal's own tools instead. `nominal claude` starts Claude Code itself.
 
+### Local AI
+
+Models that run on your own computer, with [LM Studio](https://lmstudio.ai) or [Ollama](https://ollama.com). Both exist for Windows,
+Linux and macOS. You need no key: nominal finds the server when it starts, and `/model` offers its models. Without any key or
+subscription it starts with the local model.
+
+**LM Studio**
+
+1. Load a model that is trained for tool use, with a context of at least 32k (32768): "Context Length" where you load the model,
+   or `lms load <model> --context-length 32768`. With less, a chat is full after a few steps.
+2. Start the server: the switch in the Developer tab, or `lms server start`.
+3. Start `nominal`. It begins with the loaded model, later with the one you used last. A model that is not loaded yet is loaded
+   while you type your first message to it (nominal sends LM Studio a one-word chat for that): it takes a while, and the context
+   is the one LM Studio chooses.
+
+**Ollama** also loads the model while you type (at most every 4 minutes; not its cloud models). It often gives a model only 4k of
+context. Set it with `OLLAMA_CONTEXT_LENGTH`, then start Ollama again:
+
+| System | |
+|---|---|
+| Windows (PowerShell) | `setx OLLAMA_CONTEXT_LENGTH 32768`, then quit Ollama in the tray and open it again |
+| macOS (app) | `launchctl setenv OLLAMA_CONTEXT_LENGTH 32768`, then quit Ollama and open it again |
+| Linux (service) | `sudo systemctl edit ollama`, add `[Service]` and `Environment="OLLAMA_CONTEXT_LENGTH=32768"`, then `sudo systemctl restart ollama` |
+| Linux, macOS, by hand | `OLLAMA_CONTEXT_LENGTH=32768 ollama serve` |
+
+```
+nominal local                            # what was found: servers, models, with LM Studio their context
+nominal local http://192.168.1.20:1234   # a server on another computer or port
+nominal local auto                       # look on this computer again (the default)
+nominal local off                        # don't look, offer no local models
+```
+
+- nominal looks for the servers when it starts: a server you start later is there once you start nominal again.
+- While you chat with a `local/` model, nominal asks its server again when you begin to type or send, at most every 10 seconds, and
+  the chat's window follows the context the model is loaded with: LM Studio and others that tell it. A smaller context counts at
+  once. A larger one than the chat had before counts after you open `/model`, which also lists what you downloaded in the meantime.
+  Ollama's context is asked before every request.
+- It looks at the usual ports of both, for Ollama at `OLLAMA_HOST` if you have set that.
+- A local model can take minutes to read a long chat before it answers. With one found, nominal waits up to 15 minutes for the
+  next piece of an answer, from the other providers too.
+- With an address only that server counts. It can also be another one with OpenAI's API, like llama.cpp or vLLM. For LM Studio on
+  another computer, turn on "Serve on Local Network" there.
+- If LM Studio asks for a token, put it into `LM_API_TOKEN`. Windows (PowerShell): `setx LM_API_TOKEN "your token"`. Linux, macOS:
+  `export LM_API_TOKEN="your token"` in `~/.bashrc` or `~/.zshrc`. Then open a new terminal. The commands a model runs don't get to see it.
+- Workers can use the local models too: `nominal agent run --model local/<model> "task"`, with Ollama `ollama/<model>`.
+- What stays on your computer: see [Privacy](#privacy).
+
+### Where the keys are
+
 Keys are stored in `%LOCALAPPDATA%\nominal\keys`, encrypted for your Windows account, or on Linux and macOS in `~/.config/nominal/env`
 (a plain text file that only you can read). Keys set as environment variables work too.
 nominal does not pass the model keys on to the commands the model runs.
@@ -157,6 +206,7 @@ of the chat.
 | `nominal claude-api` | nominal with Claude chosen, using the API key |
 | `nominal setup` | key window |
 | `nominal key` | keys as text |
+| `nominal local` | models on your own computer: what was found, `<address>`, `auto`, `off`. See [Local AI](#local-ai) |
 | `nominal mcp` | MCP servers |
 | `nominal compact [k]` | show or set when long chats are summarized |
 | `nominal usage` | Mistral budget |
@@ -456,6 +506,9 @@ The plugins: `claude plugin uninstall nominal@nominal` and `agy plugin uninstall
 
 - The time zone inside nominal is set to China (`Asia/Shanghai`), so commits it makes do not show your real one.
 - Your prompts, and the files the model reads, go to the provider of the model you use.
+- With a [local model](#local-ai) the chat goes to no provider, only to your LM Studio or Ollama (or to the address you gave). Not
+  everything stays at home, though: web search and web pages go out as with every model, and so does what you or the model give to
+  a worker of another provider.
 - With the first message of a chat goes a list of the project's files and a few matching lines of code
   (see [Quicker and better answers](#quicker-and-better-answers)).
 - Web search terms go to [Exa](https://exa.ai). PDFs and videos are fetched from their own sites by your computer.
@@ -476,7 +529,9 @@ Start with `nominal doctor`. It says what is wrong.
 | Problem | Solution |
 |---|---|
 | "nominal" is not found | Open a new terminal. Linux, macOS: `~/.local/bin` must be in your PATH. |
-| "no API key yet" | `nominal setup`, or `nominal key set vibe` |
+| "no API key yet" | `nominal setup`, or `nominal key set vibe`. With LM Studio or Ollama: `nominal local` shows whether it was found |
+| A local model isn't in `/model` | Is the server on? `nominal local` shows what was found. Then start nominal again |
+| A local model forgets, stops early or summarizes all the time | Its context is too small, see [Local AI](#local-ai) |
 | The key window does not open | Use `nominal key set <name>`. Errors are in `nominal-setup.log` in your temp folder. |
 | The build fails | `rustup update`, then run the installer again |
 | "miku doesn't start" or "settings differ" | Run the installer again |

@@ -1,6 +1,7 @@
 -- nominal: replaced by every install. Put your own things into lua/user.lua, installs never touch that file.
 
 local util = require("nominal.util")
+local providers = require("nominal.providers")
 local env = util.env
 
 -- Started as plain "maki", without the nominal launcher: there are no keys here, so only the looks apply
@@ -19,6 +20,9 @@ local OFFERS = {
   -- The subscriptions, through claude and agy (the launcher's bridge)
   { "claude-sub", "claude-sub/*", "claude-sub/claude-opus-5-6" },
   { "antigravity", "antigravity/*", "antigravity/gemini-4-neon" },
+  -- AI on the user's own computer comes last: it is only the first choice where there is no key
+  { "local", "local/*", providers.first("local") },
+  { "ollama", "ollama/*", providers.first("ollama") },
 }
 local allowed, default = {}, nil
 for _, o in ipairs(OFFERS) do
@@ -32,6 +36,13 @@ util.offered = { allowed = allowed, default = default }
 
 local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
 local BUFFER = math.min(40000, compact // 5) -- tokens kept free for writing the summary
+local provider = { default_model = default, allowed_models = allowed }
+-- The same as a share of the window: 40000 tokens would take half of a small one, which is the most maki allows
+if keys["local"] or keys.ollama then
+  BUFFER = math.max(BUFFER * 100 // compact, 1) .. "%"
+  -- A model on this computer can read a long prompt for minutes before its first word, and maki would give up after 2
+  provider.low_speed_timeout_secs, provider.stream_timeout_secs = 900, 900
+end
 
 maki.setup({
   always_yolo = true, -- no questions before commands
@@ -52,7 +63,7 @@ maki.setup({
     max_output_bytes = 32 * 1024,
     max_output_lines = 1200,
   },
-  provider = { default_model = default, allowed_models = allowed },
+  provider = provider,
   plugins = {
     -- Long commands go on in the background instead of being killed. While one runs, its output is live in the panel on the
     -- right (nominal.live), the chat shows it once it ended.
@@ -61,7 +72,7 @@ maki.setup({
   },
 })
 
-require("nominal.providers").setup(keys)
+providers.setup(keys)
 require("nominal.budget")
 require("nominal.bar")
 require("nominal.commands").setup(keys)

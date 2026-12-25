@@ -545,7 +545,13 @@ pub fn doctor() -> Result<u8> {
     let same = CONFIG.iter().all(|(n, t)| fs::read_to_string(dir.join(n)).is_ok_and(|x| x == *t));
     check(same, "settings and plugins", if same { "" } else { "differ from this version, run: nominal install" });
     let keys: Vec<&str> = nominal_keys::KEYS.iter().filter(|k| nominal_keys::get(k).is_some()).map(|k| k.id).collect();
-    check(!keys.is_empty(), "API keys", &if keys.is_empty() { "none, run: nominal setup".into() } else { keys.join(", ") });
+    let servers: Vec<_> = crate::local::find().iter().map(|s| format!("{} {}", s.name, s.place())).collect();
+    let note = match (keys.is_empty(), servers.is_empty()) {
+        (false, _) => keys.join(", "),
+        (_, false) => format!("none needed for {}", servers.join(" and ")),
+        _ => "none, run: nominal setup".into(),
+    };
+    check(!keys.is_empty() || !servers.is_empty(), "API keys", &note);
     check(sys::sibling("nominal-setup").is_ok(), "setup window", "");
     check(sys::which("git").is_some(), "git", "");
     // macOS always has its Terminal
@@ -557,6 +563,8 @@ pub fn doctor() -> Result<u8> {
         );
     }
     println!("\n  Optional:");
+    let what = if servers.is_empty() { "models of LM Studio or Ollama, see: nominal local".into() } else { servers.join(", ") };
+    println!("  {} {:<22} {what}", if servers.is_empty() { "-" } else { "✓" }, "local AI");
     for (name, what) in [
         ("claude", "your Claude subscription in /model and as a worker"),
         ("agy", "your Antigravity subscription in /model and as a worker"),

@@ -1,6 +1,6 @@
 //! Starting maki, Claude Code, the setup window and new terminal windows.
 
-use crate::{Result, bridge, sys, update};
+use crate::{Result, bridge, local, sys, update};
 use nominal_keys::find;
 use std::ffi::OsString;
 use std::io::IsTerminal;
@@ -37,6 +37,9 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     for k in &nominal_keys::KEYS {
         cmd.env_remove(k.var);
     }
+    for v in local::VARS {
+        cmd.env_remove(v);
+    }
     let mut ids = Vec::new();
     // Names maki itself knows are used where it has the provider built in
     for (id, var) in [
@@ -50,6 +53,18 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
             cmd.env(var, v);
             ids.push(id);
         }
+    }
+    let servers = local::find();
+    cmd.envs(local::environment(&servers));
+    ids.extend(servers.iter().map(|s| s.id));
+    // A proxy can't reach this computer, where the bridge for the subscriptions is, nor a server next to it
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    if ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"].iter().any(|v| var(v).is_some()) {
+        let old = var("no_proxy").or_else(|| var("NO_PROXY")).unwrap_or_default();
+        let hosts: Vec<&str> = std::iter::once("127.0.0.1").chain(servers.iter().map(local::Server::host)).collect();
+        let all = no_proxy(&old, &hosts);
+        // maki reads the first, and the second only without it. On Windows they are one
+        cmd.env("no_proxy", &all).env("NO_PROXY", &all);
     }
     cmd.env("NOMINAL_KEYS", ids.join(" "))
         .env("NOMINAL_COMPACT_K", compact_k().to_string())
@@ -72,6 +87,17 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     Ok((cmd, ids))
 }
 
+/// The hosts in front of what the user has there: maki stops reading the list at an entry with a blank. "*" already means all.
+fn no_proxy(old: &str, hosts: &[&str]) -> String {
+    if old == "*" {
+        return old.into();
+    }
+    let mut all = hosts.to_vec();
+    all.dedup();
+    all.extend((!old.is_empty()).then_some(old));
+    all.join(",")
+}
+
 pub fn compact_k() -> u32 {
     let home = sys::home().unwrap_or_default();
     [home.join(".nominal/compact"), home.join(".config/nominal/compact")]
@@ -88,13 +114,16 @@ pub fn start(mode: Mode, args: Vec<OsString>) -> Result<u8> {
         // Only for a person at the terminal: a script would wait forever
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && sys::has_desktop() {
             println!("No API key yet. Paste one into the window that opens, then press Start there.");
+            println!("Without a key: start LM Studio or Ollama on this computer, then nominal again.");
             let window = sys::sibling("nominal-setup")?;
             Command::new(window).env("NOMINAL_SETUP_WAITS", "1").status().map_err(|e| format!("the key window: {e}"))?;
             (cmd, ids) = maki(mode)?;
             subscriptions = bridge::attach(&mut cmd);
         }
         if ids.is_empty() && subscriptions.is_empty() {
-            return Err("no API key yet. Add one with: nominal setup (or without a desktop: nominal key set vibe)".into());
+            return Err("no API key yet. Add one with: nominal setup (or without a desktop: nominal key set vibe). \
+                        A running LM Studio or Ollama is enough too, see: nominal local"
+                .into());
         }
     }
     cmd.env("NOMINAL_KEYS", ids.iter().chain(&subscriptions).copied().collect::<Vec<_>>().join(" "));
@@ -160,7 +189,10 @@ pub fn clean_env(cmd: &mut Command) {
         let n = name.to_string_lossy().to_uppercase();
         if n == "TZ"
             || n == "CLAUDECODE"
-            || ["CLAUDE_", "ANTHROPIC_", "NOMINAL_", "MISTRAL_API_KEY", "FREEPI_"].iter().any(|p| n.starts_with(p))
+            || n == local::TOKEN
+            || ["CLAUDE_", "ANTHROPIC_", "NOMINAL_", "MISTRAL_API_KEY", "FREEPI_", "LOCAL_API_KEY", "LOCAL_BASE_URL"]
+                .iter()
+                .any(|p| n.starts_with(p))
             || n == "GEMINI_API_KEY"
             || n == "GOOGLE_API_KEY"
         {
@@ -246,6 +278,15 @@ pub fn banner() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_proxy_is_not_for_these_hosts() {
+        assert_eq!(no_proxy("", &["127.0.0.1", "127.0.0.1", "::1"]), "127.0.0.1,::1");
+        assert_eq!(no_proxy("a b,c", &["127.0.0.1", "192.168.1.5"]), "127.0.0.1,192.168.1.5,a b,c");
+        assert_eq!(no_proxy("*", &["127.0.0.1"]), "*");
+        let v6 = local::Server { id: "local", name: "", url: "http://[fd00::1]:1234".into(), models: Vec::new() };
+        assert_eq!(v6.host(), "fd00::1");
+    }
 
     #[test]
     fn the_asked_model_in_every_spelling() {

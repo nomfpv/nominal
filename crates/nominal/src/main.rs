@@ -6,6 +6,7 @@ mod bridge;
 mod cli;
 mod install;
 mod launch;
+mod local;
 mod mcp;
 mod project;
 mod sys;
@@ -30,10 +31,12 @@ Start
 Inside nominal, press F1: a menu with everything it can do.
 Ctrl+L or /model switches between DeepSeek, Mistral, GLM, Gemini and Claude, also in the middle of a chat.
 The Claude and Antigravity subscriptions are there too, if claude and agy are installed and logged in.
+So are the models of LM Studio and Ollama while they run on this computer, without a key.
 
 Set up
   nominal setup             the window for your API keys
   nominal key               the same as text: key set <name>, key remove <name>
+  nominal local             models on this computer (LM Studio, Ollama): local <address>, local auto, local off
   nominal mcp               MCP servers: list, add, add-http, remove
   nominal compact <k>       summarize long chats before they reach this many thousand tokens (default 400)
   nominal glow              pictures by the graphics card in Windows Terminal: on, off
@@ -48,7 +51,7 @@ Look after it
 Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "fast",
     "claude",
     "claude-api",
@@ -57,6 +60,7 @@ const COMMANDS: [&str; 15] = [
     "key",
     "compact",
     "glow",
+    "local",
     "usage",
     "mcp",
     "agent",
@@ -123,6 +127,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "key" => key(&sys::strings(rest())?),
         "compact" => compact(&sys::strings(rest())?),
         "glow" => install::glow(&sys::strings(rest())?),
+        "local" => local::run(&sys::strings(rest())?),
         "usage" => usage::show(),
         "mcp" => mcp::run(rest()),
         "agent" => agent::run(&sys::strings(rest())?),
@@ -136,6 +141,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         }
         // Used by the plugins
         "_bridge" => bridge::run(),
+        "_local" => local::print(&sys::strings(rest())?),
         "_start" => project::start(&sys::strings(rest())?),
         "_check" => project::check(&sys::strings(rest())?),
         "_learn" => project::learn_from(&sys::strings(rest())?),

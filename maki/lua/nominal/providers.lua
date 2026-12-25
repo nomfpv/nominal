@@ -4,6 +4,7 @@
 
 local util = require("nominal.util")
 local sent = require("nominal.sent")
+local motion = require("nominal.motion")
 local M = {}
 
 M.MISTRAL = "https://api.mistral.ai/v1"
@@ -289,6 +290,237 @@ local function subscription(slug, name, path, default)
   })
 end
 
+-- ---- AI on the user's own computer
+
+local SMALL = 16384
+
+-- { ["local"] = { name, models = { { id, context, ... } } }, ollama = ... } as `nominal _local` prints it
+local function found(json)
+  local out = {}
+  local ok, all = pcall(maki.json.decode, json or "")
+  for id, name in pairs({ ["local"] = "Local AI", ollama = "Ollama" }) do
+    local server = ok and type(all) == "table" and all[id]
+    local models = {}
+    for _, m in ipairs(type(server) == "table" and type(server.models) == "table" and server.models or {}) do
+      if type(m) == "table" and type(m.id) == "string" and m.id ~= "" then
+        models[#models + 1] = m
+      end
+    end
+    if #models > 0 then
+      out[id] = { name = type(server.name) == "string" and server.name or name, models = models }
+    end
+  end
+  return out
+end
+
+-- What the launcher found at the start (NOMINAL_LOCAL)
+M.FOUND = found(util.env("NOMINAL_LOCAL"))
+
+-- The model to start with, as "provider/id"
+function M.first(id)
+  return M.FOUND[id] and id .. "/" .. M.FOUND[id].models[1].id
+end
+
+local told = {}
+local function tell_small(model, context)
+  if context < SMALL and not told[model] then
+    told[model] = true
+    local function tell()
+      maki.notify(("%s has a context of %d tokens: nominal's instructions and tools hardly fit. Load it with at least 32k."):format(model, context), "warn")
+    end
+    tell()
+    maki.defer_fn(tell, 1400) -- maki shows it for 1.5 seconds, and not that long when the answer ends before
+  end
+end
+
+local function is_local(spec)
+  local provider = (spec or ""):match("^[^/]+")
+  return provider == "local" or provider == "ollama"
+end
+
+-- A computer holds one model, and every other one means loading gigabytes. maki picks the model for a task of a certain tier
+-- by itself: among Ollama's by their place in the list, and for a provider without that tier from any other provider.
+local function keep_model()
+  maki.api.set_slot("tool.task.input", function(prev, input, ctx)
+    if input.model_tier and not input.model then
+      local chat = util.model(ctx.session_id)
+      local other, assigned = maki.model.tier(input.model_tier, chat:match("^[^/]+"))
+      -- What the user assigned in /model holds
+      if not assigned and (is_local(chat) or other and is_local(other.spec)) then
+        input.model_tier = nil
+      end
+    end
+    return prev(input, ctx)
+  end)
+end
+
+-- The models of the `local` provider as last seen, and when they were last asked for
+local known, listed, asked = {}, {}, nil
+-- Those nominal asked to have loaded and has not seen loaded since
+local loading = {}
+
+-- Takes over a list of models and returns their declared rows
+local function note(models)
+  local rows = {}
+  known, listed = {}, {}
+  for i, m in ipairs(models) do
+    local efforts = type(m.efforts) == "table" and m.efforts or {}
+    local context = number(m.context)
+    context = context and context >= 1 and math.floor(context) or nil
+    -- Of a model that is not loaded the context is only a guess
+    known[m.id] = { efforts = efforts, loaded = m.loaded, context = m.loaded ~= false and context or nil }
+    if m.loaded == true then
+      loading[m.id] = nil
+    end
+    local function row(more)
+      more.tier = "weak" -- the lowest: no tier leads from one of them to another
+      more.supports_vision = m.vision == true
+      more.supports_thinking = m.thinks == true or #efforts > 0
+      more.context_window = context or 32768
+      more.max_output_tokens = math.clamp(more.context_window // 2, 1, 32768)
+      more.pricing = { input = 0.0, output = 0.0, cache_read = 0.0, cache_write = 0.0 }
+      return more
+    end
+    rows[i] = row({ prefixes = { m.id } })
+    listed[i] = row({ id = m.id, effort = #efforts > 0 and { supported = efforts, send_off = false } or nil })
+  end
+  return rows
+end
+
+-- Looks again, as the launcher did at the start. What was known stays if nothing answers. {load}: a model to load first
+local function ask(load)
+  asked = motion.clock()
+  local bin, key = util.env("NOMINAL_BIN"), util.env("LOCAL_API_KEY")
+  -- maki keeps LOCAL_API_KEY from the programs it starts
+  local job = bin and maki.fn.jobstart({ bin, "_local", load }, { env = key and key ~= "none" and { LM_API_TOKEN = key } or nil })
+  local r = job and maki.fn.jobwait(job, load and 610000 or 5000)
+  local server = r and r.exit_code == 0 and found(r.stdout)["local"]
+  if server then
+    note(server.models)
+  end
+end
+
+-- The focused chat's window follows the context its model is loaded with. A cap can only lower it: the rest of a context
+-- that grew beyond what maki was last told comes with /model.
+local function fit(id)
+  local context = known[id] and known[id].context
+  local m = context and maki.model.get()
+  if not m or m.spec ~= "local/" .. id then
+    return
+  end
+  local cap = number(m.context_window_override)
+  if cap and cap ~= context then
+    m, cap = maki.model.set({ context_window_override = false }), nil
+  end
+  if m and not cap and m.context_window > context then
+    maki.model.set({ context_window_override = context })
+  end
+end
+
+-- Ollama loads without answering anything, and keeps a model for 5 minutes. The plugin may not talk to it, curl may.
+local warmed = {}
+local function warm(id)
+  local host, now = util.env("OLLAMA_HOST"), motion.clock()
+  if not host or id:find("[-:]cloud$") or now - (warmed[id] or 0) < 240000 then
+    return
+  end
+  warmed[id] = now
+  local body = maki.json.encode({ model = id })
+  local job = maki.fn.jobstart({ "curl", "-sg", "--noproxy", "*", "--max-time", "600", "-d", body, host .. "/api/generate" })
+  if job then
+    maki.fn.jobwait(job, 610000) -- the job ends with its task
+  end
+end
+
+-- When the user begins to type and when a turn starts. In a task of its own, so that no key waits for it.
+local function follow(session, typing)
+  maki.async.spawn(function()
+    local m = session == maki.session.current() and maki.model.get()
+    local provider, id = (m and m.spec or ""):match("^([^/]+)/(.+)$")
+    if provider == "ollama" and typing and util.status(session) == "idle" then
+      return warm(id)
+    elseif provider ~= "local" then
+      return
+    end
+    local function fit_here()
+      if session == maki.session.current() then
+        fit(id)
+      end
+    end
+    if not asked or motion.clock() - asked >= 10000 then
+      ask()
+    end
+    fit_here()
+    if typing and known[id] and known[id].loaded == false and not loading[id] and util.status(session) == "idle" then
+      loading[id] = true
+      maki.ui.flash(M.FOUND["local"].name .. " loads " .. id)
+      ask(id)
+      fit_here()
+    end
+  end)
+end
+
+local function watch()
+  local looked = 0
+  maki.api.create_autocmd("InputChanged", {
+    callback = function(ev)
+      local text = ev.data.text or ""
+      local now = motion.clock()
+      if ev.data.cursor_only or #text < 2 or text:find("^[/!]") or now - looked < 500 then
+        return
+      end
+      looked = now
+      follow(ev.data.session_id or maki.session.current(), true)
+    end,
+  })
+  maki.api.create_autocmd("TurnStart", {
+    callback = function(ev)
+      follow(ev.data.session_id)
+    end,
+  })
+end
+
+local function local_server(server)
+  local rows, started = note(server.models), motion.clock()
+  maki.provider.register({
+    slug = "local",
+    display_name = server.name,
+    codec = "openai",
+    base_url = "http://127.0.0.1:1234/v1", -- LOCAL_BASE_URL is what counts
+    api_key_env = "LOCAL_API_KEY",
+    default_model = server.models[1].id,
+    family = "generic",
+    accepts_arbitrary_models = false,
+    context_window = 32768,
+    max_output_tokens = 16384,
+    models = rows,
+    openai = { thinking = { dialect = "standard", effort = LOW_MEDIUM_HIGH, requires_support = true } },
+    list_models = function()
+      if motion.clock() - started > 5000 then -- at the start the launcher has just looked
+        ask()
+      end
+      return listed
+    end,
+    build_body = function(_, body)
+      local m = known[body.model] or { efforts = {} }
+      if not table.find(m.efforts, body.reasoning_effort) then
+        body.reasoning_effort = nil -- a server may refuse what the model doesn't know
+      end
+      if m.context then
+        tell_small(body.model, m.context)
+      end
+      sent.note("local", body)
+      return body
+    end,
+    -- maki summarizes a chat that is too long only if it knows the words for it, and LM Studio's are none of them
+    map_error = function(_, status, message)
+      if status == 400 and message:find("greater than the context length", 1, true) then
+        return { status = status, message = message .. " (context length exceeded)" }
+      end
+    end,
+  })
+end
+
 function M.setup(keys)
   -- The model the user assigned with # in /model: the bridge's programs, the workers tool and the prompt hint hear
   -- about it. Refreshed where a call may park, because a /model pick fires no event of its own
@@ -302,6 +534,36 @@ function M.setup(keys)
       end)
     end,
   })
+
+  -- The cap of a local model must not stay with the next one
+  maki.api.create_autocmd("ModelChanged", {
+    callback = function(ev)
+      if (ev.data.previous_spec or ""):find("^local/") then
+        maki.async.spawn(function()
+          if ev.data.session_id == maki.session.current() then
+            maki.model.set({ context_window_override = false })
+          end
+        end)
+      end
+    end,
+  })
+  if keys["local"] and M.FOUND["local"] then
+    local_server(M.FOUND["local"])
+  end
+  if keys["local"] or keys.ollama then
+    keep_model()
+    watch()
+  end
+  if keys.ollama then -- maki's own provider: it asks Ollama for the context by itself
+    maki.api.create_autocmd("TurnStart", {
+      callback = function(ev)
+        local chat = maki.session.read({ session = ev.data.session_id }) or {}
+        if (chat.model or ""):find("^ollama/") then
+          tell_small(chat.model:sub(8), chat.context_window or SMALL)
+        end
+      end,
+    })
+  end
   if util.env("NOMINAL_BRIDGE") then
     if keys["claude-sub"] then
       subscription("claude-sub", "Claude subscription", "claude", "claude-opus-5-6")

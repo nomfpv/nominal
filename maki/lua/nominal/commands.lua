@@ -1,6 +1,7 @@
 -- /clear /effort /go /bg, sending right away, and what the model should know about nominal
 local util = require("nominal.util")
 local meter = require("nominal.meter")
+local providers = require("nominal.providers")
 local motion = require("nominal.motion")
 local M = {}
 
@@ -401,6 +402,17 @@ local MODELS = {
     .. "all with `\"$NOMINAL_BIN\" agent models`",
 }
 
+-- Those on the user's own computer, as the launcher found them at the start: the hint stays the same during a run
+for id, server in pairs(providers.FOUND) do
+  local names = {}
+  for i = 1, math.min(#server.models, 20) do
+    names[i] = server.models[i].id
+  end
+  table.sort(names) -- what is loaded comes first and changes, this list shouldn't
+  MODELS[id] = ("- %s/ (%s on the user's own computer: free but slower, and several at once share it. "
+    .. "Each other model has to be loaded first, so prefer one that is in use): %s"):format(id, server.name, table.concat(names, ", "))
+end
+
 function M.instructions(name)
   return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", name)
 end
@@ -430,7 +442,7 @@ end
 function M.setup(keys)
   -- The model can't find this out itself: its commands don't get the keys
   local list = {}
-  for _, id in ipairs({ "vibe", "api", "freepi", "google", "claude", "claude-sub", "antigravity" }) do
+  for _, id in ipairs({ "vibe", "api", "freepi", "google", "claude", "claude-sub", "antigravity", "local", "ollama" }) do
     if keys[id] then
       list[#list + 1] = MODELS[id]
     end

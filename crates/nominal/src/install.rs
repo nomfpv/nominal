@@ -270,12 +270,8 @@ pub fn first_start() -> Result<()> {
     let screen = cfg!(target_os = "macos") || std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
     println!("Setting up nominal {} for you", env!("CARGO_PKG_VERSION"));
     let desktop = !remote && screen;
-    run(&if desktop { vec![] } else { vec!["--no-desktop".to_owned()] })?;
-    // No key yet: the window for it
-    if desktop && nominal_keys::KEYS.iter().all(|k| nominal_keys::get(k).is_none()) {
-        let _ = launch::setup();
-    }
-    Ok(())
+    // No key yet: starting a chat opens the window for it, unless LM Studio, Ollama or a subscription is there
+    run(&if desktop { vec![] } else { vec!["--no-desktop".to_owned()] }).map(|_| ())
 }
 
 /// The version that Windows lists under installed apps, when the installer put it there

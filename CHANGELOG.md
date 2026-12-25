@@ -1,7 +1,13 @@
 # What's new
 
-## Next
+## 2.2.0
 
+- **Packages for every system**: a Windows installer (`nominal-install-windows-x86_64.exe`, removed again under the installed apps),
+  `.rpm`, `.deb` and Arch packages, and a macOS `.pkg`. A Linux package or the .pkg sets each user up at the first start.
+  `install.sh`, `install.ps1` and `Setup.cmd` are gone; from the repository it is `cargo xtask install`
+- maki is built into every package: no separate maki release and no download of it while installing. Who had nominal in
+  `~/.local/share/nominal` and installs a package gets that copy replaced at the first start
+- The changes, a log and the workers have a `✕` to close them, as the viewer
 - `/resume-claude` goes on with a chat of Claude Code from the same folder. It becomes a chat of nominal, on the model chosen now
 - **Commands show their output live** in a panel on the right, the chat shows it once they ended. Each one folds, has `close`
   for its view and, in the background, `kill`. A click on a command in the background opens it there, its `✕` stops it, and the

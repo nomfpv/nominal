@@ -134,10 +134,12 @@ subscription it starts with the local model.
 1. Load a model that is trained for tool use, with a context of at least 32k (32768): "Context Length" where you load the model,
    or `lms load <model> --context-length 32768`. With less, a chat is full after a few steps.
 2. Start the server: the switch in the Developer tab, or `lms server start`.
-3. Start `nominal`. It begins with the loaded model, later with the one you used last. A model that is not loaded yet is loaded by
-   your first message to it: that takes a while, and the context is the one LM Studio chooses.
+3. Start `nominal`. It begins with the loaded model, later with the one you used last. A model that is not loaded yet is loaded
+   while you type your first message to it (nominal sends LM Studio a one-word chat for that): it takes a while, and the context
+   is the one LM Studio chooses.
 
-**Ollama**: it often gives a model only 4k of context. Set it with `OLLAMA_CONTEXT_LENGTH`, then start Ollama again:
+**Ollama** also loads the model while you type (at most every 4 minutes; not its cloud models). It often gives a model only 4k of
+context. Set it with `OLLAMA_CONTEXT_LENGTH`, then start Ollama again:
 
 | System | |
 |---|---|

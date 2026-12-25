@@ -138,7 +138,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         }
         // Used by the plugins
         "_bridge" => bridge::run(),
-        "_local" => local::print(),
+        "_local" => local::print(&sys::strings(rest())?),
         "_start" => project::start(&sys::strings(rest())?),
         "_check" => project::check(&sys::strings(rest())?),
         "_learn" => project::learn_from(&sys::strings(rest())?),

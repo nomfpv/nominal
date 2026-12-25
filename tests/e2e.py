@@ -2436,6 +2436,17 @@ def local_ai_load_ollama(check):
 
 
 @test
+def local_ai_proxy(check):
+    """A proxy can't reach this computer"""
+    mock, box = local_server(check, lm_studio(LM_MODELS))
+    dead = {"http_proxy": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": ""}
+    m = check.maki(box=box, mock=mock, keys=(), launcher=True, env={**dead, **no_subscriptions(box)})
+    check(m.ready(), "starts", m.screen())
+    m.send("hello there")
+    check(m.wait("Mock answer."), "a local model answers despite the proxy", m.screen())
+
+
+@test
 def images(check):
     files = {"work/i%d.png" % i: png() for i in range(25)}
     calls = [("view_image", {"path": "i%d.png" % i}) for i in range(25)]

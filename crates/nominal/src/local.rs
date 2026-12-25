@@ -38,6 +38,10 @@ impl Server {
     pub fn place(&self) -> String {
         if is_here(&self.url) { "on this computer".into() } else { format!("at {}", self.url) }
     }
+    /// The host of its address, an IPv6 one without the brackets
+    pub fn host(&self) -> &str {
+        host_port(&self.url).rsplit_once(':').map_or("", |(h, _)| h).trim_matches(['[', ']'])
+    }
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.models.iter().filter_map(|m| m["id"].as_str())
     }

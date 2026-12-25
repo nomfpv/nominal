@@ -18,18 +18,20 @@ local function human(size)
 end
 
 local function open_desktop(path)
-  local ok, err = util.helper("_open", path)
-  maki.ui.flash(ok and "Opened on the desktop" or tostring(err))
+  local ok, err = util.helper("_open", "--no-programs", path)
+  maki.ui.flash(ok and "Opened in its app" or err == "a program" and "A program is not started from here" or tostring(err))
 end
 
 -- Shows lines or a picture. Returns "back" for Backspace.
-local function window(path, note, fill)
+local function window(path, note, fill, picture)
   local buf = maki.ui.buf()
   local win = maki.ui.open_win(buf, {
     title = " " .. path .. (note and "  " .. note or "") .. " ",
     width = "90%",
     height = "90%",
-    footer = { { "↑↓", "scroll" }, { "o", "open on desktop" }, { "Backspace", "folder" }, { "Esc", "close" } },
+    closable = true,
+    image = picture and path or nil, -- maki draws it as sharp as the terminal can
+    footer = { { "↑↓", "scroll" }, { "o", "open in its app" }, { "Backspace", "folder" }, { "Esc", "close" } },
   })
   local total = fill(buf, win) or buf:len()
   local top, page = 1, math.max(win.height - 2, 1)
@@ -66,21 +68,7 @@ local function window(path, note, fill)
 end
 
 local function image(path)
-  return window(path, nil, function(buf, win)
-    local w, h = math.max(win.width - 2, 10), math.max(win.height - 2, 5) * 2
-    local dir = maki.session.data_dir()
-    maki.fs.mkdir(dir, { parents = true })
-    local file = maki.fs.joinpath(dir, "view.rgb")
-    local out, err = util.helper("_pixels", path, tostring(w), tostring(h), file)
-    local iw, ih = (out or ""):match("(%d+) (%d+)")
-    local pixels = iw and maki.fs.read_bytes(file)
-    maki.fs.rm(file)
-    if pixels then
-      buf:blit(pixels, tonumber(iw), tonumber(ih))
-    else
-      buf:set_lines({ "Can't show this image: " .. tostring(err) })
-    end
-  end)
+  return window(path, nil, function() end, true)
 end
 
 local function text(path, size, line)

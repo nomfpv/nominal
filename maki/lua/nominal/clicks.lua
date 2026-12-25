@@ -1,9 +1,8 @@
--- What a click in the chat does: a picture opens in the desktop's own app, a file in the viewer at the line that was named, and
--- the result below an answer opens its changes. Alt+Up and Alt+Down go from question to question.
+-- What a click in the chat does: a file, folder or picture opens here in nominal's viewer; with Ctrl held it opens in the
+-- desktop's own app (folders in the file manager). The result below an answer opens its changes. Alt+Up and Alt+Down go from
+-- question to question.
 local util = require("nominal.util")
 local view = require("nominal.view")
-
-local PICTURES = { png = true, jpg = true, jpeg = true, gif = true, webp = true, bmp = true, svg = true }
 
 local function on(event, fn)
   maki.api.create_autocmd(event, {
@@ -34,16 +33,32 @@ on("PathClicked", function(data)
   if not path then
     return maki.ui.flash("There is no file " .. tostring(data.path) .. " any more")
   end
-  if PICTURES[(maki.fs.ext(path) or ""):lower()] and not (util.env("SSH_CONNECTION") or util.env("SSH_TTY")) then
-    if util.helper("_open", path) then
+  -- Ctrl: on the desktop, folders in the file manager, files in their app. Programs and scripts would run there, so they
+  -- and everything over SSH stay here.
+  if data.ctrl and not (util.env("SSH_CONNECTION") or util.env("SSH_TTY")) then
+    local ok, err = util.helper("_open", "--no-programs", path)
+    if ok then
       return maki.ui.flash("Opened " .. maki.fs.basename(path))
+    elseif err ~= "a program" then
+      maki.ui.flash(tostring(err))
     end
   end
   view.show(path, (data.line or 0) > 0 and data.line or nil)
 end)
 
+-- The model decides which pictures the user sees in the chat
+maki.api.register_prompt_hint({
+  slot = "tool_usage",
+  content = "- To show the user a picture in the chat, write it as `![what it shows](path)` in your answer: it is drawn below "
+    .. "the answer. A path you only name stays a link they can click. Show what they should look at (a result, a plot, a screenshot "
+    .. "that matters), not every picture you read.",
+})
+
 on("ChatItemClicked", function(data)
-  if tostring(data.id):find("result%-") then
+  local live = tostring(data.id):match("^live%-(.+)$")
+  if live then -- a command still running in the background: its output, live beside the chat
+    return require("nominal.live").show(data.session_id or maki.session.current(), live)
+  elseif tostring(data.id):find("result%-") then
     maki.api.run_command("/diff")
   end
 end)

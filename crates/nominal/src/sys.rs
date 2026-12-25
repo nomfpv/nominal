@@ -444,9 +444,12 @@ fn has_symbols(face: &[u16; 32]) -> bool {
     found.iter().all(|g| *g != 0xffff)
 }
 
-/// `_open <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead.
+/// `_open [--no-programs] <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead,
+/// or with `--no-programs` not at all: then it says "a program" and the caller shows it itself.
 pub fn open(args: &[String]) -> Result<u8> {
-    let path = Path::new(args.first().ok_or("usage: _open <path>")?);
+    let no_programs = args.first().is_some_and(|a| a == "--no-programs");
+    let args = if no_programs { &args[1..] } else { args };
+    let path = Path::new(args.first().ok_or("usage: _open [--no-programs] <path>")?);
     let mut path = std::path::absolute(path).map_err(|e| e.to_string())?;
     if cfg!(target_os = "macos") {
         path = path.canonicalize().unwrap_or(path); // a link to a program has another ending
@@ -459,7 +462,15 @@ pub fn open(args: &[String]) -> Result<u8> {
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
     #[cfg(not(unix))]
     let executable = false;
-    let shown = if runs(&path, meta.is_dir(), executable) { path.parent().unwrap_or(&path) } else { &path };
+    let program = runs(&path, meta.is_dir(), executable);
+    if program && no_programs {
+        return Err("a program".into());
+    }
+    let shown = if program { path.parent().unwrap_or(&path) } else { &path };
+    #[cfg(target_os = "linux")]
+    if shown.is_dir() && dolphin_tab(shown) {
+        return Ok(0);
+    }
     let opener = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
@@ -469,6 +480,62 @@ pub fn open(args: &[String]) -> Result<u8> {
     };
     detach(Command::new(opener).arg(shown))?;
     Ok(0)
+}
+
+/// A folder goes into a new tab of the Dolphin window that is open already, and that window comes to the front. Only when
+/// Dolphin is the file manager and has a window; otherwise the caller opens a new one.
+#[cfg(target_os = "linux")]
+fn dolphin_tab(folder: &Path) -> bool {
+    let busctl =
+        |args: &[&str]| Command::new("busctl").arg("--user").args(args).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
+    let default = Command::new("xdg-mime").args(["query", "default", "inode/directory"]).output();
+    if !default.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("dolphin")) {
+        return false;
+    }
+    let Some(names) = busctl(&["list", "--no-legend", "--acquired"]) else {
+        return false;
+    };
+    let names = String::from_utf8_lossy(&names.stdout).into_owned();
+    // `dolphin --daemon` has no window; a Dolphin with one answers on /dolphin/Dolphin_1
+    let window = names
+        .split_whitespace()
+        .filter(|n| n.starts_with("org.kde.dolphin-"))
+        .find(|name| busctl(&["call", name, "/dolphin/Dolphin_1", "org.kde.dolphin.MainWindow", "isActiveWindow"]).is_some());
+    let Some(name) = window else {
+        return false;
+    };
+    let url = format!("file://{}", folder.display());
+    if busctl(&["call", name, "/dolphin/Dolphin_1", "org.kde.dolphin.MainWindow", "openDirectories", "asb", "1", &url, "false"]).is_none() {
+        return false;
+    }
+    // Wayland lets no program take the front itself. KWin can give it, with a script of one line.
+    let pid = name.trim_start_matches("org.kde.dolphin-");
+    if pid.parse::<u32>().is_ok() {
+        let script = env::temp_dir().join(format!("nominal-raise-{}.js", std::process::id()));
+        let js = format!(
+            "for (const w of workspace.windowList()) {{ if (w.pid === {pid} && w.normalWindow) {{ w.minimized = false; workspace.activeWindow = w; break; }} }}"
+        );
+        if std::fs::write(&script, js).is_ok() {
+            let plugin = format!("nominal-raise-{}", std::process::id());
+            let loaded = busctl(&[
+                "call",
+                "org.kde.KWin",
+                "/Scripting",
+                "org.kde.kwin.Scripting",
+                "loadScript",
+                "ss",
+                &script.to_string_lossy(),
+                &plugin,
+            ]);
+            if let Some(id) = loaded.and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().nth(1).map(str::to_owned)) {
+                busctl(&["call", "org.kde.KWin", &format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run"]);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            busctl(&["call", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", &plugin]);
+            let _ = std::fs::remove_file(&script);
+        }
+    }
+    true
 }
 
 /// Reads a line without showing it

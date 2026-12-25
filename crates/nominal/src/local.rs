@@ -230,6 +230,13 @@ pub fn environment(servers: &[Server]) -> Vec<(&'static str, String)> {
     out
 }
 
+/// `nominal _local`: NOMINAL_LOCAL as it is now, for the plugin
+pub fn print() -> Result<u8> {
+    let env = environment(&find());
+    println!("{}", env.iter().find(|(n, _)| *n == "NOMINAL_LOCAL").map_or("{}", |(_, v)| v));
+    Ok(0)
+}
+
 /// `nominal local [<address>|auto|off]`
 pub fn run(args: &[String]) -> Result<u8> {
     const USAGE: &str = "usage: nominal local [<address> | auto | off], for example nominal local 192.168.1.5:1234";

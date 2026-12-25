@@ -4,6 +4,7 @@
 
 local util = require("nominal.util")
 local sent = require("nominal.sent")
+local motion = require("nominal.motion")
 local M = {}
 
 M.MISTRAL = "https://api.mistral.ai/v1"
@@ -277,10 +278,10 @@ end
 
 local SMALL = 16384
 
--- What the launcher found at the start (NOMINAL_LOCAL): { ["local"] = { name, models = { { id, context, ... } } }, ollama = ... }
-M.FOUND = {}
-do
-  local ok, all = pcall(maki.json.decode, util.env("NOMINAL_LOCAL") or "")
+-- { ["local"] = { name, models = { { id, context, ... } } }, ollama = ... } as `nominal _local` prints it
+local function found(json)
+  local out = {}
+  local ok, all = pcall(maki.json.decode, json or "")
   for id, name in pairs({ ["local"] = "Local AI", ollama = "Ollama" }) do
     local server = ok and type(all) == "table" and all[id]
     local models = {}
@@ -290,10 +291,14 @@ do
       end
     end
     if #models > 0 then
-      M.FOUND[id] = { name = type(server.name) == "string" and server.name or name, models = models }
+      out[id] = { name = type(server.name) == "string" and server.name or name, models = models }
     end
   end
+  return out
 end
+
+-- What the launcher found at the start (NOMINAL_LOCAL)
+M.FOUND = found(util.env("NOMINAL_LOCAL"))
 
 -- The model to start with, as "provider/id"
 function M.first(id)
@@ -333,13 +338,19 @@ local function keep_model()
   end)
 end
 
-local function local_server(server)
-  local rows, listed, by_id = {}, {}, {}
-  for i, m in ipairs(server.models) do
+-- The models of the `local` provider as last seen, and when they were last asked for
+local known, listed, asked = {}, {}, nil
+
+-- Takes over a list of models and returns their declared rows
+local function note(models)
+  local rows = {}
+  known, listed = {}, {}
+  for i, m in ipairs(models) do
     local efforts = type(m.efforts) == "table" and m.efforts or {}
     local context = number(m.context)
     context = context and context >= 1 and math.floor(context) or nil
-    by_id[m.id] = { efforts = efforts, loaded = m.loaded == true and context }
+    -- Of a model that is not loaded the context is only a guess
+    known[m.id] = { efforts = efforts, context = m.loaded ~= false and context or nil }
     local function row(more)
       more.tier = "weak" -- the lowest: no tier leads from one of them to another
       more.supports_vision = m.vision == true
@@ -352,6 +363,58 @@ local function local_server(server)
     rows[i] = row({ prefixes = { m.id } })
     listed[i] = row({ id = m.id, effort = #efforts > 0 and { supported = efforts, send_off = false } or nil })
   end
+  return rows
+end
+
+-- Looks again, as the launcher did at the start. What was known stays if nothing answers.
+local function ask()
+  asked = motion.clock()
+  local bin, key = util.env("NOMINAL_BIN"), util.env("LOCAL_API_KEY")
+  -- maki keeps LOCAL_API_KEY from the programs it starts
+  local job = bin and maki.fn.jobstart({ bin, "_local" }, { env = key and key ~= "none" and { LM_API_TOKEN = key } or nil })
+  local r = job and maki.fn.jobwait(job, 5000)
+  local server = r and r.exit_code == 0 and found(r.stdout)["local"]
+  if server then
+    note(server.models)
+  end
+end
+
+-- The focused chat's window follows the context its model is loaded with. A cap can only lower it: the rest of a context
+-- that grew beyond what maki was last told comes with /model.
+local function fit(id)
+  local context = known[id] and known[id].context
+  local m = context and maki.model.get()
+  if not m or m.spec ~= "local/" .. id then
+    return
+  end
+  local cap = number(m.context_window_override)
+  if cap and cap ~= context then
+    m, cap = maki.model.set({ context_window_override = false }), nil
+  end
+  if m and not cap and m.context_window > context then
+    maki.model.set({ context_window_override = context })
+  end
+end
+
+-- When the user begins to type and when a turn starts. In a task of its own, so that no key waits for it.
+local function follow(session)
+  maki.async.spawn(function()
+    local m = session == maki.session.current() and maki.model.get()
+    local id = m and m.spec:match("^local/(.+)$")
+    if not id then
+      return
+    end
+    if not asked or motion.clock() - asked >= 10000 then
+      ask()
+    end
+    if session == maki.session.current() then
+      fit(id)
+    end
+  end)
+end
+
+local function local_server(server)
+  local rows, started = note(server.models), motion.clock()
   maki.provider.register({
     slug = "local",
     display_name = server.name,
@@ -366,23 +429,55 @@ local function local_server(server)
     models = rows,
     openai = { thinking = { dialect = "standard", effort = LOW_MEDIUM_HIGH, requires_support = true } },
     list_models = function()
+      if motion.clock() - started > 5000 then -- at the start the launcher has just looked
+        ask()
+      end
       return listed
     end,
     build_body = function(_, body)
-      local m = by_id[body.model] or { efforts = {} }
+      local m = known[body.model] or { efforts = {} }
       if not table.find(m.efforts, body.reasoning_effort) then
         body.reasoning_effort = nil -- a server may refuse what the model doesn't know
       end
-      if m.loaded then
-        tell_small(body.model, m.loaded)
+      if m.context then
+        tell_small(body.model, m.context)
       end
       sent.note("local", body)
       return body
     end,
   })
+  local looked = 0
+  maki.api.create_autocmd("InputChanged", {
+    callback = function(ev)
+      local text = ev.data.text or ""
+      local now = motion.clock()
+      if ev.data.cursor_only or #text < 2 or text:find("^[/!]") or now - looked < 500 then
+        return
+      end
+      looked = now
+      follow(ev.data.session_id or maki.session.current())
+    end,
+  })
+  maki.api.create_autocmd("TurnStart", {
+    callback = function(ev)
+      follow(ev.data.session_id)
+    end,
+  })
 end
 
 function M.setup(keys)
+  -- The cap of a local model must not stay with the next one
+  maki.api.create_autocmd("ModelChanged", {
+    callback = function(ev)
+      if (ev.data.previous_spec or ""):find("^local/") then
+        maki.async.spawn(function()
+          if ev.data.session_id == maki.session.current() then
+            maki.model.set({ context_window_override = false })
+          end
+        end)
+      end
+    end,
+  })
   if keys["local"] and M.FOUND["local"] then
     local_server(M.FOUND["local"])
   end

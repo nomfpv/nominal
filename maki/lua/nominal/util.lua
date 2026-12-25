@@ -93,6 +93,37 @@ function M.age(seconds)
   return math.floor(seconds / 3600) .. "h"
 end
 
+-- ---- Keys on macOS
+-- Its Option key is Alt, but most terminals let it type a character: Option+W is "∑". So a shortcut there is bound to both.
+-- Only characters that no Latin keyboard has as a key of its own, so nothing people type is lost. Two letters can't stay:
+-- L is "@" on German keyboards, and Option+Left arrives as Alt+B.
+M.MAC = maki.fn.executable("sw_vers") == 1
+local TYPES = { d = "∂", g = "©", r = "®", t = "†", v = "√", w = "∑", x = "≈" }
+local MOVED = { b = "d", l = "x" }
+
+-- A text with shortcuts as this computer has them: "Alt+W" is "⌥W" on a Mac
+function M.keys(text)
+  if not M.MAC then
+    return text
+  end
+  if text == "F1" then
+    return "fn F1" -- alone it changes the brightness
+  end
+  text = text:gsub("Alt%+S", "Ctrl+X Ctrl+S"):gsub("Alt%+(%u)", function(c)
+    return "⌥" .. (MOVED[c:lower()] or c):upper()
+  end)
+  return (text:gsub("Ctrl%+", "⌃"))
+end
+
+-- Binds Alt and a letter
+function M.alt(letter, run, desc)
+  letter = M.MAC and MOVED[letter] or letter
+  maki.keymap.set({ "n", "i" }, "<M-" .. letter .. ">", run, { desc = desc })
+  if M.MAC then
+    maki.keymap.set({ "n", "i" }, TYPES[letter], run, { desc = desc })
+  end
+end
+
 -- "working", "needs_input" or "idle"
 function M.status(session)
   for _, s in ipairs(maki.session.live() or {}) do

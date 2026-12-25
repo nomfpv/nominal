@@ -131,7 +131,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "doctor" => install::doctor(),
         "help" | "--help" | "-h" => {
             print!("{}", launch::banner());
-            println!("{HELP}");
+            println!("{}", if cfg!(target_os = "macos") { HELP.replace("Ctrl+", "⌃") } else { HELP.into() });
             Ok(0)
         }
         // Used by the plugins

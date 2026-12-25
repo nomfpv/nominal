@@ -23,7 +23,7 @@ local function install_command(winget, dnf, pacman, apt, brew)
     return "sudo dnf install " .. dnf
   elseif maki.fn.executable("pacman") == 1 then
     return "sudo pacman -S " .. pacman
-  elseif maki.fn.executable("sw_vers") == 1 then -- macOS
+  elseif util.MAC then
     return "brew install " .. brew
   end
   return "sudo apt install " .. apt

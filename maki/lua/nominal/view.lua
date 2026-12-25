@@ -202,17 +202,17 @@ end
 
 maki.api.register_command({
   name = "/view",
-  description = "Look at a file, image or folder: /view <path>, without a path the files of this chat (Alt+V)",
+  description = util.keys("Look at a file, image or folder: /view <path>, without a path the files of this chat (Alt+V)"),
   nargs = "*",
   handler = function(opts)
     view(util.trim(opts.args))
   end,
 })
-maki.keymap.set({ "n", "i" }, "<M-v>", function()
+util.alt("v", function()
   -- Not in the key handler itself: keys wait for that one
   maki.async.spawn(function()
     view("")
   end)
-end, { desc = "Files of this chat" })
+end, "Files of this chat")
 
 return { show = show }

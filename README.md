@@ -109,6 +109,8 @@ Windows `cargo xtask package` makes the installer.
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | running command to the background | `/effects` | light and movement, on or off |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | earlier chats | `/resume-claude` | go on with a chat of Claude Code |
 
+On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <kbd>⌥</kbd>+<kbd>D</kbd>. [All keys](INSTALL.md#inside-nominal)
+
 <details>
 <summary><b>commands outside of a chat</b></summary>
 <br>

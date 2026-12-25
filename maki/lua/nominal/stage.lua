@@ -313,7 +313,7 @@ local function draw(lines, cols, now, board)
     end
     for _, h in ipairs({ line.also or false, line.hint or false }) do
       if h and (h == line.hint or width > 96) then
-        ends[#ends + 1] = { "   " .. h[1], "foreground" }
+        ends[#ends + 1] = { "   " .. util.keys(h[1]), "foreground" }
         ends[#ends + 1] = { " " .. h[2], "dim" }
       end
     end

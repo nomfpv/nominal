@@ -249,7 +249,7 @@ local function open(session)
       local step = key and ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1 })[key]
       if key == "<Esc>" and only then
         only = false
-      elseif key == "<Esc>" or key == "q" or key == "<M-w>" then
+      elseif key == "<Esc>" or key == "q" or key == "<M-w>" or key == "∑" then
         return
       elseif step and list[at] then
         chosen, top, follow = list[math.clamp(at + step, 1, #list)].id, 0, true
@@ -295,11 +295,11 @@ end
 
 maki.api.register_command({
   name = "/workers",
-  description = "Look inside the workers: what each one does, its report, stop it (Alt+W)",
+  description = util.keys("Look inside the workers: what each one does, its report, stop it (Alt+W)"),
   handler = function()
     open()
   end,
 })
-maki.keymap.set({ "n", "i" }, "<M-w>", function()
+util.alt("w", function()
   maki.async.spawn(open)
-end, { desc = "Look inside the workers" })
+end, "Look inside the workers")

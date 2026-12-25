@@ -5,6 +5,9 @@
 - **A worker continued with `nominal agent run --resume` is back on the board** while it works, and `Alt+W` and `x` know it
   again. Before, the UI held on to its old end and let it go, so nothing moved. Its file is only read again when it changed,
   and one stopped with the answer stays stopped until a run with a newer start begins
+- On a Mac the shortcuts have its signs (`⌃L`, `⌥W`) and work without setting up the terminal, also on German keyboards. `Alt+B` is
+  `⌥D` there, `Alt+L` is `⌥X`, `Alt+S` is `⌃X ⌃S`: the old ones are taken by `⌥←`, `@` and `ß`. `⌃X ⌃U` and `⌃X ⌃E`
+  undo typing and open the message in your editor, as in the shell
 
 ## 2.2.0
 

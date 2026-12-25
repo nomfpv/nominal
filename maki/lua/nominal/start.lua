@@ -70,7 +70,8 @@ local function keys(cols)
   local known = wide and facts() or {}
   local left = (" "):rep(math.max((cols - (wide and 116 or WIDTH)) // 2, 0))
   for i, h in ipairs(HINTS) do
-    local line = { { left .. ("%-9s"):format(h[1]), "keybind_key" }, { ("%-8s"):format(h[2]), "bold" }, { ("%-46s"):format(h[3]), "dim" } }
+    local key = util.keys(h[1])
+    local line = { { left .. key .. (" "):rep(9 - maki.ui.display_width(key)), "keybind_key" }, { ("%-8s"):format(h[2]), "bold" }, { ("%-46s"):format(h[3]), "dim" } }
     if known[i] then
       line[4] = { ("%-8s"):format(known[i][1]), "dim" }
       line[5] = { util.short(known[i][2], 44), "foreground" }

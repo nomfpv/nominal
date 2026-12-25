@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- **`/handoff`**: when a limit of the model in use reaches 90%, a note above the input says how much is used, when it is
+  new, and which model `/handoff` goes on with (subscriptions first); after a failed turn with a used-up limit the note
+  offers the same. `/handoff [model]` switches the chat to that model — and continues a failed or stopped answer at once
+
 ## 2.1.1
 
 - **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the

@@ -92,7 +92,7 @@ function M.ask_git(done)
   end)
 end
 
--- ---- Limits: { { label, share (0..1), left = seconds until it starts again } }
+-- ---- Limits: { { label, share (0..1), left = seconds until it starts again, at = when it starts again } }
 
 function M.limits(model)
   local out = {}
@@ -103,11 +103,11 @@ function M.limits(model)
       if type(b) == "table" and tonumber(b.utilization) then
         local left = tonumber(b.resetsAt) and b.resetsAt - os.time() or nil
         local over = left and left <= 0
-        out[#out + 1] = { w[2], over and 0 or math.clamp(b.utilization, 0, 1), left = not over and left or nil, short = w[3] }
+        out[#out + 1] = { w[2], over and 0 or math.clamp(b.utilization, 0, 1), left = not over and left or nil, short = w[3], at = tonumber(b.resetsAt) }
       end
     end
   elseif model:find("^mistral%-") then
-    local b = require("nominal.budget").current()
+    local b = require("nominal.budget").of(model:match("^([^/]+)/") or "")
     if b then
       out[1] = { "Budget", math.clamp(b.percent / 100, 0, 1), note = ("%.2f of %.0f %s"):format(b.used, b.total, b.currency) }
     end

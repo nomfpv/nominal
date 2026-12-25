@@ -39,9 +39,11 @@ class Mock:
                     mock.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers),
                                           "body": body, "time": time.time()})
 
-            def send_json(self, status, value):
+            def send_json(self, status, value, extra=()):
                 data = json.dumps(value).encode()
                 self.send_response(status)
+                for k, v in extra:
+                    self.send_header(k, v)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -74,7 +76,9 @@ class Mock:
             def answer(self, body, r):
                 time.sleep(r["delay"])
                 if r["status"] != 200:
-                    return self.send_json(r["status"], {"error": {"message": r["error"] or "mock error"}})
+                    # maki retries a 429 itself; the tests want the error at once
+                    extra = [("x-should-retry", "false")] if r["status"] == 429 else []
+                    return self.send_json(r["status"], {"error": {"message": r["error"] or "mock error"}}, extra)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -114,7 +118,8 @@ class Mock:
             """The same reply in the format of Anthropic's Messages API."""
             time.sleep(r["delay"])
             if r["status"] != 200:
-                return self.send_json(r["status"], {"type": "error", "error": {"type": "x", "message": r["error"]}})
+                extra = [("x-should-retry", "false")] if r["status"] == 429 else []
+                return self.send_json(r["status"], {"type": "error", "error": {"type": "x", "message": r["error"] or "mock error"}}, extra)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()

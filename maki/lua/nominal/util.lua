@@ -102,8 +102,8 @@ function M.status(session)
   end
 end
 
--- What /model offers ("provider/*") and the first choice of it, from init.lua
-M.offered = { allowed = {}, default = nil }
+-- What /model offers ("provider/*") and the first choice of it, from init.lua. defaults: the provider of a pattern -> its default model
+M.offered = { allowed = {}, default = nil, defaults = {} }
 
 -- The model maki starts with: the one from -m, else the one chosen last if it is offered, else the first choice
 local function start_model()

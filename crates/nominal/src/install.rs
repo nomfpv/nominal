@@ -118,6 +118,7 @@ const CONFIG: &[(&str, &str)] = files![
     "lua/nominal/project.lua",
     "lua/nominal/stage.lua",
     "lua/nominal/honest.lua",
+    "lua/nominal/handoff.lua",
     "lua/nominal/util.lua",
 ];
 const MARK: &str = "nominal: replaced by every install";

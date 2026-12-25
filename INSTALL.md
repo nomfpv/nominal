@@ -120,6 +120,9 @@ That means:
 - They run commands without asking, like everything in nominal.
 - Plan mode is passed on: they then only read.
 - `/usage` shows how much of the Claude limits is used, as of the last answer. Antigravity doesn't tell.
+- When a limit of the model in use reaches 90%, a note above the input says so, when it is new, and that `/handoff`
+  goes on with another model. When a turn fails because the limit is used up, the note says that too. nominal never
+  switches by itself: `/handoff` does it, and only you run that.
 
 With an Anthropic API key (`claude`), Claude runs with nominal's own tools instead. `nominal claude` starts Claude Code itself.
 
@@ -165,6 +168,7 @@ has the action "API keys".
 |---|---|
 | `F1`, `/menu` | menu with everything, type to search |
 | `Ctrl+L`, `/model` | choose the model |
+| `/handoff [model]` | go on with another model, e.g. when a limit of the one in use is used up (`/handoff gemini` picks one by name); after a failed answer it continues it at once |
 | `Alt+T`, `/thinking`, `/effort` | how long it thinks |
 | `Tab` | switch between planning and building |
 | `Esc Esc` | stop the answer; when idle: go back to an earlier message |

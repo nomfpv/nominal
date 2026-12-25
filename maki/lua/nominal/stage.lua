@@ -12,7 +12,7 @@ local C = motion.COLORS
 local MAX = 6 -- lines
 local FAST, SLOW = 40, 250 -- ms between frames: while something runs, and with only calm lines
 local SHOW = 350 -- a tool that is done sooner is not named: the word would only flicker
-local STAY = { done = 1400, failed = 5000, stopped = 2600, told = 2600 } -- how long an ended line stays
+local STAY = { done = 1400, failed = 5000, stopped = 2600, told = 2600, limit = 15000 } -- how long an ended line stays
 local BLUE, YELLOW = C.accent, "#e8cfa0"
 
 -- The word for it, its colour, and whether light runs through the word
@@ -36,6 +36,7 @@ local STATES = {
   failed = { "Failed", C.red, ended = true },
   stopped = { "Stopped", C.red, ended = true },
   told = { "Now", C.green, ended = true },
+  limit = { "Limit", YELLOW, ended = true },
 }
 local LINGER = 9000 -- ms the board stays after the last worker has ended
 
@@ -432,11 +433,11 @@ function M.height(session)
   return win and owner == session and height or 0
 end
 
--- Something that has just happened, for a moment
-function M.tell(session, key, text)
+-- Something that has just happened, for a moment. state: one of STATES, "told" by default
+function M.tell(session, key, text, state)
   local s = strip(session)
   s.lines[key] = nil
-  s.notes[#s.notes + 1] = { key = key, state = "told", text = text }
+  s.notes[#s.notes + 1] = { key = key, state = state or "told", text = text }
   wake()
 end
 

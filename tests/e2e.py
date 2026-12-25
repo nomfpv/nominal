@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pyte
 
-from mock import Mock, reply  # noqa: E402
+from mock import BUDGET, Mock, reply  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
@@ -1880,6 +1880,10 @@ if agy and args == ["models"]:
 resume = option("--conversation" if agy else "--resume")
 session = resume or "%s-%d" % ("agy" if agy else "cla", os.getpid())
 stays, inbox, count = "--input-format" in args, queue.Queue(), 0
+try:  # one reset time for the whole test folder, so every chat of it sees the same period
+    RESET = int(open(os.path.join(here, "reset.txt"), encoding="utf-8").read())
+except Exception:
+    RESET = int(time.time()) + 3900  # this process alone: the limit is "new in 1h 05m"
 def text(t):
     if agy: out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 3, "state": "ACTIVE", "step_type": "agent_response", "text_delta": t}})
     else: out({"type": "stream_event", "session_id": session, "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}})
@@ -1974,7 +1978,12 @@ def answer(prompt):
     says = "%s answers call %d" % ("Gemini" if agy else "Claude", sum(1 for _ in open(os.path.join(here, "calls.jsonl"), encoding="utf-8")))
     if "[/goal] The user" in prompt: says += ". What colour?"
     if "colour is red" in last: says += "\n\n```goal\nBuild a red thing\n```"
-    if "[/goal, round 2]" in prompt: says += "\n\nGOAL DONE: it is red"
+    if "redgoal" in last: says += "\n\n```goal\nBuild it redgoal\n```"
+    if "[/goal, round 2]" in prompt:
+        if "redgoal" in prompt:  # a goal whose round fails with a used-up limit
+            out({"type": "result", "session_id": session, "is_error": True, "result": "You've hit your 5-hour limit · resets 7:30pm"})
+            os._exit(1)
+        says += "\n\nGOAL DONE: it is red"
     text(says[:6]); text(says[6:])
     if agy:
         out({"conversation_id": session, "event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "agent_response", "usage": {"input_tokens": 10, "output_tokens": 5}}})
@@ -1983,7 +1992,8 @@ def answer(prompt):
         for _ in range(2):  # one for every block, each with the same early count
             out({"type": "assistant", "session_id": session, "message": {"id": "msg_1", "content": [{"type": "text", "text": says}], "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 5}}})
         out({"type": "stream_event", "session_id": session, "event": {"type": "message_delta", "delta": {}, "usage": {"input_tokens": 2, "cache_read_input_tokens": 60000, "output_tokens": 7000}}})
-        out({"type": "rate_limit_event", "session_id": session, "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.37, "resetsAt": 1900000000}, "seven_day": {"utilization": 0.12, "resetsAt": 1900000000}}}})
+        u = 1.0 if "maxed" in last else 0.91 if "nearly" in last else 0.37
+        out({"type": "rate_limit_event", "session_id": session, "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": u, "resetsAt": RESET}, "seven_day": {"utilization": 0.12, "resetsAt": RESET}}}})
         out({"type": "result", "session_id": session, "is_error": False, "result": says})
 if stays:
     with open(os.path.join(here, "starts.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps({"pid": os.getpid(), "args": args}) + "\n")
@@ -2120,6 +2130,242 @@ def subscriptions(check):
         check(not problems, "no warnings", "\n".join(problems)[:900])
         bridge = [p for p in (box.home / ".nominal" / "bridge").iterdir() if p.name.startswith("claude-")]
         check(len(bridge) == 1, "one chat is noted for Claude", bridge)
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+def chat_turns(box):
+    return [c for c in cli_calls(box) if "bypassPermissions" in c["args"] or "auto" in c["args"]]
+
+
+@test
+def handoff(check):
+    """A limit at 90% is told once, a failed turn with a used-up limit offers /handoff, and /handoff goes on with the
+    other model, which gets the conversation and the instruction to continue"""
+    box = Box(OWN_FILES)
+    box.program("claude", FAKE_CLI)
+    box.program("agy", FAKE_CLI)
+    (box.bin / "reset.txt").write_text(str(int(time.time()) + 3900), "utf-8")  # one reset time for the whole box
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        check(m.ready(), "starts", m.screen())
+
+        def turn(text, expect):
+            n = len(chat_turns(box))
+            m.send(text)
+            check(m.wait(lambda: len(chat_turns(box)) > n, 20), "sent: " + text, m.screen())
+            check(m.wait(expect, 15), "answer to: " + text, m.screen())
+            time.sleep(1)
+            return chat_turns(box)[-1]
+
+        turn("first hello", "Claude answers")
+        turn("nearly there", "Claude answers")  # the fake claude reports 91% of the 5 hours
+        check(m.wait(lambda: "91% of the 5 hours used" in m.screen() and "new in 1h 0" in m.screen()
+                     and "/handoff goes on with Gemini 4 Neon" in m.screen()),
+              "the note at 90% says what is used, when it is new, and where to go on", m.screen())
+        time.sleep(5)
+        check("91% of the 5 hours used" in m.screen(), "long enough to be read", m.screen())
+        check(m.gone("91% of the 5 hours used", 15), "and then it goes", m.screen())
+        turn("nearly again", "Claude answers")
+        check(not m.wait("91% of the 5 hours used", 6), "and it comes once, not again with the next turn", m.screen())
+
+        m.send("/new")
+        check(m.wait(LOGO, 10), "a new chat", m.screen())
+        n = len(chat_turns(box))
+        m.send("nearly in the new chat")
+        check(m.wait(lambda: len(chat_turns(box)) > n and "Claude answers" in m.screen(), 20), "the new chat answers", m.screen())
+        check(not m.wait("91% of the 5 hours used", 6), "no second warning in a new chat: once per provider, limit and period", m.screen())
+
+        turn("maxed out", "Claude answers")  # the fake claude reports 100%
+        n = len(chat_turns(box))
+        m.send("breaks")  # the turn fails, the limit is used up
+        check(m.wait("limit reached", 15), "the error is shown", m.screen())
+        check(m.wait(lambda: "limit is used up" in m.screen() and "new in 1h 0" in m.screen()
+                     and "/handoff goes on with Gemini 4 Neon" in m.screen()),
+              "the offer says the limit is used up and where to go on", m.screen())
+        m.send("/handoff")
+        check(m.wait(lambda: len(chat_turns(box)) > n and chat_turns(box)[-1]["agy"], 20),
+              "/handoff goes on with the other model at once", m.screen())
+        c = chat_turns(box)[-1]
+        check("Continue exactly where you stopped" in c["prompt"], "the new model is told to continue the failed answer", c["prompt"][-400:])
+        check("nearly in the new chat" in c["prompt"], "and gets the conversation so far", c["prompt"][:400])
+        check(m.wait("Gemini answers", 15), "it answers", m.screen())
+        problems = [p for p in m.problems() if "limit reached" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def handoff_finished(check):
+    """After a finished turn /handoff only switches the model; with an argument it picks the one whose spec has the
+    text; a text that fits none says so"""
+    box = Box(OWN_FILES)
+    box.program("claude", FAKE_CLI)
+    box.program("agy", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        check(m.ready(), "starts", m.screen())
+        n = len(chat_turns(box))
+        m.send("all fine here")
+        check(m.wait(lambda: len(chat_turns(box)) > n and "Claude answers" in m.screen(), 20), "a normal turn", m.screen())
+        time.sleep(1)
+        n = len(chat_turns(box))
+        m.send("/handoff")
+        check(m.wait("Goes on with Gemini 4 Neon", 8), "/handoff says to which model it goes on", m.screen())
+        time.sleep(4)
+        check(len(chat_turns(box)) == n, "after a finished turn it only switches, no new turn starts", chat_turns(box)[-1]["prompt"][:200])
+        m.send("/handoff sonnet")
+        check(m.wait("Goes on with Sonnet 5.", 8), "/handoff sonnet: a model of /model that is not a default", m.screen())
+        m.send("/handoff opus")
+        check(m.wait("Goes on with Opus 5.6", 8), "/handoff opus: the default of the provider in use, named by text", m.screen())
+        m.send("/handoff zzz")
+        check(m.wait('No model with "zzz"', 5), "a text that fits none says so", m.screen())
+        time.sleep(2)
+        check(len(chat_turns(box)) == n, "named switches only switch too, no turn starts", m.screen())
+
+        # Esc Esc ends the answer without a finished reason: /handoff still goes on with it
+        m.send("maxed out")
+        check(m.wait(lambda: "Claude answers" in m.screen(), 20), "the turn with the maxed limit works", m.screen())
+        m.send("slowly")
+        check(m.wait("part5", 20), "the answer streams", m.screen())
+        m.esc_esc()
+        check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 10), "the answer is stopped", m.screen())
+        time.sleep(1)
+        n = len(chat_turns(box))
+        m.send("/handoff")
+        check(m.wait(lambda: len(chat_turns(box)) > n and chat_turns(box)[-1]["agy"]
+                     and "Continue exactly where you stopped" in chat_turns(box)[-1]["prompt"], 20),
+              "after Esc Esc /handoff goes on with the other model and continues at once", m.screen())
+        problems = [p for p in m.problems() if "execution" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def handoff_no_other(check):
+    """With no other model the offer names no /handoff, and /handoff says so; the Mistral budget works the same"""
+    box = Box()
+    box.program("claude", FAKE_CLI)  # no agy: the subscription is the only provider
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        check(m.ready(), "starts with the subscription alone", m.screen())
+        n = len(chat_turns(box))
+        m.send("maxed out")
+        check(m.wait(lambda: len(chat_turns(box)) > n and "Claude answers" in m.screen(), 20), "the turn works", m.screen())
+        m.send("breaks")
+        check(m.wait("limit reached", 15), "the turn fails", m.screen())
+        check(m.wait("limit is used up", 10), "the note says the limit is used up", m.screen())
+        check(not m.wait("goes on with", 3), "and names no /handoff: there is no other model", m.screen())
+        m.send("/handoff")
+        check(m.wait("No other model to go on with", 5), "/handoff says there is none", m.screen())
+        problems = [p for p in m.problems() if "limit reached" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+    box = Box()
+    try:
+        BUDGET["vibe_budget"]["usage_percentage"] = 100.0
+
+        def script(body):
+            if "broke" in last_user(body):
+                return reply(status=400, error="the budget limit is reached")
+            return reply("Vibe answers.")
+
+        v = check.maki(script, box=box, keys=("vibe",))
+        v.ready()
+        v.send("hello")
+        check(v.wait("Vibe answers."), "the turn works", v.screen())
+        time.sleep(1)  # the budget is asked after the answer
+        v.send("broke now")
+        check(v.wait("budget limit is reached", 10), "the error is shown", v.screen())
+        check(v.wait("budget limit is used up", 10) and not v.wait("goes on with", 3),
+              "the offer for the used-up budget names no /handoff: no other model", v.screen())
+        v.send("/handoff")
+        check(v.wait("No other model to go on with", 5), "/handoff says so for the budget too", v.screen())
+        problems = [p for p in v.problems() if "budget limit is reached" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        BUDGET["vibe_budget"]["usage_percentage"] = 23.4
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+    box = Box()
+    try:
+        def script(body):
+            text = last_user(body)
+            if "ratelimit" in text:
+                return reply(status=429, error="rate limit exceeded, slow down")
+            if "contextnow" in text:
+                return reply(status=400, error="context limit exceeded: too many tokens")
+            if "budgetexhausted" in text:
+                return reply(status=400, error="your budget is exhausted")
+            return reply("Vibe answers.")
+
+        v = check.maki(script, box=box, keys=("vibe",))
+        v.ready()
+        v.send("ratelimit please")
+        check(v.wait("rate limit exceeded", 20), "the 429 error is shown", v.screen())
+        check(not v.wait("used up", 4), "a rate limit is not a used-up limit: no offer", v.screen())
+        v.send("contextnow please")
+        check(v.wait("context limit exceeded", 10), "the context error is shown", v.screen())
+        check(not v.wait("used up", 4), "a context or token limit gives no offer", v.screen())
+        v.send("budgetexhausted please")
+        check(v.wait("budget is exhausted", 10), "the budget error is shown", v.screen())
+        check(v.wait("the limit is used up", 10), "a budget error by its text gives the offer", v.screen())
+        after = v.screen().split("the limit is used up", 1)[1][:120] if "the limit is used up" in v.screen() else "x"
+        check("new in" not in after and "of the budget" not in after, "and names no limit with its numbers", v.screen())
+        problems = [p for p in v.problems() if "exceeded" not in p and "exhausted" not in p and "prompt overflowed" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def handoff_goal(check):
+    """A running /goal whose turn fails with a used-up limit: /handoff starts exactly one turn with the new model,
+    and the goal goes on with it"""
+    box = Box(OWN_FILES)
+    box.program("claude", FAKE_CLI)
+    box.program("agy", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True, env={"NOMINAL_TEST_RETRY": "2"})
+        check(m.ready(), "starts", m.screen())
+        m.send("/goal make it red")
+        check(m.wait("What colour?", 20), "the goal asks what is wanted", m.screen())
+        m.send("redgoal")  # the fake claude's round 2 then fails: "You've hit your 5-hour limit"
+        check(m.wait("You've hit your 5-hour limit", 25), "the goal's round fails with the used-up limit", m.screen())
+        check(m.wait(lambda: "limit is used up" in m.screen() and "/handoff goes on with Gemini 4 Neon" in m.screen()),
+              "the offer says the limit is used up and where to go on", m.screen())
+        n = len(chat_turns(box))
+        m.send("/handoff")
+        check(m.wait(lambda: len(chat_turns(box)) > n and chat_turns(box)[-1]["agy"], 20),
+              "/handoff goes on with the other model", m.screen())
+        check("Continue exactly where you stopped" in chat_turns(box)[-1]["prompt"],
+              "the failed turn is continued at once", chat_turns(box)[-1]["prompt"][-300:])
+        check(m.wait("Gemini answers", 15), "it answers", m.screen())
+        time.sleep(3)  # longer than the goal's retry of 2 s
+        after = chat_turns(box)[n:]
+        check(sum(1 for t in after if "Continue exactly where you stopped" in t["prompt"]) == 1,
+              "exactly one turn continues with the new model", [t["prompt"][-120:] for t in after])
+        check(all(t["agy"] for t in after), "no turn goes back to the old model", [t["prompt"][-120:] for t in after])
+        check(any("[/goal, round" in t["prompt"] for t in after), "the goal goes on with the new model",
+              [t["prompt"][:80] for t in after][:5])
+        problems = [p for p in m.problems() if "5-hour limit" not in p and "no answer" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
     finally:
         for maki in check.makis:
             maki.term.kill()

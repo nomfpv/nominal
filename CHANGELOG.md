@@ -1,5 +1,11 @@
 # What's new
 
+## 2.2.1
+
+- **A worker continued with `nominal agent run --resume` is back on the board** while it works, and `Alt+W` and `x` know it
+  again. Before, the UI held on to its old end and let it go, so nothing moved. Its file is only read again when it changed,
+  and one stopped with the answer stays stopped until a run with a newer start begins
+
 ## 2.2.0
 
 - **Packages for every system**: a Windows installer (`nominal-install-windows-x86_64.exe`, removed again under the installed apps),

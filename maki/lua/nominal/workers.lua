@@ -106,11 +106,25 @@ local function read_agents(session, c, now)
     end
   end
   for id, w in pairs(c.by) do
-    if w.source == "agent" and not w.ended then
-      local a = util.read_json(maki.fs.joinpath(M.DIR, id .. ".json"))
+    if w.source == "agent" then
+      local f = maki.fs.joinpath(M.DIR, id .. ".json")
+      -- Also one that has ended, but only when its file has changed since: --resume runs it again under the same id
+      local meta = maki.fs.metadata(f)
+      local a = meta and (not meta.mtime or not w.ended or w.stamp ~= meta.mtime or w.bytes ~= meta.size) and util.read_json(f) or nil
+      if a and w.cut and (tonumber(a.started) or 0) < w.cut then
+        a = nil -- the run it belonged to was stopped with the answer; only one with a newer started comes back
+      end
       if a then
+        w.stamp, w.bytes = meta.mtime, meta.size
+        local ended = w.ended
         agent(w, a, now)
-      elseif not w.asked then -- only its mark is left
+        if w.state == "running" then
+          w.cut = nil
+          if ended then
+            require("nominal.stage").wake() -- the board may have ended while it was away
+          end
+        end
+      elseif not meta and not w.asked and not w.ended then -- only its mark is left
         w.state, w.ended = "stopped", w.at
       end
     end
@@ -262,7 +276,7 @@ end
 function M.cut(session, id)
   local w = chat(session).by[id]
   if w and not w.ended then
-    w.state, w.ended = "stopped", motion.clock()
+    w.state, w.ended, w.cut = "stopped", motion.clock(), motion.clock()
   end
 end
 

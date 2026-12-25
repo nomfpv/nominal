@@ -28,6 +28,7 @@ local STATES = {
   shortening = { "Summarizing", C.teal, sweep = true },
   background = { "In the background", BLUE },
   waiting = { "Waiting", YELLOW },
+  queued = { "Queued", YELLOW },
   tasks = { "Now", BLUE },
   goal = { "Goal", BLUE },
   paused = { "Goal paused", YELLOW },
@@ -45,6 +46,9 @@ local M = {}
 local still = not shader.on()
 local win, buf, owner, height
 local clicks = {} -- line of the board -> which worker
+local clickable_key -- the rows maki lights up under the mouse, as last told
+local behind_rows = {} -- row of the window -> id of a command in the background, a click shows its output
+local stop_cols = {} -- row of the window -> first column of its ✕, a click there stops the command
 local shrink_at
 local ticking = false
 local strips = {} -- session -> { lines, slow }
@@ -131,30 +135,23 @@ local function collect(session, s, now)
   end
   for _, b in ipairs(meter.behind(session)) do
     local shown = BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
-    _ = not shown and add({ key = b.id, state = "background", text = b.name, at = b.at, hint = not b.inside and { "Ctrl+X", "tasks" } or nil })
+    _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside })
   end
   if turn and (turn.steer or 0) > 0 then
     add({
       key = "steer",
-      state = "waiting",
+      rank = 4,
+      state = "queued",
       text = (turn.steer == 1 and "your message goes" or turn.steer .. " messages go") .. " along with the next step",
       hint = next(turn.running) and { "Alt+S", "now" } or nil,
     })
   end
-  if (s.queue or 0) > 0 and turn then
-    add({
-      key = "queue",
-      state = "waiting",
-      text = (s.queue == 1 and "your message" or s.queue .. " messages")
-        .. (turn.subscription == "antigravity" and ", until the answer is done" or s.queue == 1 and " goes along with the next step" or " go along with the next step"),
-      hint = (turn.subscription == "antigravity" or next(turn.running)) and { "Alt+S", "now" } or nil,
-    })
-  end
+  -- Messages in maki's queue stand right above the input, with their text ("Queued › ...")
   for _, n in ipairs(s.notes) do
     add(n)
   end
   s.notes = {}
-  -- What the answer does stands last, right above the input
+  -- What the answer does: below the plan, goal and the like, above the commands in the background and the queue
   if turn then
     local stopping = commands.stopping(session)
     local state, text, hint = doing(session, turn, now)
@@ -162,6 +159,7 @@ local function collect(session, s, now)
     local n = #turn.steps
     add({
       key = "turn",
+      rank = 2,
       state = stopping and "stopping" or state,
       text = stopping and "your message is sent then" or text,
       at = turn.at,
@@ -187,7 +185,8 @@ local function follow(session, s, now)
     elseif line.state ~= new.state then
       line.changed = now
     end
-    line.state, line.text, line.at, line.info, line.hint = new.state, new.text, new.at, new.info, new.hint
+    line.key, line.state, line.text, line.at, line.info, line.hint, line.stop = new.key, new.state, new.text, new.at, new.info, new.hint, new.stop
+    line.rank = new.rank or 1
     line.steps, line.tokens, line.also = new.steps, new.tokens, new.also
     line.took = nil
   end
@@ -199,7 +198,7 @@ local function follow(session, s, now)
       if result == "soon" then -- it may be on its way to the background
         present[key] = true
       elseif result then
-        line.changed, line.hint, line.also = now, nil, nil
+        line.changed, line.hint, line.also, line.stop = now, nil, nil, nil
         line.state = result.state
         line.took = result.s
       else
@@ -213,7 +212,11 @@ local function follow(session, s, now)
   for _, line in pairs(s.lines) do
     lines[#lines + 1] = line
   end
+  -- Plan, goal and the like, then what the answer does, the commands in the background, and what waits to be sent
   table.sort(lines, function(a, b)
+    if (a.rank or 1) ~= (b.rank or 1) then
+      return (a.rank or 1) < (b.rank or 1)
+    end
     return a.nr < b.nr
   end)
   return lines
@@ -278,6 +281,7 @@ local function margins(cols)
 end
 
 local function draw(lines, cols, now, board)
+  behind_rows, stop_cols = {}, {}
   local out = { "" }
   table.move(board, 1, #board, 2, out)
   local left, right = margins(cols)
@@ -300,6 +304,9 @@ local function draw(lines, cols, now, board)
     end
     put(line.info, 0, "dim")
     put(time, 3, line.key == "turn" and "foreground" or "dim")
+    if line.stop then
+      ends[#ends + 1] = { "  ✕", "tool_error" }
+    end
     if width > 70 then
       put(line.steps, 0, "dim")
       put(line.tokens, 0, "dim")
@@ -323,6 +330,12 @@ local function draw(lines, cols, now, board)
     spans[#spans + 1] = { "  " .. text .. (" "):rep(room - maki.ui.display_width(text)), state.ended and "dim" or "foreground" }
     table.move(ends, 1, #ends, #spans + 1, spans)
     out[#out + 1] = spans
+    if line.state == "background" then
+      behind_rows[#out] = line.key
+      if line.stop then
+        stop_cols[#out] = left + width - 1 -- the ✕ ends the line
+      end
+    end
   end
   local last = { { pad } }
   local light = beam(width, now, works)
@@ -337,7 +350,7 @@ local function close()
   if win then
     win:close()
   end
-  win, owner, height, shrink_at = nil, nil, nil, nil
+  win, owner, height, shrink_at, clickable_key = nil, nil, nil, nil, nil
 end
 
 -- Grows at once but shrinks late: the chat above must not jump with every short command
@@ -355,7 +368,15 @@ local function place(session, rows, now)
           return
         end
         local id, icon
-        if ev.type == "click" and clicks[ev.row - 1] then
+        if ev.type == "click" and behind_rows[ev.row] and stop_cols[ev.row] and ev.col >= stop_cols[ev.row] - 2 then
+          -- Right here, not in a task of its own: only a click of the user may stop it
+          require("nominal.live").stop(session, behind_rows[ev.row])
+        elseif ev.type == "click" and behind_rows[ev.row] then
+          local key = behind_rows[ev.row]
+          maki.async.spawn(function()
+            require("nominal.live").show(session, key)
+          end)
+        elseif ev.type == "click" and clicks[ev.row - 1] then
           id, icon = clicks[ev.row - 1](ev.col)
         end
         if id and icon then
@@ -411,6 +432,19 @@ local function wake()
         place(session, math.min(#lines, MAX) + 2 + #board, now)
         clicks = who
         buf:set_lines(draw(lines, size.cols - side, now, board))
+        local rows = {}
+        for row in pairs(who) do
+          rows[#rows + 1] = row + 1
+        end
+        for row in pairs(behind_rows) do
+          rows[#rows + 1] = row
+        end
+        table.sort(rows)
+        local key = table.concat(rows, ",")
+        if key ~= clickable_key then
+          clickable_key = key
+          win:set_config({ clickable = rows })
+        end
         local fast = shrink_at ~= nil or n.works > 0 and not shader.gpu()
         for _, l in ipairs(lines) do
           local st = STATES[l.state]

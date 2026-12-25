@@ -21,6 +21,7 @@ local PAD = "   "
 local MODES = { "calm", "all", "off" }
 local mode = "calm"
 local win, buf, owner, width, rows
+local clickable_key -- the rows maki lights up under the mouse, as last told
 local ticking = false
 local chats = {} -- session -> what is known about it
 
@@ -506,7 +507,7 @@ local function close()
   if win then
     win:close()
   end
-  win, owner = nil, nil
+  win, owner, clickable_key = nil, nil, nil
 end
 
 -- Opens, sizes or closes the column. Returns the chat it shows.
@@ -564,6 +565,17 @@ function wake()
         local now = motion.clock()
         local moving = settle(c, now)
         buf:set_lines((mode == "calm" and calm or details)(c, now))
+        -- What a click does something on lights up under the mouse
+        local rows = {}
+        for row in pairs(c.clicks or {}) do
+          rows[#rows + 1] = row
+        end
+        table.sort(rows)
+        local key = table.concat(rows, ",")
+        if key ~= clickable_key then
+          clickable_key = key
+          win:set_config({ clickable = rows })
+        end
         if not moving then
           break
         end

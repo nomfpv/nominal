@@ -258,7 +258,7 @@ pub fn environment(servers: &[Server]) -> Vec<(&'static str, String)> {
 }
 
 /// `nominal _local [<model>]`: NOMINAL_LOCAL as it is now, for the plugin. A model that is not loaded gets loaded first, by the
-/// smallest of chats. Not by maki itself: it gives up after 30 s of silence, and LM Studio stops loading when nobody waits.
+/// smallest of chats. Not with maki.net.request: that gives up after 30 s of silence, and LM Studio stops loading when nobody waits.
 pub fn print(args: &[String]) -> Result<u8> {
     let mut servers = find();
     if let Some(model) = args.first()

@@ -36,9 +36,12 @@ util.offered = { allowed = allowed, default = default }
 
 local compact = (tonumber(env("NOMINAL_COMPACT_K")) or 400) * 1000
 local BUFFER = math.min(40000, compact // 5) -- tokens kept free for writing the summary
+local provider = { default_model = default, allowed_models = allowed }
 -- The same as a share of the window: 40000 tokens would take half of a small one, which is the most maki allows
 if keys["local"] or keys.ollama then
   BUFFER = math.max(BUFFER * 100 // compact, 1) .. "%"
+  -- A model on this computer can read a long prompt for minutes before its first word, and maki would give up after 2
+  provider.low_speed_timeout_secs, provider.stream_timeout_secs = 900, 900
 end
 
 maki.setup({
@@ -60,7 +63,7 @@ maki.setup({
     max_output_bytes = 32 * 1024,
     max_output_lines = 1200,
   },
-  provider = { default_model = default, allowed_models = allowed },
+  provider = provider,
   plugins = {
     bash = { background_on_timeout = true }, -- long commands go on in the background instead of being killed
     task = { allow_model = true, max_concurrent = 100000 }, -- subagents on any model from /model

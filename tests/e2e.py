@@ -258,13 +258,14 @@ class Maki:
         time.sleep(0.6)  # keys bound after the start
         return ok
 
-    def click(self, text, dx=1, pause=0.4, start=0):
+    def click(self, text, dx=1, pause=0.4, start=0, ctrl=False):
         """Clicks the last place on the screen where the text stands. Returns whether there is one."""
+        button = 16 if ctrl else 0
         for y, line in reversed(list(enumerate(self.term.lines()))):
             if text in line[start:]:
                 at = "%d;%d" % (line.index(text, start) + 1 + dx, y + 1)
-                self.key(ESC + "[<0;%sM" % at, 0.05)
-                self.key(ESC + "[<0;%sm" % at, pause)
+                self.key(ESC + "[<%d;%sM" % (button, at), 0.05)
+                self.key(ESC + "[<%d;%sm" % (button, at), pause)
                 return True
         return False
 
@@ -422,7 +423,7 @@ def main():
                 passed, failed = passed + ok, failed + (not ok)
                 print("%s %s: %s" % ("PASS" if ok else "FAIL", name, what))
                 if detail:
-                    print("     " + detail[-1500:].replace("\n", "\n     "))
+                    print("     " + detail[-int(os.environ.get("E2E_DETAIL", "1500")):].replace("\n", "\n     "))
             print("     (%s took %.1f s)" % (name, seconds), flush=True)
     print("\n%d passed, %d failed, %.0f s" % (passed, failed, time.time() - start))
     sys.exit(1 if failed or not passed else 0)
@@ -656,11 +657,11 @@ def clicks(check):
     try:
         rows = "\n\n".join("paragraph %d" % i for i in range(60))
         rules = {
-            "where": reply("Look at src/shop.py:42 and the chart plot.png now.\n\n```python\nprint(1)\nprint(2)\n```"),
+            "where": reply("Look at src/shop.py:42 and the chart ![the chart](plot.png) now. Then run.sh and the folder src/ too.\n\n```python\nprint(1)\nprint(2)\n```"),
             "change": [("edit", {"path": "src/shop.py", "old_string": "line 7\n", "new_string": "line seven\n"})],
             "long": reply(rows),
         }
-        box = Box({"work/src/shop.py": "".join("line %d\n" % i for i in range(1, 90))})
+        box = Box({"work/src/shop.py": "".join("line %d\n" % i for i in range(1, 90)), "work/run.sh": "echo the script\n"})
         (box.work / "plot.png").write_bytes(red_picture(60, 40))
         program = box.program("fake-nominal", FAKE_NOMINAL)
         calls = lambda: "".join(p.read_text() for p in box.bin.glob("calls.txt"))
@@ -669,10 +670,18 @@ def clicks(check):
         m.send("where is it")
         red = lambda: any(c.bg == "ff0000" or c.fg == "ff0000" for y in range(ROWS) for c in m.term.screen.buffer[y].values())
         check(m.wait(red) and m.wait("copy"), "the picture is drawn below the answer", m.screen())
-        check(m.click("src/shop.py:42", 3) and m.wait("42  line 42"), "a click on a path opens the file at its line", m.screen())
+        m.click("src/shop.py:42", 3)
+        check(m.wait("line 42") and "\u2715" in m.screen() and "_open" not in calls(), "a click on a file shows it here, with a \u2715", m.screen())
         m.key(ESC, 0.5)
-        m.click("plot.png", 2)
-        check(m.wait(lambda: "_open" in calls() and "plot.png" in calls()), "a click on a picture opens it on the desktop", calls())
+        m.click("src/shop.py:42", 3, ctrl=True)
+        check(m.wait(lambda: "_open --no-programs" in calls() and "shop.py" in calls()), "Ctrl+click opens it on the desktop", calls())
+        m.click("run.sh", 2, ctrl=True)
+        check(m.wait("echo the script"), "a script is shown here instead, also with Ctrl", m.screen())
+        m.key(ESC, 0.5)
+        m.click("src/ too", 1, ctrl=True)
+        check(m.wait(lambda: re.search(r"_open --no-programs \S*src/?\n", calls())), "Ctrl+click on a folder opens it on the desktop", calls())
+        m.click("plot.png", 2, ctrl=True)
+        check(m.wait(lambda: "_open" in calls() and "plot.png" in calls()), "Ctrl+click on a picture opens it on the desktop", calls())
         m.click("copy ")
         check(m.wait("Copied 2 lines"), "a click copies the code", m.screen())
         m.send("change it")
@@ -898,7 +907,12 @@ def strip(check):
             return reply(chunks=["w "] * 12, chunk_delay=0.5)
         return reply(tools=bash("sleep 6; echo finished")) if "slowcmd" in last_user(body) else reply("fine")
 
-    m = check.maki(script)
+    global COLS
+    old, COLS = COLS, 200  # room for the line beside the live output of the command
+    try:
+        m = check.maki(script)
+    finally:
+        COLS = old
     m.ready()
     line = lambda state, text: m.wait(lambda: re.search(r"%s +%s" % (state, text), m.screen()), 12)
     check("Working" not in m.screen(), "no line while nothing goes on", m.screen())
@@ -907,7 +921,12 @@ def strip(check):
     m.key("\x02", 0.1)
     check(line("In the background", r"sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
     m.send("next one")
-    check(line("Waiting", "your message goes along with the next step"), "a waiting message", m.screen())
+    check(line("Queued", "\u203a next one"), "a waiting message stands right above the input", m.screen())
+    rows = m.term.lines()
+    at = lambda text: max((i for i, l in enumerate(rows) if text in l), default=-1)  # the last: the input is at the bottom
+    q = at("Queued")
+    check(-1 < at("In the background") < q and "\u2500\u2500\u2500" in rows[q + 1] and "\u2500\u2500\u2500" not in rows[q - 1],
+          "below the command in the background, right on the line over the input", "\n".join(rows))
     check(line("Done", "sleep 6; echo finished"), "the command is done", m.screen())
     check(m.wait(lambda: "Working" not in m.screen() and "Done  " not in m.screen(), 25), "the lines go when all is done", m.screen())
     m.key("\t", 0.1)
@@ -1194,6 +1213,69 @@ def move_commands(check):
 
 
 @test
+def background_batch(check):
+    """A batch with one command in the background: once that one ends, nothing on screen says it still works"""
+    calls = [{"tool": "bash", "command": "sleep 4; echo bg-finished", "background": True},
+             {"tool": "bash", "command": "sleep 2; echo fg-finished"}]
+
+    def script(body):
+        text = json.dumps(body["messages"][-1])
+        if "finished:" in text:
+            return reply("noted the background")
+        if body["messages"][-1]["role"] == "tool":
+            return reply("OK")
+        return reply(tools=[("batch", {"tool_calls": calls})])
+
+    m = check.maki(script)
+    m.ready()
+    m.send("go")
+    check(m.wait("noted the background", 20), "the background command reports back", m.screen())
+    time.sleep(1.5)
+    check("working" not in m.screen(), "and is not shown as working any more", m.screen())
+
+
+def claude_code_chat(work):
+    """A chat of Claude Code as it lies in ~/.claude/projects: a rewind left one branch behind, and a subagent wrote beside it."""
+    def entry(uuid, parent, kind, content, **more):
+        return {"uuid": uuid, "parentUuid": parent, "type": kind, "isSidechain": False, "sessionId": "abc",
+                "message": {"role": kind, "content": content}, **more}
+    lines = [
+        entry("u1", None, "user", "what does calc do"),
+        entry("a1", "u1", "assistant", [{"type": "thinking", "thinking": "hm"}], **{"message": {"role": "assistant", "id": "m1",
+              "content": [{"type": "thinking", "thinking": "hm"}]}}),
+        entry("a2", "a1", "assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "calc.py"}}]),
+        entry("r1", "a2", "user", [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "def add(a, b)"}]}]),
+        entry("a3", "r1", "assistant", [{"type": "text", "text": "OLD BRANCH ANSWER"}]),
+        entry("a4", "r1", "assistant", [{"type": "text", "text": "It adds two numbers, MARK-CC."}]),
+        {**entry("s1", "a4", "user", "SIDE CHAT"), "isSidechain": True},
+        {"type": "ai-title", "aiTitle": "Calc question", "sessionId": "abc"},
+    ]
+    folder = re.sub(r"[^A-Za-z0-9]", "-", str(work))
+    return folder, "\n".join(json.dumps(l) for l in lines) + "\n"
+
+
+@test
+def resume_claude(check):
+    """/resume-claude: a chat of Claude Code from this folder goes on in nominal, only the branch it ended on"""
+    box = Box({})
+    folder, chat = claude_code_chat(box.work)
+    target = box.home / ".claude" / "projects" / folder
+    target.mkdir(parents=True)
+    (target / "abc.jsonl").write_text(chat)
+    m = check.maki(answering({"go on": reply("Going on.")}), box=box)
+    m.ready()
+    m.send("/resume-claude")
+    check(m.wait("Calc question"), "it lists the chats of this folder by title", m.screen())
+    m.key(ENTER, 1.0)
+    check(m.wait("MARK-CC"), "the chat is shown", m.screen())
+    m.send("go on")
+    check(m.wait("Going on."), "and goes on", m.screen())
+    sent = history_text(m.main_chats()[-1]["body"])
+    check("MARK-CC" in sent and "def add(a, b)" in sent and "what does calc do" in sent, "the model gets the chat", sent[:1500])
+    check("OLD BRANCH" not in sent and "SIDE CHAT" not in sent, "without the branch left behind and the side chat", sent[:1500])
+
+
+@test
 def force_send(check):
     """Ctrl+X Ctrl+S while the model writes: nothing is stopped, the message goes along. Only agy can't do that and is stopped"""
 
@@ -1217,7 +1299,7 @@ def force_send(check):
             m.key(ENTER, 0.4)
         for k in keys:
             m.key(k, 0.2)
-        check(m.wait("goes along with the next step", 2), name + ": the line says where the message is", m.screen())
+        check(m.wait(lambda: re.search(r"Queued +\u203a hurry up", m.screen()), 2), name + ": the line says where the message is", m.screen())
         check(m.wait("Got:", 8) and "hurry up" in last_user(m.main_chats()[-1]["body"]), name + ": it is answered", m.screen())
         check(m.wait(lambda: m.input_line() == "", 5) and "w15" in m.screen() and "ancelled" not in m.screen(), name + ": nothing was stopped", m.screen())
         m.close()
@@ -1358,7 +1440,11 @@ def live_panel(check):
     check(m.wait("Live output") and m.wait("line 3", 10), "/bg output appears in the panel", m.screen())
     check(m.gone(LOGO), "the start screen makes way for a command", m.screen())
     screen = m.screen()
-    check("red 2" in screen and "[31m" not in screen.split("Live output")[1], "colour codes are removed", screen)
+    def panel(screen):  # only the column of the panel, not the lines beside it
+        lines = screen.split("\n")
+        col = next((l.index("\u256d Live output") for l in lines if "\u256d Live output" in l), 0)
+        return "\n".join(l[col:] for l in lines)
+    check("red 2" in screen and "[31m" not in panel(screen), "colour codes are removed", screen)
     check("p done 2" in screen and "p 90%\u2502" not in screen, "progress bars show their last state", screen)
     check(m.wait("caf\ufffd"), "a log that isn't UTF-8 is shown", m.screen())
     m.key(alt("l"), 0.8)
@@ -2461,6 +2547,8 @@ def diff(check, *kinds):
 FAKE_NOMINAL = r"""import os, sys
 with open(os.path.join(os.path.dirname(__file__), "calls.txt"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+if sys.argv[1:2] == ["_open"] and "--no-programs" in sys.argv and sys.argv[-1].endswith(".sh"):
+    sys.exit("nominal: a program")
 """
 
 

@@ -1,5 +1,23 @@
 # What's new
 
+## Next
+
+- `/resume-claude` goes on with a chat of Claude Code from the same folder. It becomes a chat of nominal, on the model chosen now
+- **Commands show their output live** in a panel on the right, the chat shows it once they ended. Each one folds, has `close`
+  for its view and, in the background, `kill`. A click on a command in the background opens it there, its `✕` stops it, and the
+  model hears that it was stopped
+- **Pictures are sharp in Konsole and foot**: they are drawn with sixel, not in coarse blocks, and leave no grey edges behind
+- The model decides which pictures stand in the chat (`![what it shows](path)`). Pictures it only reads stay out
+- A click on a path opens it in nominal's viewer, with a `✕` to close it; Ctrl+click opens it in its app. A folder goes into a new
+  tab of an open Dolphin window. Paths are underlined, also in the output of commands, `~` and Windows paths included, and they
+  light up under the mouse, which turns into a hand
+- Messages sent while the model works stand right above the input as `Queued › …`, below what the model does and the commands in
+  the background. A command that blocks moves to the background, so the message is answered
+- The name of the chat stands at the right of the line above the input. The tab of the terminal says `nominal`, not `maki`
+- Selecting in the input marks the text and copies nothing. It stays marked, and Backspace or typing replaces it
+- A command in the background no longer stays "working" on the board after it ended, and it is shown as a command, not as a model
+- Notifications of the model are short: what matters to you or what you have to do
+
 ## 2.1.1
 
 - **Workers have the logo of their model**: Claude, Gemini, DeepSeek, Mistral, Z.ai. A click on it tells the exact model and the

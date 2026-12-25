@@ -35,6 +35,11 @@ jobs:
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # maki with patches/ is built in target/maki
+          workspaces: |
+            .
+            target/maki
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
@@ -42,20 +47,23 @@ jobs:
       - name: Check the shell scripts
         if: runner.os == 'Linux'
         run: |
-          for f in install.sh desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
-          shellcheck install.sh desktop/linux.sh desktop/macos.sh
+          for f in desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
+          shellcheck desktop/linux.sh desktop/macos.sh
       - name: Check the PowerShell scripts
         if: runner.os == 'Windows'
         shell: powershell
         run: |
           $bad = 0
-          foreach ($f in 'install.ps1', 'desktop\windows.ps1', 'desktop\notify.ps1') {
+          foreach ($f in 'desktop\windows.ps1', 'desktop\notify.ps1') {
             $errors = $null
             [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors)
             if ($errors) { $errors; $bad = 1 }
           }
           exit $bad
-      - name: Install into an empty home folder and check it
+      - name: What maki needs to build
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake
+      - name: Build nominal and maki, install them into an empty home folder and check it
         run: bash .github/workflows/check-install.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -63,7 +71,7 @@ jobs:
       # read_document needs pdftotext; on Windows it comes with Git
       - name: pdftotext
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+        run: sudo apt-get install -y poppler-utils
       - name: pdftotext (macOS)
         if: runner.os == 'macOS'
         run: brew install poppler
@@ -102,7 +110,5 @@ jobs:
       - run: cargo build --release --locked
       - name: Check the shell scripts
         run: |
-          for f in install.sh desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
-          shellcheck install.sh desktop/linux.sh desktop/macos.sh
-      - name: Install into an empty home folder and check it
-        run: bash .github/workflows/check-install.sh
+          for f in desktop/linux.sh desktop/macos.sh; do bash -n "$f"; done
+          shellcheck desktop/linux.sh desktop/macos.sh

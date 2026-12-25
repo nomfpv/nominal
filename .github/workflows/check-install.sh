@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# For CI: runs the installer into an empty home folder, then checks the result with "nominal doctor".
+# For CI: builds nominal and maki and installs them into an empty home folder (cargo xtask install), then checks the
+# result with "nominal doctor".
 # Hands NOMINAL_MAKI and NOMINAL_BIN on to the following steps.
 set -euo pipefail
 
@@ -14,12 +15,12 @@ if [ "${OS:-}" = Windows_NT ]; then
   w="$(cygpath -w "$home")"
   mkdir -p "$home/AppData/Roaming" "$home/AppData/Local"
   export NOMINAL_KEY_STORE="$w\\keys" USERPROFILE="$w" APPDATA="$w\\AppData\\Roaming" LOCALAPPDATA="$w\\AppData\\Local"
-  powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoDesktop
+  cargo xtask install --no-desktop
   bin="$home/AppData/Local/nominal/bin" exe=.exe
 else
   export HOME="$home" NOMINAL_KEY_STORE="$home/keys"
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-  ./install.sh --no-desktop
+  cargo xtask install --no-desktop
   bin="$home/.local/share/nominal/bin" exe=''
 fi
 nominal="$bin/nominal$exe"

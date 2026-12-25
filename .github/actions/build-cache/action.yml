@@ -1,0 +1,30 @@
+# The build cache in ./cache: a re-run finds what its first attempt left in the Actions cache.
+# A new tag cannot read the caches of other tags, so it takes the last release's from its artifact.
+name: Take the build cache
+inputs:
+  kind:
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      with:
+        path: cache
+        key: build-${{ inputs.kind }}-${{ github.run_id }}
+        restore-keys: build-${{ inputs.kind }}-${{ github.run_id }}-
+    - name: Take the build cache of the last release
+      if: steps.cache.outputs.cache-matched-key == ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NAME: build-cache-${{ inputs.kind }}
+      run: |
+        run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=1" \
+              --jq '.artifacts[] | select(.expired | not) | .workflow_run.id')
+        if [ -n "$run" ]; then
+          gh run download "$run" -n "$NAME" -D . --repo "$GITHUB_REPOSITORY"
+          mkdir -p cache && tar --zstd -xf cache.tar.zst -C cache && rm cache.tar.zst
+        else
+          echo "none yet: everything is compiled once"
+        fi

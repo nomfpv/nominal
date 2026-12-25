@@ -340,6 +340,8 @@ end
 
 -- The models of the `local` provider as last seen, and when they were last asked for
 local known, listed, asked = {}, {}, nil
+-- Those nominal asked to have loaded and has not seen loaded since
+local loading = {}
 
 -- Takes over a list of models and returns their declared rows
 local function note(models)
@@ -350,7 +352,10 @@ local function note(models)
     local context = number(m.context)
     context = context and context >= 1 and math.floor(context) or nil
     -- Of a model that is not loaded the context is only a guess
-    known[m.id] = { efforts = efforts, context = m.loaded ~= false and context or nil }
+    known[m.id] = { efforts = efforts, loaded = m.loaded, context = m.loaded ~= false and context or nil }
+    if m.loaded == true then
+      loading[m.id] = nil
+    end
     local function row(more)
       more.tier = "weak" -- the lowest: no tier leads from one of them to another
       more.supports_vision = m.vision == true
@@ -366,13 +371,13 @@ local function note(models)
   return rows
 end
 
--- Looks again, as the launcher did at the start. What was known stays if nothing answers.
-local function ask()
+-- Looks again, as the launcher did at the start. What was known stays if nothing answers. {load}: a model to load first
+local function ask(load)
   asked = motion.clock()
   local bin, key = util.env("NOMINAL_BIN"), util.env("LOCAL_API_KEY")
   -- maki keeps LOCAL_API_KEY from the programs it starts
-  local job = bin and maki.fn.jobstart({ bin, "_local" }, { env = key and key ~= "none" and { LM_API_TOKEN = key } or nil })
-  local r = job and maki.fn.jobwait(job, 5000)
+  local job = bin and maki.fn.jobstart({ bin, "_local", load }, { env = key and key ~= "none" and { LM_API_TOKEN = key } or nil })
+  local r = job and maki.fn.jobwait(job, load and 610000 or 5000)
   local server = r and r.exit_code == 0 and found(r.stdout)["local"]
   if server then
     note(server.models)
@@ -396,21 +401,67 @@ local function fit(id)
   end
 end
 
+-- Ollama loads without answering anything, and keeps a model for 5 minutes. The plugin may not talk to it, curl may.
+local warmed = {}
+local function warm(id)
+  local host, now = util.env("OLLAMA_HOST"), motion.clock()
+  if not host or id:find("[-:]cloud$") or now - (warmed[id] or 0) < 240000 then
+    return
+  end
+  warmed[id] = now
+  local body = maki.json.encode({ model = id })
+  local job = maki.fn.jobstart({ "curl", "-sg", "--noproxy", "*", "--max-time", "600", "-d", body, host .. "/api/generate" })
+  if job then
+    maki.fn.jobwait(job, 610000) -- the job ends with its task
+  end
+end
+
 -- When the user begins to type and when a turn starts. In a task of its own, so that no key waits for it.
-local function follow(session)
+local function follow(session, typing)
   maki.async.spawn(function()
     local m = session == maki.session.current() and maki.model.get()
-    local id = m and m.spec:match("^local/(.+)$")
-    if not id then
+    local provider, id = (m and m.spec or ""):match("^([^/]+)/(.+)$")
+    if provider == "ollama" and typing and util.status(session) == "idle" then
+      return warm(id)
+    elseif provider ~= "local" then
       return
+    end
+    local function fit_here()
+      if session == maki.session.current() then
+        fit(id)
+      end
     end
     if not asked or motion.clock() - asked >= 10000 then
       ask()
     end
-    if session == maki.session.current() then
-      fit(id)
+    fit_here()
+    if typing and known[id] and known[id].loaded == false and not loading[id] and util.status(session) == "idle" then
+      loading[id] = true
+      maki.ui.flash(M.FOUND["local"].name .. " loads " .. id)
+      ask(id)
+      fit_here()
     end
   end)
+end
+
+local function watch()
+  local looked = 0
+  maki.api.create_autocmd("InputChanged", {
+    callback = function(ev)
+      local text = ev.data.text or ""
+      local now = motion.clock()
+      if ev.data.cursor_only or #text < 2 or text:find("^[/!]") or now - looked < 500 then
+        return
+      end
+      looked = now
+      follow(ev.data.session_id or maki.session.current(), true)
+    end,
+  })
+  maki.api.create_autocmd("TurnStart", {
+    callback = function(ev)
+      follow(ev.data.session_id)
+    end,
+  })
 end
 
 local function local_server(server)
@@ -446,23 +497,6 @@ local function local_server(server)
       return body
     end,
   })
-  local looked = 0
-  maki.api.create_autocmd("InputChanged", {
-    callback = function(ev)
-      local text = ev.data.text or ""
-      local now = motion.clock()
-      if ev.data.cursor_only or #text < 2 or text:find("^[/!]") or now - looked < 500 then
-        return
-      end
-      looked = now
-      follow(ev.data.session_id or maki.session.current())
-    end,
-  })
-  maki.api.create_autocmd("TurnStart", {
-    callback = function(ev)
-      follow(ev.data.session_id)
-    end,
-  })
 end
 
 function M.setup(keys)
@@ -483,6 +517,7 @@ function M.setup(keys)
   end
   if keys["local"] or keys.ollama then
     keep_model()
+    watch()
   end
   if keys.ollama then -- maki's own provider: it asks Ollama for the context by itself
     maki.api.create_autocmd("TurnStart", {

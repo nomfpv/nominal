@@ -107,9 +107,13 @@ fn token() -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-fn get(url: &str, token: Option<String>, wait: Duration) -> Option<Value> {
+/// A GET, or a POST of `body`
+fn get(url: &str, body: Option<&str>, token: Option<String>, wait: Duration) -> Option<Value> {
     let mut cmd = Command::new("curl");
     cmd.args(["-sg", "--noproxy", "*", "--max-filesize", "10000000", "--max-time", &format!("{:.2}", wait.as_secs_f32()), "-K", "-", url]);
+    if let Some(body) = body {
+        cmd.args(["-H", "content-type: application/json", "-d", body]);
+    }
     sys::no_window(&mut cmd);
     let mut curl = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     // The token goes in through stdin: other users can see a command line
@@ -127,9 +131,28 @@ fn look(url: &str, wait: Duration, apis: &[(&'static str, &'static str, &'static
     let end = Instant::now() + Duration::from_secs(2);
     apis.iter().find_map(|&(id, name, path)| {
         let left = end.checked_duration_since(Instant::now()).filter(|l| l.as_millis() >= 10)?;
-        let body = get(&format!("{url}{path}"), token().filter(|_| path != TAGS), left)?;
-        Some(Server { id, name, url: url.to_owned(), models: models(path, &body)? })
+        let body = get(&format!("{url}{path}"), None, token().filter(|_| path != TAGS), left)?;
+        let mut models = models(path, &body)?;
+        // While a model loads, this list has it with a placeholder for its context. Only the old one tells that it isn't done.
+        if path == V1 && models.iter().any(|m| m["loaded"] == true) {
+            let left = end.saturating_duration_since(Instant::now()).max(Duration::from_millis(50));
+            if let Some(v0) = get(&format!("{url}{V0}"), None, token(), left) {
+                not_done(&mut models, &v0);
+            }
+        }
+        Some(Server { id, name, url: url.to_owned(), models })
     })
+}
+
+/// Of a model that is still loading neither the context nor whether it will be loaded is known
+fn not_done(models: &mut [Value], v0: &Value) {
+    let loading = |id: &Value| v0["data"].as_array().is_some_and(|d| d.iter().any(|m| m["id"] == *id && m["state"] == "loading"));
+    for m in models.iter_mut().filter(|m| loading(&m["id"])) {
+        if let Some(m) = m.as_object_mut() {
+            m.remove("context");
+            m.remove("loaded");
+        }
+    }
 }
 
 /// The models that can chat, best default first. None if this is not the list `path` should give.
@@ -230,9 +253,20 @@ pub fn environment(servers: &[Server]) -> Vec<(&'static str, String)> {
     out
 }
 
-/// `nominal _local`: NOMINAL_LOCAL as it is now, for the plugin
-pub fn print() -> Result<u8> {
-    let env = environment(&find());
+/// `nominal _local [<model>]`: NOMINAL_LOCAL as it is now, for the plugin. A model that is not loaded gets loaded first, by the
+/// smallest of chats. Not by maki itself: it gives up after 30 s of silence, and LM Studio stops loading when nobody waits.
+pub fn print(args: &[String]) -> Result<u8> {
+    let mut servers = find();
+    if let Some(model) = args.first()
+        && let Some(s) = servers.iter().find(|s| s.id == "local")
+        && s.models.iter().any(|m| m["id"] == model.as_str() && m["loaded"] == false)
+    {
+        let chat = json!({"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]});
+        let url = format!("{}/v1/chat/completions", s.url);
+        get(&url, Some(&chat.to_string()), token(), Duration::from_secs(600));
+        servers = find();
+    }
+    let env = environment(&servers);
     println!("{}", env.iter().find(|(n, _)| *n == "NOMINAL_LOCAL").map_or("{}", |(_, v)| v));
     Ok(0)
 }
@@ -355,6 +389,13 @@ mod tests {
         assert_eq!(ids(&m), ["sees", "tools", "small"]);
         assert_eq!(m[0], json!({"id": "sees", "context": 16000, "loaded": true, "vision": true}));
         assert_eq!((&m[1]["context"], &m[2]["context"]), (&json!(32768), &json!(8192)));
+    }
+
+    #[test]
+    fn still_loading() {
+        let mut m = vec![json!({"id": "a", "context": 16384, "loaded": true}), json!({"id": "b", "context": 8192, "loaded": true})];
+        not_done(&mut m, &json!({"data": [{"id": "a", "state": "loading"}, {"id": "b", "state": "loaded"}]}));
+        assert_eq!(m, [json!({"id": "a"}), json!({"id": "b", "context": 8192, "loaded": true})]);
     }
 
     #[test]

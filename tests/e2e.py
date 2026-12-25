@@ -2327,6 +2327,76 @@ def local_ai_context(check):
 
 
 @test
+def local_ai_load(check):
+    """A model that is not loaded is loaded while the user types"""
+    model = lm_model("qwen/qwen3-8b")
+    loads = lambda: [r for r in mock.chats() if r["body"].get("max_tokens") == 1]
+
+    def script(body):
+        if body.get("max_tokens") == 1:
+            model["loaded_instances"] = [{"id": model["key"], "config": {"context_length": 24576}}]
+
+    mock, box = local_server(check, lm_studio([model]), script)
+    m = check.maki(box=box, mock=mock, launcher=True, env={"LM_API_TOKEN": "lm-token-for-tests", **no_subscriptions(box)})
+    m.ready()
+
+    def type_later(text):
+        time.sleep(10.5)  # nominal asks every 10 s at most
+        m.clear_input()
+        m.type(text)
+        time.sleep(2)
+
+    m.type("hello")
+    time.sleep(1.5)
+    check(not loads(), "nothing is loaded for a cloud model", loads())
+    m.clear_input()
+    switch(m, "qwen3-8b")
+    m.type("/usage")
+    time.sleep(1)
+    check(not loads(), "nor for a command", loads())
+    m.clear_input()
+    m.type("hello")
+    check(m.wait("LM Studio loads qwen/qwen3-8b"), "it says that the model loads", m.screen())
+    check(m.wait("24.6k context"), "and the window is what it was loaded with", m.screen())
+    check([(r["body"]["model"], len(r["body"]["messages"])) for r in loads()] == [("qwen/qwen3-8b", 1)], "by one small request", loads())
+    check({r["headers"].get("Authorization", r["headers"].get("authorization")) for r in loads()} == {"Bearer lm-token-for-tests"},
+          "with the token", [r["headers"] for r in loads()])
+    check(len(mock.chats()) == 1, "and no message was sent", chat_models(mock))
+    type_later("still typing")
+    check(len(loads()) == 1, "nothing more while it is loaded", loads())
+    model["loaded_instances"] = []
+    type_later("after a break")
+    check(m.wait(lambda: len(loads()) == 2), "unloaded again, it is loaded again", loads())
+    model["loaded_instances"] = []
+    m.clear_input()
+    switch(m, "deepseek-v4-1-flash")
+    type_later("to the cloud")
+    check(len(loads()) == 2, "but not while the chat uses a cloud model", loads())
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
+def local_ai_load_ollama(check):
+    mock, box = local_server(check, ollama(["qwen3:8b", "gpt-oss:120b-cloud"]))
+    m = check.maki(box=box, mock=mock, keys=(), launcher=True, env=no_subscriptions(box))
+    m.ready()
+    loads = lambda: [r["body"] for r in mock.requests if r["path"] == "/api/generate"]
+    m.type("hello")
+    check(m.wait(lambda: loads()), "Ollama is asked to load while the user types", m.screen())
+    time.sleep(1)
+    m.type(" and more")
+    time.sleep(1)
+    check(loads() == [{"model": "qwen3:8b"}] and not mock.chats(), "once, without a message", (loads(), mock.chats()))
+    m.clear_input()
+    switch(m, "cloud")
+    check(m.wait("gpt-oss:120b-cloud"), "a model in Ollama's cloud is chosen", m.screen())
+    m.type("hello")
+    time.sleep(2)
+    check(len(loads()) == 1, "not for a model in Ollama's cloud", loads())
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
 def images(check):
     files = {"work/i%d.png" % i: png() for i in range(25)}
     calls = [("view_image", {"path": "i%d.png" % i}) for i in range(25)]

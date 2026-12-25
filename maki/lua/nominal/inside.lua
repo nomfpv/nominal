@@ -203,6 +203,8 @@ function M.open(session, id)
   local w = find(session, id)
   if not w then
     return
+  elseif w.who == "command" then -- a command in the background: its output, live in the panel on the right
+    return require("nominal.live").show(session, id)
   elseif w.source == "task" then
     M.back()
     local ok, why = maki.task.focus(id)

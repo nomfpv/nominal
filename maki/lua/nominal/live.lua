@@ -1,7 +1,8 @@
--- A panel on the right with the live output of log files, and desktop notifications from the model.
--- The model decides what is shown (live_log), files its commands write to are found by themselves, and /logs <file> links one
--- by hand. Alt+L folds the panel to a narrow strip. Alt+R opens a log in a big window, to scroll back, fold it or take it out:
--- maki gives clicks and the wheel only to a window that has the keyboard, never to the panel.
+-- A panel on the right with the live output of commands and log files, and desktop notifications from the model.
+-- Every command of the model that runs longer than a moment shows here while it runs (BashLive from maki's bash), the chat
+-- gets its output once it ended. The model can show more (live_log), files its commands write to are found by themselves,
+-- and /logs <file> links one by hand. A click on the head of an output folds it, the ✕ closes the panel, Alt+L folds the
+-- panel to a narrow strip, and Alt+R opens a log in a big window to scroll back.
 local util = require("nominal.util")
 local M = {}
 
@@ -16,6 +17,9 @@ local FORGET = 60 -- a file found by itself goes when its command is done and it
 
 -- session -> { logs, folded, win, buf, polling }
 local panels = {}
+local targets -- the files a command writes to, below
+local over = {} -- path -> how a command ended: its exit code, or "stopped"
+local task_of = {} -- path a command writes to -> that command's call id, for its kill button
 
 -- What a terminal would show of the line: no escape sequences, and progress bars only in their last state
 local function clean(line)
@@ -107,6 +111,15 @@ local function tail(log, width, rows)
   return out
 end
 
+-- Only what changed goes to maki
+local function clickable(p, rows)
+  local key = table.concat(rows, ",")
+  if p.clickable ~= key then
+    p.clickable = key
+    p.win:set_config({ clickable = rows })
+  end
+end
+
 local function draw(p)
   local size = maki.ui.terminal_size()
   local cols, rows = size.cols, size.rows
@@ -120,11 +133,14 @@ local function draw(p)
     p.width = width
   end
   p.win:show()
+  p.heads, p.buttons = {}, {}
   if p.folded then
     p.buf:set_lines({ { { "◂ " .. #p.logs, "tool_path" } } })
+    p.heads[1] = "unfold"
+    clickable(p, { 1 })
     return
   end
-  local inner = (p.win.width and p.win.width > 0 and p.win.width or width) - 2
+  local inner = width - 2 -- the width set above; win.width stays the one it opened with
   local space = math.max(rows - 6 - #p.logs, #p.logs)
   local out = {}
   local open = 0
@@ -133,15 +149,29 @@ local function draw(p)
   end
   for _, log in ipairs(p.logs) do
     local quiet = os.time() - log.changed
-    local info = log.code and (log.code == 0 and "done" or "error " .. log.code) .. " in " .. util.time((log.ended or os.time()) - log.started)
+    local info = log.code and (log.code == 0 and "done" or log.code == "stopped" and "stopped" or "error " .. log.code) .. " in " .. util.time((log.ended or os.time()) - log.started)
       or log.state == "gone" and "deleted"
       or log.state == "open" and quiet >= 5 and util.time(os.time() - log.started) .. ", quiet " .. util.age(quiet)
       or util.time(os.time() - log.started)
-    out[#out + 1] = {
+    p.heads[#out + 1] = log
+    -- Two buttons at the end: close takes only the view away, kill stops the command
+    -- kill only for a command in the background: one in the foreground stops with the answer (Esc Esc)
+    local kill = log.task and not log.code and not over[log.path] and require("nominal.meter").chat(p.session).moved[log.task] ~= nil
+    local buttons = (kill and 6 or 0) + 7
+    local title = util.short(log.title, math.max(inner - 6 - maki.ui.display_width(info) - buttons, 8))
+    local used = 2 + maki.ui.display_width(title) + 2 + maki.ui.display_width(info)
+    local gap = math.max(inner - used - buttons, 0)
+    local head = {
       { log.folded and "▸ " or "▾ ", "tool_path" },
-      { util.short(log.title, math.max(inner - 6 - maki.ui.display_width(info), 8)), "bold" },
-      { "  " .. info, log.code and log.code ~= 0 and "tool_error" or "dim" },
+      { title, "bold" },
+      { "  " .. info .. (" "):rep(gap), log.code and log.code ~= 0 and log.code ~= "stopped" and "tool_error" or "dim" },
     }
+    p.buttons[#out + 1] = { close = used + gap + (kill and 6 or 0) + 1, kill = kill and used + gap + 1 or nil }
+    if kill then
+      head[#head + 1] = { "  kill", "tool_error" }
+    end
+    head[#head + 1] = { "  close", "dim" }
+    out[#out + 1] = head
     if not log.folded then
       local share = math.floor(space / open)
       space -= share
@@ -156,6 +186,12 @@ local function draw(p)
     end
   end
   p.buf:set_lines(out)
+  local rows = {}
+  for row in pairs(p.heads) do
+    rows[#rows + 1] = row
+  end
+  table.sort(rows)
+  clickable(p, rows)
 end
 
 local function close(session)
@@ -181,12 +217,38 @@ local function remove(session, path)
 end
 
 local function watch(session, p)
+  -- Clicks: the head of an output folds it, the narrow strip opens the panel again. The ✕ closes the window
+  maki.async.spawn(function()
+    while true do
+      local ev = p.win:recv()
+      if not ev or ev.type == "close" then
+        if panels[session] == p then
+          panels[session] = nil
+        end
+        return
+      end
+      local head = ev.type == "click" and (p.heads or {})[ev.row]
+      local button = head and (p.buttons or {})[ev.row]
+      if button and ev.col >= button.close then
+        remove(session, head.path) -- only the view: the command goes on
+      elseif button and button.kill and ev.col >= button.kill then
+        M.stop(session, head.task) -- right here: only a click of the user may stop it
+      elseif head == "unfold" then
+        p.folded = false
+        draw(p)
+      elseif head then
+        head.folded = not head.folded
+        head.pinned = true -- folded or opened by hand: it stays as it is
+        draw(p)
+      end
+    end
+  end)
   maki.async.spawn(function()
     while panels[session] == p and p.win:is_open() do
       for i = #p.logs, 1, -1 do
         local log = p.logs[i]
         poll(log)
-        local done = log.code == 0 and os.time() - log.ended > LINGER
+        local done = (log.code == 0 or log.code == "stopped") and not log.pinned and os.time() - log.ended > LINGER
         local forgotten = log.running and not log.running() and os.time() - log.changed > FORGET
         if done or forgotten then
           remove(session, log.path)
@@ -308,16 +370,18 @@ function M.width(session)
 end
 
 -- running: only for a file found by itself, tells whether its command still runs
-function M.add(path, title, session, running)
+function M.add(path, title, session, running, task)
   require("nominal.start").hide() -- it would leave the panel no room
   local p = panels[session]
   if not p then
-    p = { logs = {}, folded = false }
+    p = { logs = {}, folded = false, session = session }
     p.buf = maki.ui.buf()
     p.win = maki.ui.open_win(p.buf, {
       split = "right",
       width = 40,
       focus = false,
+      closable = true,
+      buttons = { "close", "kill" },
       title = " Live output ",
       footer = { { "Alt+L", "fold" }, { "Alt+R", "read" } },
       session = session,
@@ -329,6 +393,7 @@ function M.add(path, title, session, running)
     if log.path == path then
       log.title = title or log.title
       log.running = running and log.running -- asked for by name now: it stays
+      log.task = task or log.task or task_of[path]
       return
     end
   end
@@ -336,7 +401,7 @@ function M.add(path, title, session, running)
     table.remove(p.logs, 1)
   end
   local log = new_log(path, title)
-  log.running = running
+  log.running, log.task = running, task or task_of[path]
   p.logs[#p.logs + 1] = log
 end
 
@@ -349,6 +414,83 @@ function M.finished(path, code)
       end
     end
   end
+end
+
+-- The commands of the model, from maki's bash (plugins.bash.live_log). One that is still running after a moment goes
+-- into the panel; the ones in a batch have no call of their own and belong to the batch that runs.
+local commands = {} -- call id -> { path, title }, for a click on a command in the side column
+local batches = {} -- session -> id of the batch that runs
+maki.api.create_autocmd("ToolStart", {
+  callback = function(ev)
+    if ev.data.tool == "batch" then
+      batches[ev.data.session_id] = ev.data.tool_id
+    end
+  end,
+})
+maki.api.create_autocmd("BashLive", {
+  callback = function(ev)
+    local d = ev.data
+    if d.state == "end" then
+      over[d.path] = d.code or "stopped" -- no exit code: it was stopped
+      M.finished(d.path, over[d.path])
+      return
+    end
+    local title = util.short((tostring(d.title or d.command):gsub("%s+", " ")), 70)
+    local id = d.tool_id or batches[d.session_id]
+    -- A command that writes to a file of its own: that file is what is worth seeing, it shows by itself (find below)
+    local files = targets({ command = tostring(d.command or "") })
+    if id then
+      commands[id] = commands[id] or {}
+      for _, path in ipairs(#files > 0 and files or { d.path }) do
+        task_of[path] = id
+        table.insert(commands[id], { path = path, title = #files > 0 and maki.fs.basename(path) or title, started = os.time() })
+      end
+    end
+    if #files > 0 then
+      return
+    end
+    maki.async.spawn(function()
+      maki.async.sleep(800)
+      if not over[d.path] and util.status(d.session_id) then
+        M.add(d.path, title, d.session_id, nil, id)
+      end
+    end)
+  end,
+})
+
+-- The user stops a command in the background, and the model hears of it (it gets no word by itself).
+-- Call it right in the handler of the click: only a click of the user may stop a task.
+function M.stop(session, id)
+  local _, why = maki.task.stop(id, { session = session })
+  if why then
+    return maki.ui.flash(tostring(why))
+  end
+  maki.session.notify("The user stopped the background command " .. id .. ". It did not finish.", {
+    session = session,
+    display = "▸ you stopped a background command",
+  })
+end
+
+-- A click on a command in the side column: its output in the panel, open
+function M.show(session, id)
+  local list = commands[id]
+  if not list then
+    return maki.ui.flash("This command has no live output")
+  end
+  for _, c in ipairs(list) do
+    M.add(c.path, c.title, session, nil, id)
+    for _, log in ipairs(panels[session].logs) do
+      if log.path == c.path then
+        log.folded, log.pinned = false, true
+        log.started = math.min(log.started, c.started or log.started)
+        log.code = log.code or over[c.path] or nil
+        log.ended = log.ended or (over[c.path] and os.time() or nil)
+      end
+    end
+  end
+  local p = panels[session]
+  p.folded = false
+  draw(p)
 end
 
 local function toggle()
@@ -381,7 +523,7 @@ end, { desc = "Read the live output, scroll back" })
 
 -- Files a command of the model writes to: "> x.log", "2> x", "| tee x.log". Shown once the command takes a while.
 local TEXT = { [""] = true, log = true, txt = true, out = true, err = true }
-local function targets(input)
+function targets(input)
   local command = input.command:gsub("<<%-?%s*['\"]?(%w+)['\"]?.-\n%1", "") -- the text of a heredoc is no command
   local dir = input.workdir or command:match("^%s*cd%s+([^%s;&|]+)%s*&&")
   local out = {}
@@ -531,11 +673,15 @@ maki.api.register_tool({
   name = "notify_user",
   audiences = { "main" },
   permission = "run",
-  description = "Send the user a desktop notification. They see it even when they look at another window. It doesn't wait for an answer.",
+  description = "Send the user a desktop notification. They see it even when they look at another window. It doesn't wait for an answer. "
+    .. "Only what matters to the user or what they must do, short enough to read at a glance: one sentence at most, or one or two short bullet points.",
   schema = {
     type = "object",
     properties = {
-      message = { type = "string", description = "What to do or know, one or two short sentences, in the user's language" },
+      message = {
+        type = "string",
+        description = "Only what the user must do or must know, in their language: one short sentence, or one or two short bullet points. No details, no background",
+      },
       title = { type = "string", description = "Default: nominal and the folder" },
       needs_action = {
         type = "boolean",
@@ -570,6 +716,7 @@ maki.api.register_prompt_hint({
   slot = "tool_usage",
   content = "- Whenever the user has to do something while you keep working or waiting (click a button, plug something in, confirm a dialog, log in, "
     .. "test something), you must call **notify_user** with needs_action: the user is usually looking at another window. Say exactly what to do and where. "
+    .. "Keep it to what matters to the user or what they must do, readable at a glance: one sentence at most, or one or two short bullet points. "
     .. "Call it before the command that waits for them. Don't use it for routine progress or for your final answer.",
 })
 

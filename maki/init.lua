@@ -54,7 +54,9 @@ maki.setup({
   },
   provider = { default_model = default, allowed_models = allowed },
   plugins = {
-    bash = { background_on_timeout = true }, -- long commands go on in the background instead of being killed
+    -- Long commands go on in the background instead of being killed. While one runs, its output is live in the panel on the
+    -- right (nominal.live), the chat shows it once it ended.
+    bash = { background_on_timeout = true, live_log = true },
     task = { allow_model = true, max_concurrent = 100000 }, -- subagents on any model from /model
   },
 })

@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.7
 
 - `nominal update` says from which version to which it updated, and downloads nothing when the newest one is already
   there. It takes the files of exactly the release it found

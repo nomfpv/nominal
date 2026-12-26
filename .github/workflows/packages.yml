@@ -151,7 +151,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nominal-macos
-          path: dist/*.pkg
+          path: |
+            dist/*.pkg
+            dist/nominal-macos-*.tar.gz
           if-no-files-found: error
 
   release:
@@ -200,16 +202,16 @@ jobs:
         with:
           name: nominal-macos
           path: packages
-      - name: Add the .pkg and its checksum to the release
+      - name: Add the .pkg, the tar.gz and their checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           cd packages
           gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
-          for f in *.pkg; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
-          gh release upload "$TAG" *.pkg sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
-          gh release view "$TAG" --json body --jq .body | grep -v '^macOS: the .pkg follows' > notes.md
+          for f in *.pkg *.tar.gz; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
+          gh release upload "$TAG" *.pkg *.tar.gz sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v '^macOS: the .pkg follows' > notes.md
           gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
 
   # Only the newest build cache and build image of each kind are ever used again.

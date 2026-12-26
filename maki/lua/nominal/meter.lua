@@ -60,9 +60,16 @@ end
 local function inside(c, b)
   local before = c.inside
   c.inside = {}
+  -- What the bridge doesn't know is JSON null, which Lua takes for true: only text counts
+  local function str(v)
+    return type(v) == "string" and v ~= "" and v or nil
+  end
   for i, t in ipairs(b.background or {}) do
-    local id = t.id or "inside-" .. i
-    c.inside[id] = { id = id, name = t.what or t.name or "command", at = t.at or motion.clock(), inside = true }
+    local id = str(t.id) or "inside-" .. i
+    -- An agent of Claude's own is on the board of workers already
+    local worker = (b.workers or {})[id] ~= nil
+    c.inside[id] = { id = id, name = str(t.what) or str(t.name) or "command", at = tonumber(t.at) or motion.clock(), inside = true, worker = worker,
+      output = str(t.output) }
   end
   -- Workers are done and claude reads what they found, without a new message
   if b.own == 1 then

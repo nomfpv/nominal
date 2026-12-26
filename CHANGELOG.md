@@ -1,5 +1,12 @@
 # What's new
 
+## Next
+
+- Claude's own agents in the background are only on the board of workers, no longer also as "In the background"
+- A click on a command of Claude's in the background shows its output live, from the file Claude Code writes it into
+- The board of workers and the lines above the input no longer vanish now and then while workers run: a command in the
+  background that the bridge couldn't place made them fail every second
+
 ## 2.2.9
 
 - `/resume-claude` lists only the chats of Claude Code itself, like Claude Code's own `/resume`: not those that

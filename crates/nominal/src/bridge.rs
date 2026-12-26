@@ -435,6 +435,8 @@ struct Spent {
     calls: usize,
     /// What each tool was started with, and the tool behind each background command
     commands: HashMap<String, String>,
+    /// The file each command in the background writes its output into
+    outputs: HashMap<String, String>,
     tasks: HashMap<String, String>,
     /// Its list of what is to do: id, text, state
     todo: Vec<Todo>,
@@ -958,6 +960,18 @@ impl Spent {
                     self.worker_runs_on(c["tool_use_id"].as_str().unwrap_or(""), e);
                 }
                 self.edited(&e["tool_use_result"]);
+                // A command in the background writes into a file of its own: a click on its line shows it live
+                if let (Some(path), Some(id)) = (
+                    e["tool_use_result"]["backgroundOutputPath"].as_str(),
+                    e["message"]["content"].as_array().into_iter().flatten().find_map(|c| c["tool_use_id"].as_str()),
+                ) {
+                    self.outputs.insert(id.into(), path.into());
+                    self.change(|v| {
+                        for b in v["background"].as_array_mut().into_iter().flatten().filter(|b| b["id"] == id) {
+                            b["output"] = path.into();
+                        }
+                    });
+                }
                 for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
                     list_number(&mut self.todo, c["tool_use_id"].as_str().unwrap_or(""), &c["content"], &e["tool_use_result"]);
                     let size = c["content"].as_str().map_or_else(
@@ -997,7 +1011,8 @@ impl Spent {
             Some("system") if e["subtype"] == "background_tasks_changed" => {
                 let one = |t: &Value| {
                     let id = t["task_id"].as_str().and_then(|t| self.tasks.get(t));
-                    json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i))})
+                    json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i)),
+                        "output": id.and_then(|i| self.outputs.get(i))})
                 };
                 let all: Value = e["tasks"].as_array().into_iter().flatten().map(one).collect();
                 self.set("background", all);

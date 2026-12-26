@@ -2331,6 +2331,28 @@ def many_workers(check):
 
 
 @test
+def claude_background(check):
+    """In the background: a command of Claude's, and a click on it shows its output live. Its own agents are only on the board"""
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("bgboth")
+        check(m.wait(lambda: re.search(r"In the background +long job", m.screen()), 15), "the command is in the background", m.screen())
+        check(not re.search(r"In the background +.*Port the phase", m.screen()), "the agent is not", m.screen())
+        check(re.search(r"In the background +Untracked one", m.screen()), "one the bridge can't place is there by its name", m.screen())
+        time.sleep(2)
+        check(re.search(r"In the background +long job", m.screen()) and not m.problems(), "and the lines stay, without errors", (m.screen(), m.problems()))
+        m.click("long job")
+        check(m.wait("LIVE-LINE-1", 5), "a click shows its output live", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
 def claude_subagents(check):
     """The subagents of Claude itself and the agents it starts in the shell are on the same board"""
     box = Box()
@@ -2485,6 +2507,21 @@ def answer(prompt):
         background("sleep long"); time.sleep(0.8)  # a real one has to think before it goes on
         out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "h1", "content": "moved by " + asked}]}, "tool_use_result": {"backgroundTaskId": "t1"}})
         threading.Timer(4, lambda: inbox.put({"type": "news"})).start()
+    if "bgboth" in last:  # an agent of its own and a command, both in the background
+        now = int(time.time() * 1000)
+        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "g1", "name": "Agent", "input": {"description": "Port the phase", "prompt": "look", "run_in_background": True}}]}})
+        out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": "tg1", "tool_use_id": "g1", "description": "Port the phase", "task_type": "local_agent"})
+        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "long job", "run_in_background": True}}]}})
+        out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": "tb1", "tool_use_id": "b1", "description": "Long job", "task_type": "local_bash"})
+        out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "tg1", "description": "Port the phase", "start_time": now},
+                                                                          {"task_id": "tb1", "description": "Long job", "start_time": now},
+                                                                          {"task_id": "tx9", "description": "Untracked one", "start_time": now}]})
+        used("g1", "Agent started in the background")
+        path = os.path.join(here, "long-job.output")
+        open(path, "w", encoding="utf-8").write("LIVE-LINE-1\n")
+        out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b1", "content": "Command running in background"}]},
+             "tool_use_result": {"backgroundTaskId": "tb1", "backgroundOutputPath": path}})
+        text("Both started.")
     if "sendworkers" in last:
         background("two workers")
         threading.Timer(3, lambda: inbox.put({"type": "reports"})).start()

@@ -474,6 +474,14 @@ end
 
 -- A click on a command in the side column: its output in the panel, open
 function M.show(session, id)
+  -- One of Claude's own, from the file Claude Code writes its output into
+  if not commands[id] then
+    for _, b in ipairs(require("nominal.meter").behind(session)) do
+      if b.id == id and b.output then
+        commands[id] = { { path = b.output, title = util.short(b.name or "command", 60), started = math.floor((b.at or 0) / 1000) } }
+      end
+    end
+  end
   local list = commands[id]
   if not list then
     return maki.ui.flash("This command has no live output")

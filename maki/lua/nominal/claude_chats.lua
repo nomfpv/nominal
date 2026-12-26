@@ -4,6 +4,25 @@ local util = require("nominal.util")
 local ListPicker = require("maki.list_picker")
 
 local M = {}
+-- Which chat of nominal each chat of Claude Code became: { [path] = { session, size, touched } }
+local IMPORTS = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "claude-chats.json")
+local function imports()
+  return util.read_json(IMPORTS) or {}
+end
+-- Is the chat of nominal still there?
+local function stored(id)
+  for _, s in ipairs(maki.session.list() or {}) do
+    if s.id == id then
+      return true
+    end
+  end
+  for _, s in ipairs(maki.session.live() or {}) do
+    if s.id == id then
+      return true
+    end
+  end
+  return false
+end
 local TAIL = 256 * 1024 -- the title and the last prompt are written again and again, so the end of the file has them
 
 -- Where Claude Code keeps the chats of a folder: every character that is not a letter or a digit becomes "-"
@@ -34,6 +53,27 @@ local function title_of(path, size)
   return util.short(title or prompt or "", 70)
 end
 
+-- How the chat was started: "cli" in Claude Code itself, "sdk-cli" with `claude -p`, as nominal starts it for its own
+-- chats and workers. Every entry says it; the end is read first, as it is read for the title
+local function entrypoint(path, size)
+  local function find(offset, len)
+    local bytes = maki.fs.read_bytes(path, { offset = offset, len = len })
+    local text = bytes and buffer.tostring(bytes) or ""
+    local last
+    for e in text:gmatch('"entrypoint"%s*:%s*"([^"]*)"') do
+      last = e
+    end
+    return last
+  end
+  local found = find(size > TAIL and -TAIL or 0)
+  local at = 0
+  while not found and at < size and at < 8 * 1024 * 1024 do
+    found = find(at, 1024 * 1024)
+    at = at + 1024 * 1024 - 64
+  end
+  return found
+end
+
 function M.list(cwd)
   local dir = M.folder(cwd)
   local out = {}
@@ -41,7 +81,8 @@ function M.list(cwd)
     if e[2] == "file" and e[1]:find("%.jsonl$") then
       local path = maki.fs.joinpath(dir, e[1])
       local meta = maki.fs.metadata(path)
-      if meta and meta.size > 0 then
+      -- Those Claude Code itself doesn't list either
+      if meta and meta.size > 0 and not (entrypoint(path, meta.size) or ""):find("^sdk") then
         out[#out + 1] = { path = path, id = e[1]:gsub("%.jsonl$", ""), mtime = meta.mtime or 0, size = meta.size }
       end
     end
@@ -362,6 +403,19 @@ function M.resume(arg)
     end
     pick = r.item.chat
   end
+  -- Opened before: that chat of nominal again. Unless nobody wrote in it and Claude Code's chat went on since
+  local all = imports()
+  local known = all[pick.path]
+  if known and stored(known.session) then
+    if known.touched or known.size == pick.size then
+      local ok, ferr = maki.session.focus(known.session)
+      if ok then
+        return
+      end
+      return maki.ui.flash("Could not open it: " .. tostring(ferr))
+    end
+    maki.session.delete(known.session)
+  end
   maki.ui.flash("Loading the chat of Claude Code …")
   local messages, err = M.messages(pick.path)
   if not messages then
@@ -372,8 +426,60 @@ function M.resume(arg)
   if not id then
     return maki.ui.flash("Could not open it: " .. tostring(nerr))
   end
+  all = imports()
+  all[pick.path] = { session = id, size = pick.size }
+  util.write_json(IMPORTS, all)
   maki.ui.flash(("Went on with the chat of Claude Code: %d messages"):format(#messages))
 end
+
+-- A chat that was only opened and left without a word of the user's is no chat of nominal: it goes again
+maki.api.create_autocmd("TurnStart", {
+  callback = function(ev)
+    if (ev.data.text or "") == "" then
+      return
+    end
+    local all = imports()
+    for path, known in pairs(all) do
+      if known.session == ev.data.session_id and not known.touched then
+        known.touched = true
+        all[path] = known
+        util.write_json(IMPORTS, all)
+      end
+    end
+  end,
+})
+local function sweep(left)
+  local all, live = imports(), {}
+  for _, s in ipairs(maki.session.live() or {}) do
+    live[s.id] = s.id ~= left
+  end
+  local changed = false
+  for path, known in pairs(all) do
+    if not known.touched and not live[known.session] then
+      maki.session.delete(known.session)
+      all[path], changed = nil, true
+    end
+  end
+  if changed then
+    util.write_json(IMPORTS, all)
+  end
+end
+maki.api.create_autocmd("SessionEnd", {
+  callback = function(ev)
+    local reason = ev.data.reason
+    if reason == "load" or reason == "delete" or reason == "reset" then
+      local left = ev.data.session_id
+      maki.async.spawn(function()
+        maki.async.sleep(500) -- once another chat is in front
+        sweep(left)
+      end)
+    end
+  end,
+})
+maki.async.spawn(function()
+  maki.async.sleep(2000) -- those left at the last end
+  sweep()
+end)
 
 maki.api.register_command({
   name = "/resume-claude",

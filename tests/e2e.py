@@ -1380,11 +1380,17 @@ def resume_claude(check):
     for name, text in agent.items():
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         (target / name).write_text(text)
+    # One that `claude -p` made, the way nominal starts its own chats and workers: Claude Code doesn't list it, nor does nominal.
+    # Its first message is long, so the mark of how it began stands far in
+    sdk = {"type": "user", "uuid": "s1", "parentUuid": None, "isSidechain": False, "sessionId": "sdk", "message": {"role": "user", "content": "w" * 300000},
+           "entrypoint": "sdk-cli"}
+    (target / "sdk.jsonl").write_text(json.dumps(sdk) + "\n" + json.dumps({"type": "custom-title", "customTitle": "Worker job", "sessionId": "sdk"}) + "\n")
     on = [("workers", {"workers": [{"name": "Phase two", "task": "finish phase two", "claude_agent": "ab12cd"}]})]
     m = check.maki(answering({"go on": reply("Going on."), "the agent": on}), box=box)
     m.ready()
     m.send("/resume-claude")
     check(m.wait("Calc question"), "it lists the chats of this folder by title", m.screen())
+    check("Worker job" not in m.screen(), "but not one that `claude -p` made", m.screen())
     m.key(ENTER, 1.0)
     check(m.wait("MARK-CC"), "the chat is shown", m.screen())
     m.send("go on")
@@ -1407,6 +1413,43 @@ def resume_claude(check):
     check(lines and all(l["isSidechain"] is False and l["sessionId"] == session for l in lines) and "port phase two" in copy.read_text(),
           "in Claude Code, in a chat made of all it did", args)
     check(r.get("cwd") == str(box.work) and "finish phase two" in r.get("task", ""), "where it worked, with the new task", r)
+
+
+@test
+def resume_claude_once(check):
+    """A chat of Claude Code opened again is the same chat of nominal, and one left without a word of the user's is gone"""
+    box = Box({})
+    folder, chat, _ = claude_code_chat(box.work)
+    target = box.home / ".claude" / "projects" / folder
+    target.mkdir(parents=True)
+    (target / "abc.jsonl").write_text(chat)
+    stored = lambda: sorted(p.stem for p in (box.home / ".local" / "state" / "maki" / "sessions").glob("*.jsonl"))
+    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True)
+    try:
+        m.ready()
+        before = stored()
+        for _ in range(2):
+            m.send("/resume-claude abc")
+            check(m.wait("MARK-CC", 20), "it opens", m.screen())
+            time.sleep(1)
+        check(len(stored()) == len(before) + 1, "opened twice, it is one chat of nominal", (before, stored()))
+        m.send("/new")
+        check(m.wait(lambda: stored() == before, 6), "left without a word, it is gone again", (before, stored()))
+        m.send("/resume-claude abc")
+        check(m.wait("MARK-CC", 20), "it opens again", m.screen())
+        m.send("go on")
+        check(m.wait("Going on."), "the user writes in it", m.screen())
+        kept = stored()
+        m.send("/new")
+        time.sleep(2)
+        check(stored() == kept and len(kept) > len(before), "then it stays", (before, kept, stored()))
+        (target / "abc.jsonl").write_text(chat + json.dumps({"type": "custom-title", "customTitle": "Later", "sessionId": "abc"}) + "\n")
+        m.send("/resume-claude abc")
+        check(m.wait("Going on.", 20), "and is the one opened next time, with what the user wrote", m.screen())
+        check(stored() == kept, "no copy", (kept, stored()))
+    finally:
+        m.close()
+        box.remove()
 
 
 @test

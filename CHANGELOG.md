@@ -1,5 +1,13 @@
 # What's new
 
+## Next
+
+- `/resume-claude` lists only the chats of Claude Code itself, like Claude Code's own `/resume`: not those that
+  `claude -p` made, such as nominal's own Claude chats and its workers
+- A chat of Claude Code opened again with `/resume-claude` is the chat of nominal it became the first time, not a
+  copy. One that was only opened and left without a message of the user's is removed again, so `/resume` lists only
+  chats that went on in nominal
+
 ## 2.2.8
 
 - Ctrl+Enter sends now, like Alt+S, in terminals that tell it from Enter (Konsole does). With the input empty it passes

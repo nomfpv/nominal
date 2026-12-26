@@ -138,13 +138,17 @@ local function collect(session, s, now)
     local shown = BOARD[b.tool or ""] or BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
     _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside })
   end
-  if turn and (turn.steer or 0) > 0 then
+  -- Each message handed to claude while it works, with its text, until claude has taken it into its answer
+  local mine = m.steered or {}
+  local waits = math.min(#mine, (turn and turn.steer or 0) + (m.handing or 0))
+  for i = #mine - waits + 1, #mine do
     add({
-      key = "steer",
+      key = "steer-" .. i,
       rank = 4,
       state = "queued",
-      text = (turn.steer == 1 and "your message goes" or turn.steer .. " messages go") .. " along with the next step",
-      hint = next(turn.running) and { "Alt+S", "now" } or nil,
+      text = mine[i],
+      info = "goes along with the next step",
+      hint = turn and next(turn.running) and { "Alt+S", "now" } or nil,
     })
   end
   -- Messages in maki's queue stand right above the input, with their text ("Queued › ...")

@@ -1,5 +1,12 @@
 # What's new
 
+## Next
+
+- A message added while Claude works always stands on the board with its text until Claude takes it. If Claude doesn't
+  take it, it waits in the queue for the next answer instead of getting lost
+- Claude no longer stays "Writing" forever after taking over a chat that has `<task-notification>` in it: Claude Code
+  doesn't repeat such a message, so the answer was never seen as done
+
 ## 2.2.5
 
 - The Konsole profile of nominal never opens links on a plain click itself: a click on a path or file:// link opens it

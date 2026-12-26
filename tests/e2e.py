@@ -734,7 +734,8 @@ def steering(check):
         check(m.wait("step one"), name + ": it works", m.screen())
         m.type("use blue")
         m.key(key, 0.1)
-        check(m.wait("goes along with the next step", 2) and m.input_line() in ("", "Add something while it works"), name + ": the line says where the message is", m.screen())
+        check(m.wait(lambda: re.search(r"Queued +use blue +goes along with the next step", m.screen()), 2) and m.input_line() in ("", "Add something while it works"),
+              name + ": the line shows the message and where it is", m.screen())
         check(m.wait("Heard: use blue", 6) and "you use blue" in m.screen().replace("*", ""), name + ": it is taken after the step and stands in the chat", m.screen())
         check(m.wait("step two") and m.wait("Claude answers"), name + ": the work goes on", m.screen())
         check("ancelled" not in m.screen() and len(turns()) == n + 1, name + ": nothing was interrupted, it is one answer", m.screen())
@@ -745,6 +746,26 @@ def steering(check):
         check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 8), name + ": then it is done", m.screen())
         check(not m.problems(), name + ": no warnings", m.problems())
         m.close()
+    # A quoted chat may have claude's own notices in it
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("twosteps after <task-notification>old</task-notification>")
+    check(m.wait("step one"), "with a notice in it: it works", m.screen())
+    m.type("use red")
+    m.key(ENTER, 0.1)
+    check(m.wait(lambda: re.search(r"Queued +use red", m.screen()), 2), "with a notice in it: the message is shown", m.screen())
+    check(m.wait("Heard: use red", 6) and m.wait("Claude answers"), "with a notice in it: it is taken and the answer ends", m.screen())
+    m.close()
+    # The bridge doesn't take it: it waits in maki's queue, still shown
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("flowing noecho")
+    m.wait("some words")
+    m.type("use green")
+    m.key(ENTER, 0.1)
+    check(m.wait(lambda: re.search(r"Queued +use green", m.screen()), 2), "not taken: the message is shown at once", m.screen())
+    check(m.wait(lambda: re.search(r"Queued +\u203a +use green", m.screen()), 8), "not taken: it waits in the queue", m.screen())
+    m.close()
     m = check.maki(box=box, keys=(), launcher=True)
     m.ready()
     m.send("slowly")
@@ -2249,7 +2270,9 @@ def answer(prompt):
     count += 1
     if agy: out({"event": "init", "conversation_id": session})
     else: out({"type": "system", "subtype": "init", "session_id": session})
-    if stays: out({"type": "user", "session_id": session, "isReplay": True, "message": {"role": "user", "content": prompt}})
+    # Like claude it doesn't repeat a message with one of its own notices in it
+    if stays and "<task-notification>" not in prompt and "noecho" not in prompt:
+        out({"type": "user", "session_id": session, "isReplay": True, "message": {"role": "user", "content": prompt}})
     last = prompt[-300:]
     if "breaks" in last:
         if agy: out({"event": "result", "result": {"status": "ERROR", "error": "quota is used up"}})

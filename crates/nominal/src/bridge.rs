@@ -1742,7 +1742,7 @@ fn follow(out: &mut Out, kind: Kind, p: &mut Program, state: &mut Value, save: &
                 Some("user") if e["isReplay"] == true && !inner && !p.steering.is_empty() && e["origin"]["kind"] != "task-notification" => {
                     // It takes a message now, or several at once
                     let taken = text(&e["message"]);
-                    let n = p.steering.iter().take_while(|t| taken.contains(t.trim())).count().max(1);
+                    let n = p.steering.iter().take_while(|t| taken.contains(cli::plain_tags(t.trim()).as_str())).count().max(1);
                     let texts: Vec<String> = p.steering.drain(..n).collect();
                     p.spent.set("steer", p.steering.len().into());
                     let quote = texts.join("\n\n").trim().replace('\n', "\n> ");

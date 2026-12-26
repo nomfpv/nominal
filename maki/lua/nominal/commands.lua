@@ -134,9 +134,36 @@ local function steer(st)
   steered[session] = all
   all[#all + 1] = text
   local file = maki.fs.joinpath(meter.bridge_file(session, "steer"), ("%013d-%03d.txt"):format(math.floor(motion.clock()), #all))
+  local c = meter.chat(session)
+  c.steered = all
+  c.handing = (c.handing or 0) + 1 -- shown at once, before the bridge says it has it
   maki.async.spawn(function()
     maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
     maki.fs.atomic_write(file, text)
+    require("nominal.stage").wake()
+    -- The bridge takes it within a moment. If it doesn't, it isn't listening: then it waits in maki's queue, where it is seen
+    maki.async.sleep(3000)
+    c.handing = math.max((c.handing or 1) - 1, 0)
+    if maki.fs.rm(file) then
+      for i, t in ipairs(steered[session] or {}) do
+        if t == text then
+          table.remove(steered[session], i)
+          break
+        end
+      end
+      local st = maki.ui.input()
+      if st and st.session_id == session then
+        local typed = st.text -- what was typed meanwhile goes back into the input afterwards
+        maki.ui.input_edit({ start = 0, stop = #typed, text = text, version = st.version, session_id = session })
+        st = maki.ui.input()
+        maki.ui.input_submit({ version = st.version, session_id = session })
+        sent({ session_id = session, text = text }, 1500)
+        if typed ~= "" then
+          st = maki.ui.input()
+          maki.ui.input_edit({ start = 0, stop = #st.text, text = typed, version = st.version, session_id = session })
+        end
+      end
+    end
     require("nominal.stage").wake()
   end)
   return true
@@ -146,6 +173,7 @@ end
 local function unsteer(session, stopped)
   local all = steered[session]
   steered[session] = nil
+  meter.chat(session).steered = nil
   if not all then
     return
   end
@@ -155,7 +183,7 @@ local function unsteer(session, stopped)
       left[#left + 1] = maki.fs.joinpath(dir, e[1])
     end
     for _, f in ipairs(left) do
-      maki.fs.remove(f)
+      maki.fs.rm(f)
     end
     local n = math.min(#left + (stopped and meter.steer(session) or 0), #all)
     local st = n > 0 and maki.ui.input()

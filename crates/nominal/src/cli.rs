@@ -163,7 +163,15 @@ pub struct Job<'a> {
 
 /// One message for a claude that stays open
 pub fn message(text: &str) -> String {
-    json!({"type": "user", "message": {"role": "user", "content": text}}).to_string() + "\n"
+    json!({"type": "user", "message": {"role": "user", "content": plain_tags(text)}}).to_string() + "\n"
+}
+
+/// claude takes a message with one of these tags for its own notice and doesn't repeat it, so nobody would know when it takes
+/// it. A quoted chat has them. A zero width space after the "<" keeps them readable.
+pub fn plain_tags(text: &str) -> String {
+    ["task-notification>", "bash-stdout>", "bash-stderr>"]
+        .iter()
+        .fold(text.to_owned(), |t, tag| t.replace(&format!("<{tag}"), &format!("<\u{200b}{tag}")))
 }
 
 /// The command, and what goes to its stdin
@@ -341,6 +349,13 @@ pub fn kill(child: &mut Child) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tags_claude_keeps_for_itself_are_plain_text() {
+        let m = super::message("before <task-notification>x</task-notification> <bash-stdout>y</bash-stdout> <b>");
+        assert!(!m.contains("<task-notification>") && !m.contains("<bash-stdout>"), "{m}");
+        assert!(m.contains("</task-notification>") && m.contains("<b>"), "{m}");
+    }
+
     use super::*;
 
     #[test]

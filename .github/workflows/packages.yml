@@ -1,7 +1,7 @@
 # Builds every package with the same code as on a developer's machine (cargo xtask package):
 # .deb, .rpm and Arch in containers, the Windows installer, the macOS .pkg.  Pushing a tag
-# vX.Y.Z publishes a release once Linux and Windows are built; macOS takes much longer and is
-# added to that release when it is done.  A manual run only leaves the packages as artifacts.
+# vX.Y.Z publishes a release once Linux is built; Windows and macOS take longer and are added to
+# that release, each when it is done.  A manual run only leaves the packages as artifacts.
 name: Packages
 # a tag's run is named after it, not after the commit message
 run-name: ${{ github.ref_type == 'tag' && format('nominal {0}', github.ref_name) || 'Packages' }}
@@ -156,9 +156,10 @@ jobs:
             dist/nominal-macos-*.tar.gz
           if-no-files-found: error
 
+  # Published as soon as the Linux packages are there; Windows and macOS join it when they are done
   release:
     if: github.ref_type == 'tag'
-    needs: [check, linux, windows]
+    needs: [check, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,7 +171,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: packages
-          pattern: nominal-*
+          pattern: nominal-{debian,fedora,arch}
           merge-multiple: true
       - name: Publish the release with the packages and their checksums
         env:
@@ -181,7 +182,7 @@ jobs:
           awk -v v="## ${TAG#v}" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md |
             sed "s#](patches)#](https://github.com/$GITHUB_REPOSITORY/tree/$TAG/patches)#" > notes.md
           test -s notes.md
-          echo "macOS: the .pkg follows when its build is done." >> notes.md
+          printf '%s\n' "Windows: the installer follows when its build is done." "macOS: the .pkg follows when its build is done." >> notes.md
           cd packages
           sha256sum * > sha256sums.txt
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
@@ -190,11 +191,42 @@ jobs:
             gh release create "$TAG" * --title "nominal ${TAG#v}" --notes-file ../notes.md --verify-tag --repo "$GITHUB_REPOSITORY"
           fi
 
-  # macOS joins the release that is out already
+  # Windows and macOS join the release that is out already, each when it is done. One after the other
+  # (concurrency), because both add to sha256sums.txt
+  release-windows:
+    if: github.ref_type == 'tag'
+    needs: [windows, release]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-files-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nominal-windows
+          path: packages
+      - name: Add the installer, the zip and their checksums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          FOLLOWS: "Windows: the installer follows"
+        run: |
+          cd packages
+          gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
+          for f in *.exe *.zip; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
+          gh release upload "$TAG" *.exe *.zip sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v "^$FOLLOWS" > notes.md
+          gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+
   release-macos:
     if: github.ref_type == 'tag'
     needs: [macos, release]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-files-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -206,12 +238,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          FOLLOWS: "macOS: the .pkg follows"
         run: |
           cd packages
           gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
           for f in *.pkg *.tar.gz; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
           gh release upload "$TAG" *.pkg *.tar.gz sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
-          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v '^macOS: the .pkg follows' > notes.md
+          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v "^$FOLLOWS" > notes.md
           gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
 
   # Only the newest build cache and build image of each kind are ever used again.

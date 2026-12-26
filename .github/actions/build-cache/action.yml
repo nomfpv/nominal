@@ -1,6 +1,7 @@
 # The build cache in ./cache: a re-run finds what its first attempt left in the Actions cache.
 # A new tag cannot read the caches of other tags, so it takes the last release's from its artifact.
 name: Take the build cache
+description: The build cache of this kind, from a first attempt of this run or from the last release
 inputs:
   kind:
     required: true

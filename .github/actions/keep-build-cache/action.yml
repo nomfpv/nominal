@@ -1,6 +1,7 @@
 # Keeps ./cache: in the Actions cache for a second attempt of this run (also after a failure,
 # the next attempt continues where this one stopped), and as an artifact for the next release.
 name: Keep the build cache
+description: Keeps the build cache for a second attempt of this run and for the next release
 inputs:
   kind:
     required: true

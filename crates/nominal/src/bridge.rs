@@ -328,6 +328,26 @@ fn plan(state: &Value, messages: &[&Value], cwd: &str) -> (Option<String>, Strin
     (None, prompt)
 }
 
+/// Where nominal notes the chat of Claude Code that a chat of nominal was opened from
+fn adopted_path(name: &str) -> PathBuf {
+    dir().join(format!("claude-chat-{name}.json"))
+}
+
+/// A chat of Claude Code opened in nominal goes on in that very session of claude, and stays one chat for Claude
+/// Code too: all before the user's new message is in it already
+fn adopt(state: &mut Value, name: &str, messages: &[&Value], cwd: &str) {
+    let Some(id) = std::fs::read(adopted_path(name)).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok()).and_then(|v| {
+        v["session"].as_str().filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).map(str::to_owned)
+    }) else {
+        return;
+    };
+    // The first turn after it was opened: only the user's new message is new to claude
+    let n = messages.len().saturating_sub(1);
+    if n > 0 {
+        *state = json!({"session": id, "count": n, "digest": digest(&messages[..n]), "cwd": cwd, "answered": false});
+    }
+}
+
 /// maki tells about plan mode in the messages, the last word counts
 fn planning(messages: &[&Value]) -> bool {
     let last = |what: &str| messages.iter().rposition(|m| text(m).contains(what));
@@ -1356,6 +1376,9 @@ fn chat(stream: &mut TcpStream, kind: Kind, body: &Value, session: &str) -> std:
     let program: &mut Option<Program> = held.as_deref_mut().unwrap_or(&mut unused);
     let mut state: Value =
         file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or(json!({}));
+    if kind == Kind::Claude && !plain && state["session"].is_null() {
+        adopt(&mut state, &name, &messages, &cwd);
+    }
     let (resume, prompt) = plan(&state, &messages, &cwd);
     let prompt = if plain {
         let system = body["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "system").map(text).collect::<Vec<_>>();

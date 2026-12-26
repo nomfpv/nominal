@@ -1,10 +1,12 @@
 -- /resume-claude: go on with a chat of Claude Code from this folder. Claude Code keeps them in ~/.claude/projects/<folder>/<id>.jsonl;
--- the one that is picked becomes a chat of nominal with all its messages, on the model that is chosen now.
+-- the one that is picked becomes a chat of nominal with all its messages, on the model that is chosen now. Claude goes on in
+-- that very chat of Claude Code, so Claude Code has all that is said in nominal, and the other way round.
 local util = require("nominal.util")
 local ListPicker = require("maki.list_picker")
 
 local M = {}
--- Which chat of nominal each chat of Claude Code became: { [path] = { session, size, touched } }
+-- Which chat of nominal each chat of Claude Code became: { [path] = { session, size, touched, direct } }. size: how big the
+-- file was when nominal last had it; direct: Claude goes on in it, so the file has all of nominal's chat
 local IMPORTS = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "claude-chats.json")
 local function imports()
   return util.read_json(IMPORTS) or {}
@@ -24,6 +26,14 @@ local function stored(id)
   return false
 end
 local TAIL = 256 * 1024 -- the title and the last prompt are written again and again, so the end of the file has them
+-- Where the bridge learns which chat of Claude Code to go on in
+local function hint(session)
+  return maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "bridge", "claude-chat-" .. session:gsub("[^%w%-]", ""):sub(1, 80) .. ".json")
+end
+local function forget(session)
+  maki.session.delete(session)
+  maki.fs.rm(hint(session))
+end
 
 -- Where Claude Code keeps the chats of a folder: every character that is not a letter or a digit becomes "-"
 function M.folder(cwd)
@@ -55,17 +65,13 @@ end
 
 -- How the chat was started: "cli" in Claude Code itself, "sdk-cli" with `claude -p`, as nominal starts it for its own
 -- chats and workers. Every entry says it; the end is read first, as it is read for the title
+-- How it began: one that nominal went on with has `claude -p`'s mark further on
 local function entrypoint(path, size)
   local function find(offset, len)
     local bytes = maki.fs.read_bytes(path, { offset = offset, len = len })
-    local text = bytes and buffer.tostring(bytes) or ""
-    local last
-    for e in text:gmatch('"entrypoint"%s*:%s*"([^"]*)"') do
-      last = e
-    end
-    return last
+    return (bytes and buffer.tostring(bytes) or ""):match('"entrypoint"%s*:%s*"([^"]*)"')
   end
-  local found = find(size > TAIL and -TAIL or 0)
+  local found
   local at = 0
   while not found and at < size and at < 8 * 1024 * 1024 do
     found = find(at, 1024 * 1024)
@@ -406,15 +412,17 @@ function M.resume(arg)
   -- Opened before: that chat of nominal again. Unless nobody wrote in it and Claude Code's chat went on since
   local all = imports()
   local known = all[pick.path]
+  local before -- the chat of nominal it was: it goes once the new one is in front
   if known and stored(known.session) then
-    if known.touched or known.size == pick.size then
+    -- Claude Code went on with it since: it is read again, nothing of nominal's is lost, the file has it all
+    if known.size == pick.size or known.touched and not known.direct then
       local ok, ferr = maki.session.focus(known.session)
       if ok then
         return
       end
       return maki.ui.flash("Could not open it: " .. tostring(ferr))
     end
-    maki.session.delete(known.session)
+    before = known.session
   end
   maki.ui.flash("Loading the chat of Claude Code …")
   local messages, err = M.messages(pick.path)
@@ -426,8 +434,12 @@ function M.resume(arg)
   if not id then
     return maki.ui.flash("Could not open it: " .. tostring(nerr))
   end
+  if before then
+    forget(before)
+  end
+  util.write_json(hint(id), { session = pick.id })
   all = imports()
-  all[pick.path] = { session = id, size = pick.size }
+  all[pick.path] = { session = id, size = pick.size, direct = true }
   util.write_json(IMPORTS, all)
   maki.ui.flash(("Went on with the chat of Claude Code: %d messages"):format(#messages))
 end
@@ -456,7 +468,7 @@ local function sweep(left)
   local changed = false
   for path, known in pairs(all) do
     if not known.touched and not live[known.session] then
-      maki.session.delete(known.session)
+      forget(known.session)
       all[path], changed = nil, true
     end
   end
@@ -464,6 +476,42 @@ local function sweep(left)
     util.write_json(IMPORTS, all)
   end
 end
+-- What Claude said in nominal is in the file now: it is no news of Claude Code's
+local began = {} -- session -> how big its file of Claude Code was when the turn began
+local function file_of(session)
+  for path, known in pairs(imports()) do
+    if known.session == session and known.direct then
+      return path
+    end
+  end
+end
+maki.api.create_autocmd("TurnStart", {
+  callback = function(ev)
+    local path = file_of(ev.data.session_id)
+    local meta = path and maki.fs.metadata(path)
+    began[ev.data.session_id] = meta and meta.size or nil
+  end,
+})
+maki.api.create_autocmd("TurnEnd", {
+  callback = function(ev)
+    local session = ev.data.session_id
+    local start = began[session]
+    began[session] = nil
+    maki.async.spawn(function()
+      maki.async.sleep(2000) -- claude writes its last lines after the answer
+      local all = imports()
+      for path, known in pairs(all) do
+        local meta = known.session == session and known.direct and maki.fs.metadata(path)
+        if meta then
+          -- Another model answered: that is in nominal only, so the chat isn't read again from the file
+          known.direct = meta.size > (start or known.size)
+          known.size = math.max(meta.size, known.size or 0)
+          util.write_json(IMPORTS, all)
+        end
+      end
+    end)
+  end,
+})
 maki.api.create_autocmd("SessionEnd", {
   callback = function(ev)
     local reason = ev.data.reason

@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- A chat of Claude Code opened with /resume-claude goes on in that very chat of Claude Code when Claude answers, no copy:
+  Claude Code's /resume has all that was said in nominal, and what was said in Claude Code since is there the next time
+  it is opened in nominal
+
 ## 2.3.0
 
 - Claude's own agents in the background are only on the board of workers, no longer also as "In the background"

@@ -1453,6 +1453,57 @@ def resume_claude_once(check):
 
 
 @test
+def resume_claude_direct(check):
+    """With Claude, a chat of Claude Code goes on in that very chat of Claude Code: no copy, Claude Code has all of it.
+    It stays on nominal's list though `claude -p` went on in it, and what Claude Code adds later is there next time"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    folder, chat, _ = claude_code_chat(box.work)
+    # Claude Code marks every entry with how it was started
+    chat = "".join(json.dumps({**json.loads(l), "entrypoint": "cli"}) + "\n" if '"uuid"' in l else l + "\n" for l in chat.splitlines())
+    target = box.home / ".claude" / "projects" / folder
+    target.mkdir(parents=True)
+    last = [e["uuid"] for e in map(json.loads, (l for l in chat.splitlines() if '"uuid"' in l))
+            if e.get("type") in ("user", "assistant") and not e.get("isSidechain")][-1]
+    went_on = json.dumps({"type": "user", "uuid": "p1", "parentUuid": last, "isSidechain": False, "sessionId": "abc",
+                          "message": {"role": "user", "content": "from nominal"}, "entrypoint": "sdk-cli"}) + "\n"
+    (target / "abc.jsonl").write_text(chat + went_on)
+    stored = lambda: sorted(p.stem for p in (box.home / ".local" / "state" / "maki" / "sessions").glob("*.jsonl"))
+    turns = lambda: [c for c in cli_calls(box) if "bypassPermissions" in c["args"] or "auto" in c["args"]]
+    m = check.maki(box=box, keys=(), launcher=True)
+    try:
+        m.ready()
+        m.send("/resume-claude")
+        check(m.wait("Calc question"), "one that `claude -p` went on with is still on the list", m.screen())
+        m.key(ESC, 0.5)
+        m.send("/resume-claude abc")
+        check(m.wait("MARK-CC", 20), "it opens", m.screen())
+        m.send("please go on")
+        check(m.wait(lambda: turns(), 20) and m.wait("Claude answers", 15), "Claude answers", m.screen())
+        c = turns()[-1]
+        check(c["resume"] == "abc" and c["prompt"].strip() == "please go on", "in the chat of Claude Code, with only the new words", (c["resume"], c["prompt"][:300]))
+        m.send("and more")
+        check(m.wait(lambda: len(turns()) > 1, 20), "the next turn", m.screen())
+        check(turns()[-1]["resume"] == "abc", "goes on there too", turns()[-1]["resume"])
+        time.sleep(3)
+        kept = stored()
+        m.send("/resume-claude abc")
+        time.sleep(2)
+        check(stored() == kept, "opened again without news it is the same chat", (kept, stored()))
+        (target / "abc.jsonl").write_text(chat + went_on + json.dumps({"type": "assistant", "uuid": "z9", "parentUuid": "p1", "isSidechain": False,
+            "sessionId": "abc", "message": {"role": "assistant", "content": [{"type": "text", "text": "LATER-IN-CC"}]}}) + "\n")
+        m.send("/resume-claude abc")
+        check(m.wait("LATER-IN-CC", 20), "what Claude Code said since is there", (m.screen()[-600:], (box.home / ".nominal" / "claude-chats.json").read_text(), [c["cwd"] for c in turns()], folder))
+        check(len(stored()) == len(kept), "in place of the chat before, not beside it", (kept, stored()))
+        m.send("one more")
+        check(m.wait(lambda: len(turns()) > 2, 20) and turns()[-1]["resume"] == "abc" and turns()[-1]["prompt"].strip() == "one more",
+              "and Claude goes on in the same chat of Claude Code", (turns()[-1]["resume"], turns()[-1]["prompt"][:300]))
+    finally:
+        m.close()
+        box.remove()
+
+
+@test
 def resume_after_leaving(check):
     """On leaving, nominal shows `nominal --resume <id>`, and that brings back the chat, one of Claude Code too"""
     box = Box({})
@@ -2430,6 +2481,10 @@ def answer(prompt):
         f.write(json.dumps({"agy": agy, "args": args, "prompt": prompt, "cwd": os.getcwd(), "pid": os.getpid(), "resume": session if count else resume,
                             "model": option("--model"), "env": sorted(os.environ), "agent": os.environ.get("NOMINAL_AGENT")}) + "\n")
     count += 1
+    # Like claude it writes on in the chat it goes on with
+    kept = os.path.join(os.path.expanduser("~"), ".claude", "projects", "".join(c if c.isalnum() else "-" for c in os.getcwd()), "%s.jsonl" % session)
+    if not agy and os.path.exists(kept):
+        with open(kept, "a", encoding="utf-8") as f: f.write(json.dumps({"type": "last-prompt", "sessionId": session, "entrypoint": "sdk-cli"}) + "\n")
     if agy: out({"event": "init", "conversation_id": session})
     else: out({"type": "system", "subtype": "init", "session_id": session})
     # Like claude it doesn't repeat a message with one of its own notices in it

@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.5
 
 - The Konsole profile of nominal never opens links on a plain click itself: a click on a path or file:// link opens it
   only in nominal, Ctrl+click in the desktop's app

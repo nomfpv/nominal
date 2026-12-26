@@ -23,7 +23,24 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 
 ## Installing
 
-The [release](https://github.com/nomfpv/nominal/releases/latest) has a package for each system:
+The quickest way, for your user only, without a package and without sudo or admin rights. `nominal update` then takes each new
+release by itself:
+
+```sh
+# Linux (x86_64) and macOS (Apple silicon)
+curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
+```
+
+They download the programs of the newest release, check their checksum and run `nominal install`, which puts them in your home
+folder (Windows: `%LOCALAPPDATA%\nominal`).
+
+Or a package, which your package manager then updates. The [release](https://github.com/nomfpv/nominal/releases/latest) has one
+for each system:
 
 | System | File | Install | Remove |
 |---|---|---|---|
@@ -31,7 +48,7 @@ The [release](https://github.com/nomfpv/nominal/releases/latest) has a package f
 | Fedora | `nominal-….rpm` | `sudo dnf install ./nominal-*.rpm` | `sudo dnf remove nominal` |
 | Debian, Ubuntu | `nominal_….deb` | `sudo apt install ./nominal_*.deb` | `sudo apt remove nominal` |
 | Arch, CachyOS | `nominal-….pkg.tar.zst` | `sudo pacman -U nominal-*.pkg.tar.zst` | `sudo pacman -R nominal` |
-| other Linux | `nominal-linux-x86_64.tar.gz` | unpack it, `./nominal install` | see [Uninstall](#uninstall) |
+| other Linux | `nominal-linux-x86_64.tar.gz` | unpack it, `./nominal install` (what install.sh does) | see [Uninstall](#uninstall) |
 | macOS (Apple silicon) | `nominal-macos-aarch64.pkg` | double-click it (right-click, "Open" the first time) | see [Uninstall](#uninstall) |
 
 Every package has nominal's own build of maki 0.8.2 in it, with the name it shows changed to "miku" (folders keep the name maki).

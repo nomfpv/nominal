@@ -52,7 +52,18 @@ can be clicked too.
 > [!WARNING]
 > nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
 
-Everything is on the [page of the newest release](https://github.com/nomfpv/nominal/releases/latest):
+```sh
+# Linux and macOS
+curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
+```
+
+```powershell
+# Windows
+irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
+```
+
+That is for your user alone, without sudo, and nominal updates itself. Or take a package from the
+[page of the newest release](https://github.com/nomfpv/nominal/releases/latest), which your package manager updates:
 
 | | |
 |---|---|

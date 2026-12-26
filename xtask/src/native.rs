@@ -115,5 +115,22 @@ pub fn macos(root: &Path, dist: &Path, ver: &str) -> Result {
     if set_up.trim() != ver {
         return Err(format!("the first start did not set up nominal {ver}"));
     }
-    Ok(())
+
+    // The same programs without a package, for install.sh: `nominal install` puts them in the home
+    // folder, and `nominal update` takes the next one of these
+    let built = install::nominal(root)?;
+    let raw = maki::build(&install::maki_tree(root)?, "release")?;
+    let pack = root.join("target/package/macos/tar");
+    let _ = fs::remove_dir_all(&pack);
+    fs::create_dir_all(pack.join("nominal")).map_err(|e| e.to_string())?;
+    let copy = |from: &Path, to: &Path| fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
+    for name in ["nominal", "nominal-setup"] {
+        copy(&built.join(name), &pack.join("nominal").join(name))?;
+    }
+    copy(&raw, &pack.join("nominal/maki"))?;
+    for f in ["LICENSE", "THIRD_PARTY.md", "INSTALL.md"] {
+        copy(&root.join(f), &pack.join("nominal").join(f))?;
+    }
+    let tar = dist.join(format!("nominal-macos-{arch}.tar.gz"));
+    sh(Command::new("tar").arg("-czf").arg(&tar).arg("nominal").current_dir(&pack))
 }

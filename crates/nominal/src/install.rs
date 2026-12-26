@@ -18,6 +18,8 @@ const RELEASE: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("nominal-windows-x86_64.zip")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("nominal-linux-x86_64.tar.gz")
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("nominal-macos-aarch64.tar.gz")
 } else {
     None
 };

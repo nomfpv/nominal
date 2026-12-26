@@ -1,5 +1,13 @@
 # What's new
 
+## Next
+
+- **Installing with one command**, for your user alone and without sudo or admin rights:
+  `curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh` on Linux and macOS,
+  `irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex` on Windows. nominal then updates itself
+- macOS gets a `nominal-macos-aarch64.tar.gz` too, for that command and for `nominal update`
+- Without `xz` the desktop setup on Linux skips the font instead of failing
+
 ## 2.2.1
 
 - **A worker continued with `nominal agent run --resume` is back on the board** while it works, and `Alt+W` and `x` know it

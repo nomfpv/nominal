@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.2
 
 - **Installing with one command**, for your user alone and without sudo or admin rights:
   `curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh` on Linux and macOS,

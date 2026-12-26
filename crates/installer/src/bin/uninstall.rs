@@ -1,5 +1,5 @@
 //! nominal-uninstall.exe: takes nominal off this Windows again.  Your keys, chats and settings
-//! go only if you say so.  `--quiet` keeps them and asks nothing.
+//! go only if you say so.  `--quiet` keeps them and asks nothing, `--all` takes them too and asks nothing.
 
 use nominal_installer::{APP_KEY, Result, ask, base, edit_path, pause, reg, shell_folder, step, var};
 use std::fs;
@@ -7,11 +7,12 @@ use std::path::Path;
 use std::process::Command;
 
 fn main() {
-    let quiet = std::env::args().skip(1).any(|a| a == "--quiet" || a == "/S");
+    let all = std::env::args().skip(1).any(|a| a == "--all");
+    let quiet = all || std::env::args().skip(1).any(|a| a == "--quiet" || a == "/S");
     if !quiet && !ask("Remove nominal from this computer?", true) {
         return;
     }
-    let everything = !quiet && ask("Also delete your API keys, chats and settings?", false);
+    let everything = all || !quiet && ask("Also delete your API keys, chats and settings?", false);
     let code = match uninstall(everything) {
         Ok(()) => {
             println!("\nnominal is removed.");
@@ -42,7 +43,16 @@ fn uninstall(everything: bool) -> Result {
     if bin.exists() {
         let away = base.join("bin-removed");
         let _ = fs::remove_dir_all(&away);
-        fs::rename(&bin, &away).map_err(|_| "nominal is still running. Close all its windows and try again.".to_owned())?;
+        // `nominal uninstall` starts this and ends right after: give it a moment
+        let mut moved = fs::rename(&bin, &away);
+        for _ in 0..10 {
+            if moved.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            moved = fs::rename(&bin, &away);
+        }
+        moved.map_err(|_| "nominal is still running. Close all its windows and try again.".to_owned())?;
         step("Programs");
         remove(&away);
     }

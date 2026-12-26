@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 2.3.2
 
 - `nominal remote`: every running nominal can be watched and steered from the leaf app on the phone, over your own SSH,
   without starting anything first. `nominal remote off` turns it off. docs/REMOTE.md says how it works

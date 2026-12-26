@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.3
 
 - On leaving, the line to come back says `nominal --resume <id>`, not the path of maki inside nominal
 

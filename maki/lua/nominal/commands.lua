@@ -119,6 +119,7 @@ end
 -- A message for a Claude that works goes into the work that runs: the bridge hands it over, and claude takes it after the tool
 -- it is at, without being interrupted. maki would keep it until the whole answer is done. False where that isn't possible.
 local steered = {} -- session -> texts handed over in this turn
+local hand
 local function steer(st)
   local now = st and meter.chat(st.session_id).now
   local text = st and util.trim(st.text) or ""
@@ -130,6 +131,10 @@ local function steer(st)
   if not ok then
     return false
   end
+  return hand(session, text)
+end
+-- The bridge passes {text} on to the claude that works in {session}
+hand = function(session, text)
   local all = steered[session] or {}
   steered[session] = all
   all[#all + 1] = text
@@ -271,7 +276,7 @@ local function stop_and_send(session)
   return true
 end
 
--- Ctrl+X Ctrl+S (like Claude Code) or Alt+S: a running command goes to the background, so that the message gets there now.
+-- Ctrl+X Ctrl+S (like Claude Code), Alt+S or Ctrl+Enter (where the terminal tells it from Enter): a running command goes to the background, so that the message gets there now.
 local function send_now(ev)
   local st = ev.input
   if not st then
@@ -279,6 +284,29 @@ local function send_now(ev)
   end
   local session, empty = st.session_id, util.trim(st.text) == ""
   local now = meter.chat(session).now
+  -- What waits in maki's queue goes into Claude's work too
+  local waits = empty and now and now.subscription == "claude-sub" and still_queued(session) or {}
+  if #waits > 0 then
+    maki.async.spawn(function()
+      for _, text in ipairs(waits) do
+        if not maki.ui.action("pop_queue") then
+          return
+        end
+        local mine = queued[session] or {}
+        for i, t in ipairs(mine) do
+          if t == text then
+            table.remove(mine, i)
+            break
+          end
+        end
+        hand(session, util.trim(text))
+      end
+      if next(now.running) then
+        meter.to_background(session)
+      end
+    end)
+    return
+  end
   if steer(st) or (empty and now and (now.steer or 0) > 0) then
     if next(now.running) then -- it takes the message when the command is out of the way
       maki.async.spawn(function()
@@ -305,6 +333,7 @@ local function send_now(ev)
   sent(st, 50)
 end
 maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, without waiting for the answer or command" })
+maki.keymap.set("i", "<C-CR>", send_now, { desc = "Send now, without waiting for the answer or command" })
 if util.MAC then -- maki binds only Alt+T itself
   util.alt("t", function()
     maki.api.run_command("/thinking")

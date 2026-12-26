@@ -1,5 +1,12 @@
 # What's new
 
+## Next
+
+- Ctrl+Enter sends now, like Alt+S, in terminals that tell it from Enter (Konsole does). With the input empty it passes
+  what waits in the queue into Claude's work at once
+- A waiting message has the same ❯ as the input, in the queue and on the board
+- A test makes sure that `/exit` ends nominal also while workers or a stuck answer run
+
 ## 2.2.7
 
 - `nominal update` says from which version to which it updated, and downloads nothing when the newest one is already

@@ -146,7 +146,7 @@ local function collect(session, s, now)
       key = "steer-" .. i,
       rank = 4,
       state = "queued",
-      text = mine[i],
+      text = "❯ " .. mine[i],
       info = "goes along with the next step",
       hint = turn and next(turn.running) and { "Alt+S", "now" } or nil,
     })

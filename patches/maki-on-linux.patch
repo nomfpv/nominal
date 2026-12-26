@@ -1403,7 +1403,7 @@ index 8aa8296..ea7448a 100644
 +    queue_len as u16
  }
  
-+const MARK: &str = "› ";
++const MARK: &str = "❯ ";
 +/// nominal: what waits for the turn says so, in the yellow of the lines above
 +const LABEL: &str = "Queued  ";
 +const LABEL_COLOR: ratatui::style::Color = ratatui::style::Color::Rgb(0xe8, 0xcf, 0xa0);

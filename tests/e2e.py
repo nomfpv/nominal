@@ -726,7 +726,7 @@ def steering(check):
     box = Box({})
     box.program("claude", FAKE_CLI)
     turns = lambda: [c for c in cli_calls(box) if "--input-format" in c["args"]]
-    for name, key in (("Enter", ENTER), ("Alt+S", alt("s"))):
+    for name, key in (("Enter", ENTER), ("Alt+S", alt("s")), ("Ctrl+Enter", ESC + "[13;5u")):
         m = check.maki(box=box, keys=(), launcher=True)
         m.ready()
         n = len(turns())
@@ -734,7 +734,7 @@ def steering(check):
         check(m.wait("step one"), name + ": it works", m.screen())
         m.type("use blue")
         m.key(key, 0.1)
-        check(m.wait(lambda: re.search(r"Queued +use blue +goes along with the next step", m.screen()), 2) and m.input_line() in ("", "Add something while it works"),
+        check(m.wait(lambda: re.search(r"Queued +\u276f use blue +goes along with the next step", m.screen()), 2) and m.input_line() in ("", "Add something while it works"),
               name + ": the line shows the message and where it is", m.screen())
         check(m.wait("Heard: use blue", 6) and "you use blue" in m.screen().replace("*", ""), name + ": it is taken after the step and stands in the chat", m.screen())
         check(m.wait("step two") and m.wait("Claude answers"), name + ": the work goes on", m.screen())
@@ -753,8 +753,21 @@ def steering(check):
     check(m.wait("step one"), "with a notice in it: it works", m.screen())
     m.type("use red")
     m.key(ENTER, 0.1)
-    check(m.wait(lambda: re.search(r"Queued +use red", m.screen()), 2), "with a notice in it: the message is shown", m.screen())
+    check(m.wait(lambda: re.search(r"Queued +\u276f use red", m.screen()), 2), "with a notice in it: the message is shown", m.screen())
     check(m.wait("Heard: use red", 6) and m.wait("Claude answers"), "with a notice in it: it is taken and the answer ends", m.screen())
+    m.close()
+    # What waits in maki's queue: Ctrl+Enter in the empty input passes it on now
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("twosteps slowsteps lateecho")
+    check(m.wait("Waiting for the model", 3) or m.wait("Working", 1), "queued: it starts", m.screen())
+    m.type("use pink")
+    m.key(ENTER, 0.1)
+    check(m.wait(lambda: re.search(r"Queued +\u276f +use pink", m.screen()), 6), "queued: not taken yet, it waits in maki's queue", m.screen())
+    check(m.wait("step one", 6), "queued: it works", m.screen())
+    m.key(ESC + "[13;5u", 0.1)
+    check(m.wait("Heard: use pink", 12), "queued: Ctrl+Enter in the empty input passes it into the work", m.screen())
+    check(m.wait("Claude answers") and not re.search(r"\u276f +use pink", m.screen()), "queued: and it is out of the queue", m.screen())
     m.close()
     # The bridge doesn't take it: it waits in maki's queue, still shown
     m = check.maki(box=box, keys=(), launcher=True)
@@ -763,8 +776,8 @@ def steering(check):
     m.wait("some words")
     m.type("use green")
     m.key(ENTER, 0.1)
-    check(m.wait(lambda: re.search(r"Queued +use green", m.screen()), 2), "not taken: the message is shown at once", m.screen())
-    check(m.wait(lambda: re.search(r"Queued +\u203a +use green", m.screen()), 8), "not taken: it waits in the queue", m.screen())
+    check(m.wait(lambda: re.search(r"Queued +\u276f use green", m.screen()), 2), "not taken: the message is shown at once", m.screen())
+    check(m.wait(lambda: re.search(r"Queued +\u276f +use green", m.screen()), 8), "not taken: it waits in the queue", m.screen())
     m.close()
     m = check.maki(box=box, keys=(), launcher=True)
     m.ready()
@@ -950,7 +963,7 @@ def strip(check):
     m.key("\x02", 0.1)
     check(line("In the background", r"sleep 6; echo finished +[1-9]s"), "Ctrl+B: the same line says in the background, the time goes on", m.screen())
     m.send("next one")
-    check(line("Queued", "\u203a next one"), "a waiting message stands right above the input", m.screen())
+    check(line("Queued", "\u276f next one"), "a waiting message stands right above the input", m.screen())
     rows = m.term.lines()
     at = lambda text: max((i for i, l in enumerate(rows) if text in l), default=-1)  # the last: the input is at the bottom
     q = at("Queued")
@@ -1263,6 +1276,57 @@ def background_batch(check):
     check("working" not in m.screen(), "and is not shown as working any more", m.screen())
 
 
+@test
+def exit_with_background(check):
+    """/exit while something runs in the background says what stops, and a second /exit ends nominal"""
+    def script(body):
+        if body["messages"][-1]["role"] == "tool":
+            return reply("started")
+        return reply(tools=[("bash", {"command": "sleep 60", "background": True})])
+
+    m = check.maki(script, launcher=True)
+    m.ready()
+    m.send("go")
+    check(m.wait("started", 20), "a command runs in the background", m.screen())
+    m.send("/exit")
+    check(m.wait("stops if you quit again", 3), "the first /exit says what stops", m.screen())
+    check(m.term.running(), "and nominal stays", m.screen())
+    m.send("/exit")
+    check(m.wait(lambda: not m.term.running(), 10), "the second /exit ends nominal", m.screen())
+    # Workers that run on
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 60)}), box=box, launcher=True)
+        m.ready()
+        m.send("askthem")
+        check(m.wait("2 working", 15), "workers work", m.screen())
+        m.send("/exit")
+        check(m.wait(lambda: not m.term.running() or "quit again" in m.screen(), 5), "workers: the first /exit says what stops", m.screen())
+        check("Queued" not in m.screen(), "workers: /exit is not queued as a message", m.screen())
+        m.send("/exit")
+        check(m.wait(lambda: not m.term.running(), 10), "workers: the second /exit ends nominal", m.screen())
+    finally:
+        m.close()
+        box.remove()
+    # A Claude whose answer never ends
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("flowing noecho")
+        check(m.wait("Writing", 10), "Claude works", m.screen())
+        time.sleep(1)
+        m.send("/exit")
+        time.sleep(0.5)
+        if m.term.running():
+            m.send("/exit")
+        check(m.wait(lambda: not m.term.running(), 10), "Claude that doesn't end: /exit ends nominal", m.screen())
+    finally:
+        m.close()
+        box.remove()
+
+
 def claude_code_chat(work, big=False):
     """A chat of Claude Code as it lies in ~/.claude/projects: a rewind left one branch behind, and a subagent wrote beside it.
     Between the messages Claude Code writes notes of its own (attachments, timings), and a compaction cut off what came
@@ -1388,6 +1452,7 @@ def force_send(check):
     for name, keys, enter in (
         ("Ctrl+X Ctrl+S", [CTRL_X, CTRL_S], False),
         ("Alt+S", [alt("s")], False),
+        ("Ctrl+Enter", [ESC + "[13;5u"], False),
         ("Ctrl+X Ctrl+S after Enter", [CTRL_X, CTRL_S], True),
     ):
         m = check.maki(script, launcher=True)
@@ -1399,7 +1464,7 @@ def force_send(check):
             m.key(ENTER, 0.4)
         for k in keys:
             m.key(k, 0.2)
-        check(m.wait(lambda: re.search(r"Queued +\u203a hurry up", m.screen()), 2), name + ": the line says where the message is", m.screen())
+        check(m.wait(lambda: re.search(r"Queued +\u276f hurry up", m.screen()), 2), name + ": the line says where the message is", m.screen())
         check(m.wait("Got:", 8) and "hurry up" in last_user(m.main_chats()[-1]["body"]), name + ": it is answered", m.screen())
         check(m.wait(lambda: m.input_line() == "", 5) and "w15" in m.screen() and "ancelled" not in m.screen(), name + ": nothing was stopped", m.screen())
         m.close()
@@ -2303,6 +2368,7 @@ def answer(prompt):
     if agy: out({"event": "init", "conversation_id": session})
     else: out({"type": "system", "subtype": "init", "session_id": session})
     # Like claude it doesn't repeat a message with one of its own notices in it
+    if stays and "lateecho" in prompt: time.sleep(5)
     if stays and "<task-notification>" not in prompt and "noecho" not in prompt:
         out({"type": "user", "session_id": session, "isReplay": True, "message": {"role": "user", "content": prompt}})
     last = prompt[-300:]
@@ -2338,7 +2404,7 @@ def answer(prompt):
              "tool_use_result": {"type": "update", "structuredPatch": [{"lines": [" same", "-old price", "+new price"]}]}})
         use("f1", "make prices"); out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "f1", "content": "no rule for prices", "is_error": True}]}})
     if "twosteps" in last:
-        use("t1", "step one"); time.sleep(2.5); used("t1", "ok")
+        use("t1", "step one"); time.sleep(8 if "slowsteps" in last else 2.5); used("t1", "ok")
         extra = []
         while not inbox.empty(): extra.append(inbox.get())
         for m in [m for m in extra if m["type"] == "user"]:

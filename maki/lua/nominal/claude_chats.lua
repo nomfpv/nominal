@@ -85,35 +85,107 @@ local function blocks(content)
   return out
 end
 
--- The messages of the chat as it was last: from its newest message back along parentUuid. Branches that were left
--- (a rewind) and side chats of subagents stay out. A summary after a compaction starts it.
+local CHUNK = 8 * 1024 * 1024 -- a chat of Claude Code can be hundreds of MB, more than maki reads at once
+
+-- Every line of the file with the byte where it starts, read a piece at a time
+local function each_line(path, size, fn)
+  local offset, carry, carry_at = 0, "", 0
+  while offset < size do
+    local bytes = maki.fs.read_bytes(path, { offset = offset, len = CHUNK })
+    if not bytes then
+      return false
+    end
+    local text = buffer.tostring(bytes)
+    if text == "" then
+      break
+    end
+    local pos = 1
+    while true do
+      local nl = text:find("\n", pos, true)
+      if not nl then
+        break
+      end
+      if carry ~= "" then
+        fn(carry .. text:sub(pos, nl - 1), carry_at)
+        carry = ""
+      else
+        fn(text:sub(pos, nl - 1), offset + pos - 1)
+      end
+      pos = nl + 1
+    end
+    if pos <= #text then
+      if carry == "" then
+        carry_at = offset + pos - 1
+      end
+      carry = carry .. text:sub(pos)
+    end
+    offset = offset + #text
+  end
+  if carry ~= "" then
+    fn(carry, carry_at)
+  end
+  return true
+end
+
+-- The messages of the chat as it was last: from its newest message back along parentUuid, through the notes Claude Code
+-- puts in between (attachments, timings). Branches that were left (a rewind) and side chats of subagents stay out. A
+-- compaction ends it: its summary is the first message. Only the lines of that chain are decoded a second time.
 function M.messages(path)
-  local text = maki.fs.read(path)
-  if not text then
+  local meta = maki.fs.metadata(path)
+  if not meta then
     return nil, "can't read " .. path
   end
-  local by, last = {}, nil
-  for line in text:gmatch("[^\n]+") do
-    if line:find('"type":%s*"user"') or line:find('"type":%s*"assistant"') or line:find('"compact_boundary"', 1, true) then
+  local by, results, last = {}, {}, nil
+  local ok = each_line(path, meta.size, function(line, at)
+    if line:find('"uuid":', 1, true) then
       local e = decode(line)
-      if e and e.uuid and not e.isSidechain and (e.type == "user" or e.type == "assistant" or e.subtype == "compact_boundary") then
-        by[e.uuid] = e
-        if e.type ~= "system" then
-          last = e
+      if e and type(e.uuid) == "string" and not e.isSidechain then
+        by[e.uuid] = { uuid = e.uuid, parent = e.parentUuid, at = at, len = #line, compact = e.subtype == "compact_boundary" }
+        if e.type == "user" or e.type == "assistant" then
+          last = e.uuid
+        end
+        -- Calls made at the same time: each result hangs on its own call, beside the chain
+        if e.type == "user" and type(e.parentUuid) == "string" and line:find('"tool_result"', 1, true) then
+          results[e.parentUuid] = results[e.parentUuid] or {}
+          table.insert(results[e.parentUuid], by[e.uuid])
         end
       end
     end
+  end)
+  if not ok then
+    return nil, "can't read " .. path
   end
-  local chain, e, guard = {}, last, 0
-  while e and guard < 200000 do
-    chain[#chain + 1] = e
-    e, guard = e.parentUuid and by[e.parentUuid], guard + 1
+  local back, on, u, guard = {}, {}, last, 0
+  while u and by[u] and not by[u].compact and guard < 1000000 do
+    back[#back + 1] = by[u]
+    on[u] = true
+    u, guard = by[u].parent, guard + 1
+  end
+  -- Oldest first (chain[#chain] is the oldest, as the loop below expects), with the results beside the chain right after their call
+  local forward = {}
+  for i = #back, 1, -1 do
+    forward[#forward + 1] = back[i]
+    for _, r in ipairs(results[back[i].uuid] or {}) do
+      if not on[r.uuid] then
+        forward[#forward + 1] = r
+      end
+    end
+  end
+  local chain = {}
+  for i = #forward, 1, -1 do
+    chain[#chain + 1] = forward[i]
+  end
+  by, results, back, forward = nil, nil, nil, nil
+  for i = 1, #chain do
+    local bytes = maki.fs.read_bytes(path, { offset = chain[i].at, len = chain[i].len })
+    local e = bytes and decode(buffer.tostring(bytes))
+    chain[i] = e or {}
   end
   local messages = {}
   for i = #chain, 1, -1 do
     local x = chain[i]
     local m = type(x.message) == "table" and x.message
-    if m and not x.isMeta and not x.isApiErrorMessage then
+    if m and (x.type == "user" or x.type == "assistant") and not x.isMeta and not x.isApiErrorMessage then
       local role = x.type == "assistant" and "assistant" or "user"
       local content = blocks(m.content)
       if #content > 0 then

@@ -1242,19 +1242,31 @@ def background_batch(check):
     check("working" not in m.screen(), "and is not shown as working any more", m.screen())
 
 
-def claude_code_chat(work):
-    """A chat of Claude Code as it lies in ~/.claude/projects: a rewind left one branch behind, and a subagent wrote beside it."""
+def claude_code_chat(work, big=False):
+    """A chat of Claude Code as it lies in ~/.claude/projects: a rewind left one branch behind, and a subagent wrote beside it.
+    Between the messages Claude Code writes notes of its own (attachments, timings), and a compaction cut off what came
+    before. big: with more than maki reads at once in front, and a line longer than one piece that is read"""
     def entry(uuid, parent, kind, content, **more):
         return {"uuid": uuid, "parentUuid": parent, "type": kind, "isSidechain": False, "sessionId": "abc",
                 "message": {"role": kind, "content": content}, **more}
-    lines = [
-        entry("u1", None, "user", "what does calc do"),
-        entry("a1", "u1", "assistant", [{"type": "thinking", "thinking": "hm"}], **{"message": {"role": "assistant", "id": "m1",
+    lines = []
+    if big:
+        blob = "x" * (1024 * 1024)
+        lines += [{"type": "api-request-blob", "sessionId": "abc", "body": blob} for _ in range(70)]
+    lines += [
+        entry("o1", None, "user", "BEFORE COMPACTION"),
+        {"uuid": "c1", "parentUuid": None, "logicalParentUuid": "o1", "type": "system", "subtype": "compact_boundary",
+         "isSidechain": False, "sessionId": "abc"},
+        entry("sum", "c1", "user", "SUMMARY-CC of what came before", isCompactSummary=True),
+        entry("u1", "sum", "user", "what does calc do"),
+        {"uuid": "at1", "parentUuid": "u1", "type": "attachment", "isSidechain": False, "attachment": {"type": "todo"}},
+        entry("a1", "at1", "assistant", [{"type": "thinking", "thinking": "hm"}], **{"message": {"role": "assistant", "id": "m1",
               "content": [{"type": "thinking", "thinking": "hm"}]}}),
         entry("a2", "a1", "assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "calc.py"}}]),
         entry("r1", "a2", "user", [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "def add(a, b)"}]}]),
-        entry("a3", "r1", "assistant", [{"type": "text", "text": "OLD BRANCH ANSWER"}]),
-        entry("a4", "r1", "assistant", [{"type": "text", "text": "It adds two numbers, MARK-CC."}]),
+        entry("a3", "r1", "assistant", [{"type": "text", "text": "OLD BRANCH ANSWER" + ("y" * 9 * 1024 * 1024 if big else "")}]),
+        {"uuid": "sy1", "parentUuid": "r1", "type": "system", "subtype": "turn_duration", "isSidechain": False, "durationMs": 5},
+        entry("a4", "sy1", "assistant", [{"type": "text", "text": "It adds two numbers, MARK-CC."}]),
         {**entry("s1", "a4", "user", "SIDE CHAT"), "isSidechain": True},
         {"type": "ai-title", "aiTitle": "Calc question", "sessionId": "abc"},
     ]
@@ -1281,13 +1293,14 @@ def resume_claude(check):
     sent = history_text(m.main_chats()[-1]["body"])
     check("MARK-CC" in sent and "def add(a, b)" in sent and "what does calc do" in sent, "the model gets the chat", sent[:1500])
     check("OLD BRANCH" not in sent and "SIDE CHAT" not in sent, "without the branch left behind and the side chat", sent[:1500])
+    check("SUMMARY-CC" in sent and "BEFORE COMPACTION" not in sent, "from the summary of the last compaction on", sent[:1500])
 
 
 @test
 def resume_after_leaving(check):
     """On leaving, nominal shows `nominal --resume <id>`, and that brings back the chat, one of Claude Code too"""
     box = Box({})
-    folder, chat = claude_code_chat(box.work)
+    folder, chat = claude_code_chat(box.work, big=True)
     target = box.home / ".claude" / "projects" / folder
     target.mkdir(parents=True)
     (target / "abc.jsonl").write_text(chat)
@@ -1296,6 +1309,7 @@ def resume_after_leaving(check):
     m.send("/resume-claude")
     check(m.wait("Calc question"), "it lists the chats of this folder", m.screen())
     m.key(ENTER, 1.0)
+    check(m.wait("MARK-CC", 30), "a chat of more than 64 MB is loaded too", m.screen())
     m.send("go on")
     check(m.wait("Going on."), "the chat goes on", m.screen())
     m.send("/exit")

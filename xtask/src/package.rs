@@ -73,7 +73,7 @@ pub const DISTROS: [Distro; 3] = [
                LICENSE THIRD_PARTY.md INSTALL.md /tmp/p/nominal/
             tar -C /tmp/p -czf /out/nominal-linux-$(uname -m).tar.gz nominal
             apt-get update -qq
-            apt-get install -y -qq /out/nominal-linux-$(uname -m).deb >/dev/null"#,
+            apt-get install -y -qq --no-install-recommends /out/nominal-linux-$(uname -m).deb >/dev/null"#,
         smoke: SMOKE,
     },
     Distro {
@@ -87,7 +87,7 @@ pub const DISTROS: [Distro; 3] = [
         script: r#"
             rpmbuild -bb -D "ver $VER" -D "_sourcedir /out" -D "_rpmdir /rpms" /src/packaging/fedora/nominal.spec
             cp /rpms/*/nominal-$VER-*.rpm /out/nominal-linux-$(uname -m).rpm
-            dnf -y -q install /out/nominal-linux-$(uname -m).rpm >/dev/null"#,
+            dnf -y -q --setopt=install_weak_deps=False install /out/nominal-linux-$(uname -m).rpm >/dev/null"#,
         smoke: SMOKE,
     },
 ];

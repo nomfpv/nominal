@@ -6,6 +6,8 @@ Command="{{BIN}}/nominal" here
 Name=Nominal
 Parent=FALLBACK/
 TerminalMargin=22
+[Interaction Options]
+OpenLinksByDirectClickEnabled=false
 [Scrolling]
 ScrollBarPosition=2
 [Cursor Options]

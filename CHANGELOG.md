@@ -2,6 +2,8 @@
 
 ## Next
 
+- The Konsole profile of nominal never opens links on a plain click itself: a click on a path or file:// link opens it
+  only in nominal, Ctrl+click in the desktop's app
 - On the board of workers every row lights up the same under the mouse, also one with a short name. Workers in the
   background no longer get a line of their own above it
 - A chat from `/resume-claude` shows Claude Code's tool calls with nominal's tools (`bash`, `read`, ...), the others

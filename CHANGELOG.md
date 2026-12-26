@@ -1,5 +1,16 @@
 # What's new
 
+## Unreleased
+
+- `nominal remote`: every running nominal can be watched and steered from the leaf app on the phone, over your own SSH,
+  without starting anything first. `nominal remote off` turns it off. docs/REMOTE.md says how it works
+- The phone also sees the workers of a chat: what each one does and its report, and can stop it
+- A message from the phone while the model works goes the same way as Enter: into Claude's running work, else into the
+  queue
+- A new window of Windows Terminal opens large enough for the start screen (140x40; Windows Terminal 1.17 or newer)
+- A small window shows a small start screen of nominal (the name and the keys that fit), no longer maki's own
+- A message that Claude did not take is no longer lost when another tab is in front by then
+
 ## 2.3.1
 
 - A chat of Claude Code opened with /resume-claude goes on in that very chat of Claude Code when Claude answers, no copy:

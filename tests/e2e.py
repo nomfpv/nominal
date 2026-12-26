@@ -43,8 +43,9 @@ CTRL = "\u2303" if MAC else "Ctrl+"
 
 
 class Terminal:
-    def __init__(self, argv, env, cwd):
-        self.screen = pyte.Screen(COLS, ROWS)
+    def __init__(self, argv, env, cwd, size=None):
+        cols, rows = size or (COLS, ROWS)
+        self.screen = pyte.Screen(cols, rows)
         self.screen.write_process_input = self.write  # answers the terminal queries
         self.stream = pyte.Stream(self.screen)
         self.lock = threading.Lock()
@@ -53,7 +54,7 @@ class Terminal:
         if WINDOWS:
             from winpty import PtyProcess
 
-            self.proc = PtyProcess.spawn(argv, cwd=str(cwd), env=env, dimensions=(ROWS, COLS))
+            self.proc = PtyProcess.spawn(argv, cwd=str(cwd), env=env, dimensions=(rows, cols))
         else:
             import fcntl
             import pty
@@ -62,7 +63,7 @@ class Terminal:
             import termios
 
             self.fd, slave = pty.openpty()
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
             def own_terminal():
                 os.setsid()
@@ -92,6 +93,20 @@ class Terminal:
                 except Exception:  # pyte doesn't know every sequence
                     pass
         self.alive = False
+
+    def resize(self, cols, rows):
+        with self.lock:
+            self.screen.resize(rows, cols)
+        if WINDOWS:
+            self.proc.setwinsize(rows, cols)
+        else:
+            import fcntl
+            import signal
+            import struct
+            import termios
+
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            os.killpg(self.proc.pid, signal.SIGWINCH)
 
     def write(self, data):
         try:
@@ -221,7 +236,7 @@ class Box:
 
 
 class Maki:
-    def __init__(self, script=None, keys=("vibe",), env=None, args=(), box=None, files=None, launcher=False, mock=None):
+    def __init__(self, script=None, keys=("vibe",), env=None, args=(), box=None, files=None, launcher=False, mock=None, size=None):
         self.mock = mock or Mock(script)
         self.own_box = box is None
         self.box = box or Box(files)
@@ -240,7 +255,7 @@ class Maki:
         if launcher:  # nominal itself, which starts maki and the bridge
             e.pop("NOMINAL_KEYS", None)
             e["NOMINAL_MAKI"] = maki_path()
-        self.term = Terminal([nominal_path() if launcher else maki_path(), *args], e, self.box.work)
+        self.term = Terminal([nominal_path() if launcher else maki_path(), *args], e, self.box.work, size)
 
     def screen(self):
         return "\n".join(self.term.lines())
@@ -794,6 +809,68 @@ def steering(check):
     check("1 working" in m.screen(), "also when the answer is over", m.screen())
 
 
+class Phone:
+    """What leaf does: `nominal remote serve`, lines of JSON both ways."""
+
+    def __init__(self, box):
+        self.got, self.asked = [], 0
+        self.proc = subprocess.Popen([nominal_path(), "remote", "serve"], env=box.env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        threading.Thread(target=lambda: [self.got.append(json.loads(l)) for l in self.proc.stdout], daemon=True).start()
+
+    def find(self, test, timeout=10):
+        end = time.time() + timeout
+        while time.time() < end:
+            for line in list(self.got):
+                if test(line):
+                    return line
+            time.sleep(0.05)
+
+    def ask(self, **request):
+        self.asked += 1
+        self.proc.stdin.write((json.dumps({"id": self.asked, **request}) + "\n").encode())
+        self.proc.stdin.flush()
+        return self.find(lambda l: l.get("t") == "re" and l.get("id") == self.asked)
+
+    def close(self):
+        self.proc.stdin.close()
+        self.proc.wait(10)
+
+
+@test
+def phone_steering(check):
+    """A message from the phone while Claude works goes into that work, like Enter in the terminal"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    turns = lambda: [c for c in cli_calls(box) if "--input-format" in c["args"]]
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    phone = Phone(box)
+    try:
+        listed = phone.find(lambda l: l.get("t") == "sessions" and l.get("list"), 15)
+        if not check(listed, "the phone sees the chat", phone.got):
+            return
+        inst, chat = listed["inst"], listed["list"][0]["id"]
+        send = lambda text: phone.ask(inst=inst, do="prompt", s=chat, text=text)
+        check(send("twosteps please")["data"] == "started", "it starts a turn", phone.got[-3:])
+        check(m.wait("step one"), "it works", m.screen())
+        check(send("use teal")["data"] == "queued", "while it works it is queued", phone.got[-3:])
+        check(m.wait(lambda: re.search(r"Queued +\u276f use teal +goes along with the next step", m.screen()), 3),
+              "the terminal shows it going into the work", m.screen())
+        check(m.wait("Heard: use teal", 8) and m.wait("Claude answers"), "Claude takes it in the same answer", m.screen())
+        check(len(turns()) == 1, "one answer", [t["prompt"] for t in turns()])
+        check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 8), "then it is done", m.screen())
+        # one that Claude doesn't take waits in the queue
+        send("flowing noecho")
+        m.wait("some words")
+        send("use lime")
+        check(m.wait(lambda: re.search(r"Queued +\u276f +use lime", m.screen()), 10), "not taken: it waits in the queue", m.screen())
+        names = [c["name"] for c in phone.ask(inst=inst, do="commands", s=chat)["data"]]
+        check(names and "/_add" not in names, "the command behind it is hidden", names)
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        phone.close()
+
+
 @test
 def speed(check):
     """Claude is started while the user types, its speed is measured and shown"""
@@ -1012,6 +1089,43 @@ def inside_claude(check):
         check(not m.problems(), "no warnings", m.problems())
     finally:
         COLS = old
+
+
+@test
+def small_windows(check):
+    """A small window has a small start screen of nominal, never maki's own; a larger one the full one."""
+    logo, light, maki_own = "\u2588\u2588", "\u2580" * 20, "the efficient coder"  # light: only the full screen draws it
+
+    def looks(m, what, name, keys):
+        """name: "light" the full screen, "logo" or "word" the small one"""
+        def seen():
+            screen = m.screen()
+            named = {"light": light, "logo": logo, "word": "nominal"}[name]
+            return named in screen and (light in screen) == (name == "light") and all(k in screen for k in keys) and maki_own not in screen
+
+        check(m.wait(seen), what, m.screen())
+
+    for size, name, keys in (((76, 18), "logo", ("F1", "Ctrl+L", "Ctrl+P", "Alt+V", "Esc Esc")),
+                             ((64, 22), "light", ("F1", "Esc Esc")),
+                             ((50, 12), "word", ("F1", "Ctrl+L")),
+                             ((140, 40), "light", ("F1", "Esc Esc", "speed"))):
+        if MAC:
+            keys = keys[:1]
+        m = check.maki(size=size)
+        check(m.wait("Build", 30), "%dx%d: it starts" % size, m.screen())
+        looks(m, "%dx%d: the start screen of nominal" % size, name, [k for k in keys if k != "speed"])
+    m = check.maki(size=(50, 12))
+    looks(m, "small at the start", "word", ("F1",))
+    m.term.resize(140, 40)
+    looks(m, "a window that grows gets the full start screen", "light", ("F1",))
+    m.term.resize(76, 18)
+    looks(m, "and the small one again when it shrinks", "logo", ("F1",))
+    m.term.resize(20, 8)
+    check(m.wait(lambda: "nominal" in m.screen() and "F1       " not in m.screen()) and maki_own not in m.screen(), "tiny: just the name", m.screen())
+    m.term.resize(100, 30)
+    looks(m, "full again at 100x30", "light", ("F1", "Esc Esc"))
+    m.send("hello")
+    check(m.gone("Esc Esc  stop") and m.wait("hello"), "it goes once the chat begins", m.screen())
 
 
 @test

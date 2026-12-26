@@ -94,6 +94,7 @@ require("nominal.handoff")
 require("nominal.overview")
 require("nominal.speed")
 require("nominal.project")
+require("nominal.remote")
 
 local user = maki.fs.joinpath(maki.env.config_dir(), "lua", "user.lua")
 local ok, err = true, nil

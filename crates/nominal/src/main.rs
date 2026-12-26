@@ -9,6 +9,7 @@ mod launch;
 mod local;
 mod mcp;
 mod project;
+mod remote;
 mod sys;
 mod update;
 mod usage;
@@ -42,6 +43,7 @@ Set up
   nominal glow              pictures by the graphics card in Windows Terminal: on, off
 
 Look after it
+  nominal remote            the running chats on your phone (leaf, over SSH): on, off
   nominal usage             how much Mistral budget is left
   nominal doctor            check that everything works
   nominal update            get the newest version. It also comes by itself: update off, update on
@@ -52,7 +54,7 @@ Look after it
 Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "fast",
     "claude",
     "claude-api",
@@ -63,6 +65,7 @@ const COMMANDS: [&str; 16] = [
     "glow",
     "local",
     "usage",
+    "remote",
     "mcp",
     "agent",
     "update",
@@ -131,6 +134,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "local" => local::run(&sys::strings(rest())?),
         "usage" => usage::show(),
         "mcp" => mcp::run(rest()),
+        "remote" => remote::run(&sys::strings(rest())?),
         "agent" => agent::run(&sys::strings(rest())?),
         "install" => install::run(&sys::strings(rest())?),
         "update" => update::run(&sys::strings(rest())?),
@@ -150,6 +154,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "_update" => update::check(),
         "_notify" => sys::notify(&sys::strings(rest())?),
         "_stop" => sys::press_esc_twice(),
+        "_window" => remote::window(&sys::strings(rest())?),
         "_pixels" => pixels(&sys::strings(rest())?),
         "_open" => sys::open(&sys::strings(rest())?),
         "_miku" => install::miku(&sys::strings(rest())?),

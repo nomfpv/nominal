@@ -157,7 +157,10 @@ hand = function(session, text)
         end
       end
       local st = maki.ui.input()
-      if st and st.session_id == session then
+      if not st or st.session_id ~= session then -- another tab is in front: its input is not ours
+        maki.session.prompt(text, { session = session })
+        sent({ session_id = session, text = text }, 1500)
+      else
         local typed = st.text -- what was typed meanwhile goes back into the input afterwards
         maki.ui.input_edit({ start = 0, stop = #typed, text = text, version = st.version, session_id = session })
         st = maki.ui.input()
@@ -191,8 +194,12 @@ local function unsteer(session, stopped)
       maki.fs.rm(f)
     end
     local n = math.min(#left + (stopped and meter.steer(session) or 0), #all)
-    local st = n > 0 and maki.ui.input()
-    if not st or st.session_id ~= session then
+    if n == 0 then
+      return
+    end
+    local st = maki.ui.input()
+    if not st or st.session_id ~= session then -- only the tab in front has an input
+      maki.session.prompt(table.concat(all, "\n\n", #all - n + 1), { session = session })
       return
     end
     local text = table.concat(all, "\n\n", #all - n + 1) .. (util.trim(st.text) ~= "" and "\n\n" or "")
@@ -227,6 +234,25 @@ maki.keymap.set("i", "<CR>", function(ev)
     sent(st, 1500)
   end
 end, { desc = "Send" })
+
+-- A message from the phone for a session that works (`nominal remote`): it goes the way Enter takes it. Hidden, as /_ commands are.
+maki.api.register_command({
+  name = "/_add",
+  description = "",
+  nargs = "*",
+  handler = function(opts)
+    local session, text = opts.args:match("^(%S+) (.*)$")
+    if not session then
+      return
+    end
+    local now = meter.chat(session).now
+    if now and now.subscription == "claude-sub" and not text:find("^%s*[/!]") then
+      hand(session, util.trim(text))
+    elseif maki.session.prompt(text, { session = session }) then
+      sent({ session_id = session, text = text }, 1500)
+    end
+  end,
+})
 
 -- The messages that still wait, oldest first
 local function still_queued(session)

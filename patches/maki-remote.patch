@@ -1,0 +1,3641 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 1f3eb1d..59f132e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -196,7 +196,7 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
+ webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["std"] }
+ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+ libc = "0.2"
+-windows-sys = { version = "0.101", features = ["Win32_Globalization"] }
++windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+ nucleo = "0.5"
+ nucleo-matcher = "0.3"
+ webbrowser = "1.2"
+diff --git a/maki-lua/src/api/ui/mod.rs b/maki-lua/src/api/ui/mod.rs
+index 08fbde8..23a2aa5 100644
+--- a/maki-lua/src/api/ui/mod.rs
++++ b/maki-lua/src/api/ui/mod.rs
+@@ -533,6 +533,19 @@ fn flash(
+     Ok(())
+ }
+ 
++/// nominal: hands {json} to `nominal remote`, for the phone. Only call it when
++/// maki's side asked.
++///
++/// @param json string What was asked for, as JSON.
++/// @return
++/// @example
++/// maki.ui.remote(maki.json.encode(answer))
++#[lua_fn]
++fn remote(_lua: &Lua, #[ctx] tx: Option<UnboundedSender<UiAction>>, json: String) -> LuaResult<()> {
++    let _ = ui_send(tx.as_ref(), UiAction::Remote(json));
++    Ok(())
++}
++
+ /// Sets the terminal emulator's window title. Pass an empty string to
+ /// clear it.
+ ///
+@@ -1671,7 +1684,7 @@ lua_table! {
+         buf, theme_color, theme_style, highlight, markdown, humantime, terminal_size,
+         display_width, truncate_text,
+         manual set_mode, manual set_cursor_shape, manual flash, manual action, manual open_editor, manual open_win, manual set_status_hint,
+-        manual set_window_title, manual input, manual input_rules, manual input_decorate,
++        manual set_window_title, manual remote, manual input, manual input_rules, manual input_decorate,
+         manual input_edit, manual input_submit, manual chat_item, manual status_segment,
+     ]
+ }
+@@ -1689,6 +1702,7 @@ pub(crate) fn create_ui_table(
+ 
+     flash__register(&t, lua, ui_action_tx.clone(), Arc::clone(&plugin))?;
+     set_window_title__register(&t, lua, ui_action_tx.clone())?;
++    remote__register(&t, lua, ui_action_tx.clone())?;
+     set_mode__register(&t, lua, Arc::clone(&plugin))?;
+     set_cursor_shape__register(&t, lua, Arc::clone(&plugin))?;
+     chat_item__register(&t, lua, ui_action_tx.clone(), Arc::clone(&plugin))?;
+diff --git a/maki-lua/src/api/ui/win.rs b/maki-lua/src/api/ui/win.rs
+index 6969ed6..e9f24f0 100644
+--- a/maki-lua/src/api/ui/win.rs
++++ b/maki-lua/src/api/ui/win.rs
+@@ -104,6 +104,12 @@ fn tagged(lua: &Lua, ty: &str) -> LuaResult<Table> {
+ 
+ fn event_table(lua: &Lua, event: WinEvent) -> LuaResult<Table> {
+     match event {
++        WinEvent::Answer { call, answers } => {
++            let tbl = tagged(lua, "answer")?;
++            tbl.set("call", call)?;
++            tbl.set("answers", answers)?;
++            Ok(tbl)
++        }
+         WinEvent::Key { key } => {
+             let tbl = tagged(lua, "key")?;
+             tbl.set("key", key.notation())?;
+diff --git a/maki-lua/src/api/util/command.rs b/maki-lua/src/api/util/command.rs
+index 7e905ec..281a54f 100644
+--- a/maki-lua/src/api/util/command.rs
++++ b/maki-lua/src/api/util/command.rs
+@@ -507,6 +507,12 @@ pub struct FloatConfigPatch {
+ }
+ 
+ pub enum WinEvent {
++    /// The question {call} asks was answered outside the terminal, `None`
++    /// for dismissed. Other windows ignore it.
++    Answer {
++        call: String,
++        answers: Option<Vec<Vec<String>>>,
++    },
+     Key {
+         key: Key,
+     },
+@@ -858,6 +864,8 @@ pub enum UiAction {
+         cmd_rx: UnboundedReceiver<WinCommand>,
+     },
+     Flash(String),
++    /// nominal: what a plugin hands `nominal remote`, as JSON.
++    Remote(String),
+     SetWindowTitle(String),
+     OpenEditor {
+         path: PathBuf,
+diff --git a/maki-ui/src/app/mod.rs b/maki-ui/src/app/mod.rs
+index 452a420..79088b0 100644
+--- a/maki-ui/src/app/mod.rs
++++ b/maki-ui/src/app/mod.rs
+@@ -12,6 +12,7 @@ pub(crate) mod mode;
+ mod mouse;
+ mod plan_form;
+ mod queue;
++mod remote;
+ mod session;
+ pub(crate) mod session_state;
+ pub(crate) mod shell;
+diff --git a/maki-ui/src/app/remote.rs b/maki-ui/src/app/remote.rs
+new file mode 100644
+index 0000000..724578d
+--- /dev/null
++++ b/maki-ui/src/app/remote.rs
+@@ -0,0 +1,514 @@
++//! What the phone app reads off a tab and does to it, through the same paths
++//! the keys take.
++
++use std::hash::{DefaultHasher, Hash, Hasher};
++use std::sync::Arc;
++
++use base64::Engine;
++use base64::engine::general_purpose::STANDARD;
++use maki_agent::permissions::{PermissionAnswer, TaggedAnswer};
++use maki_lua::BuiltinAction;
++use maki_providers::{ImageMediaType, ImageSource};
++use serde_json::{Value, json};
++
++use super::queue::SubmitOutcome;
++use super::{App, MAIN_CHAT, QueuedMessage, Status};
++use crate::components::input::Submission;
++use crate::components::plan_form::PlanFormAction;
++use crate::components::{Action, DisplayMessage, DisplayRole, ToolStatus};
++
++const QUESTION_TOOL: &str = "question";
++const PERMISSION_PREFIX: &str = "p:";
++const QUESTION_PREFIX: &str = "q:";
++const PLAN_PREFIX: &str = "plan:";
++const DISMISS: &str = "dismiss";
++const ANSWERED_ERR: &str = "already answered";
++const BAD_ANSWER_ERR: &str = "no such option";
++const BAD_IMAGE_ERR: &str = "images need a supported mime type and base64 data";
++const MAX_PARTS: usize = 50;
++/// A plugin's command, `<session> <text>`, for a message to a session that
++/// works: it goes where Enter would take it, which may be into the running work.
++const ADD_COMMAND: &str = "/_add";
++
++/// An ask and the key that answers it, with the text the phone shows.
++fn option(key: &str, label: &str, danger: bool) -> Value {
++    json!({"key": key, "label": label, "danger": danger})
++}
++
++fn permission_answer(key: &str, text: Option<&str>) -> Option<PermissionAnswer> {
++    let guidance = text.map(str::trim).filter(|text| !text.is_empty());
++    Some(match key {
++        "y" => PermissionAnswer::AllowOnce,
++        "s" => PermissionAnswer::AllowSession,
++        "a" => PermissionAnswer::AllowAlwaysProject,
++        "A" => PermissionAnswer::AllowAlwaysGlobal,
++        "n" => guidance.map_or(PermissionAnswer::Deny, |text| {
++            PermissionAnswer::DenyWithGuidance(text.to_owned())
++        }),
++        "d" => PermissionAnswer::DenyAlwaysProject,
++        "D" => PermissionAnswer::DenyAlwaysGlobal,
++        _ => return None,
++    })
++}
++
++fn questions(input: &Value) -> Value {
++    let list = match &input["questions"] {
++        Value::Array(list) => list.clone(),
++        single => vec![single.clone()],
++    };
++    list.iter()
++        .map(|question| {
++            let multi = question["multiSelect"].as_bool() == Some(true)
++                || question["multiple"].as_bool() == Some(true);
++            json!({
++                "header": question["header"],
++                "question": question["question"],
++                "multi": multi,
++                "custom": true,
++                "options": question["options"].as_array().cloned().unwrap_or_default(),
++            })
++        })
++        .collect()
++}
++
++fn image(image: &Value) -> Option<ImageSource> {
++    let media_type = ImageMediaType::from_mime(image["mime"].as_str()?)?;
++    let data = image["base64"].as_str()?;
++    STANDARD.decode(data).ok()?;
++    Some(ImageSource::new(media_type, Arc::from(data)))
++}
++
++impl App {
++    /// The main chat's messages and what is still streaming in after them.
++    pub(crate) fn remote_transcript(&self) -> (&[DisplayMessage], &str, &str) {
++        self.chats[MAIN_CHAT].transcript()
++    }
++
++    /// The questions of the form on screen, by the call that asks them.
++    fn open_questions(&self) -> impl Iterator<Item = (&str, &Value)> {
++        let (messages, ..) = self.remote_transcript();
++        let messages = if self.float_mgr.needs_input() {
++            messages
++        } else {
++            &[]
++        };
++        messages.iter().filter_map(|message| match &message.role {
++            DisplayRole::Tool(role)
++                if &*role.name == QUESTION_TOOL && role.status == ToolStatus::InProgress =>
++            {
++                Some((role.id.as_str(), message.tool_raw_input.as_deref()?))
++            }
++            _ => None,
++        })
++    }
++
++    /// Everything waiting on the user that can be answered from outside, as
++    /// `ask` lines without their session.
++    pub(crate) fn remote_asks(&self) -> Vec<(String, Value)> {
++        let mut asks = Vec::new();
++        for (request, tool, scopes, reason) in self.permission_prompt.pending() {
++            let mut detail = scopes.join("\n");
++            if let Some(reason) = reason {
++                detail = format!("{detail}\n{reason}");
++            }
++            let id = format!("{PERMISSION_PREFIX}{request}");
++            let ask = json!({
++                "t": "ask",
++                "id": id,
++                "kind": "permission",
++                "title": format!("Allow {tool}?"),
++                "detail": detail,
++                "options": [
++                    option("y", "Allow", false),
++                    option("s", "Allow for this session", false),
++                    option("a", "Always allow (project)", true),
++                    option("A", "Always allow (all projects)", true),
++                    option("n", "Deny", false),
++                    option("d", "Always deny (project)", true),
++                    option("D", "Always deny (all projects)", true),
++                ],
++            });
++            asks.push((id, ask));
++        }
++        for (call, input) in self.open_questions() {
++            let id = format!("{QUESTION_PREFIX}{call}");
++            let ask = json!({
++                "t": "ask",
++                "id": id,
++                "kind": "question",
++                "title": "Question",
++                "options": [option(DISMISS, "Dismiss", false)],
++                "questions": questions(input),
++            });
++            asks.push((id, ask));
++        }
++        if self.plan_form_open() {
++            let id = format!("{PLAN_PREFIX}{}", self.state.session.id);
++            let mut options: Vec<Value> = self
++                .plan_form
++                .rows()
++                .iter()
++                .map(|row| option(&row.id, &row.label, row.id == "clear_and_implement"))
++                .collect();
++            options.push(option(DISMISS, "Dismiss", false));
++            let ask = json!({
++                "t": "ask",
++                "id": id,
++                "kind": "plan",
++                "title": "Plan complete",
++                "detail": self.state.plan.path().map(|path| path.display().to_string()),
++                "options": options,
++            });
++            asks.push((id, ask));
++        }
++        asks
++    }
++
++    /// Settles an ask. Whoever comes first wins: an ask already answered, here
++    /// or in the terminal, is an error.
++    pub(crate) fn remote_answer(
++        &mut self,
++        ask: &str,
++        key: Option<&str>,
++        text: Option<&str>,
++        answers: Option<Vec<Vec<String>>>,
++    ) -> Result<Vec<Action>, String> {
++        if let Some(request) = ask.strip_prefix(PERMISSION_PREFIX) {
++            let key = key.or(text.map(|_| "n")).unwrap_or_default();
++            let answer = permission_answer(key, text).ok_or(BAD_ANSWER_ERR)?;
++            let answered = self
++                .permission_prompt
++                .answer(request, answer)
++                .ok_or(ANSWERED_ERR)?;
++            let encoded = TaggedAnswer::new(&answered.id, answered.answer).encode();
++            self.send_to_agent(answered.subagent_id.as_deref(), encoded);
++            return Ok(Vec::new());
++        }
++        if let Some(call) = ask.strip_prefix(QUESTION_PREFIX) {
++            if !self.open_questions().any(|(open, _)| open == call) {
++                return Err(ANSWERED_ERR.into());
++            }
++            let answers = if key == Some(DISMISS) {
++                None
++            } else {
++                let single = text.or(key).map(|answer| vec![vec![answer.to_owned()]]);
++                Some(answers.or(single).ok_or(BAD_ANSWER_ERR)?)
++            };
++            self.float_mgr.answer(call, answers);
++            return Ok(Vec::new());
++        }
++        if ask.starts_with(PLAN_PREFIX) {
++            if !self.plan_form_open() {
++                return Err(ANSWERED_ERR.into());
++            }
++            let action = match key {
++                Some(DISMISS) => PlanFormAction::Hide,
++                _ => {
++                    let row = self
++                        .plan_form
++                        .rows()
++                        .iter()
++                        .position(|row| Some(row.id.as_str()) == key)
++                        .ok_or(BAD_ANSWER_ERR)?;
++                    self.plan_form.row_action(row)
++                }
++            };
++            return Ok(self.handle_plan_form_action(action));
++        }
++        Err(BAD_ANSWER_ERR.into())
++    }
++
++    /// What Enter does with `text`, without touching the draft in the input
++    /// box. The reply says whether it started, waits in the queue or ran.
++    pub(crate) fn remote_prompt(
++        &mut self,
++        text: String,
++        images: &[Value],
++    ) -> Result<(&'static str, Vec<Action>), String> {
++        let images = images
++            .iter()
++            .map(image)
++            .collect::<Option<Vec<_>>>()
++            .ok_or(BAD_IMAGE_ERR)?;
++        if let Some(command) = self.command_palette.typed(&text) {
++            self.set_active_chat(MAIN_CHAT);
++            return Ok(("ran", self.execute_command(command, 0)));
++        }
++        if self.turn_awaits_auth() || text.starts_with('!') {
++            let actions = self.handle_submit(Submission { text, images });
++            return Ok(("ran", actions));
++        }
++        if self.status == Status::Streaming
++            && images.is_empty()
++            && !text.trim().is_empty()
++            && self.remote_run_lua(ADD_COMMAND, format!("{} {text}", self.state.session.id))
++        {
++            return Ok(("queued", Vec::new()));
++        }
++        match self.submit_prompt(QueuedMessage { text, images }) {
++            SubmitOutcome::Started(actions) => Ok(("started", actions)),
++            SubmitOutcome::Queued => Ok(("queued", Vec::new())),
++            SubmitOutcome::Rejected(error) => Err(error.into()),
++        }
++    }
++
++    /// Runs a plugin's hidden command, if there is one.
++    pub(crate) fn remote_run_lua(&self, name: &str, args: String) -> bool {
++        let Some(command) = self.command_palette.registered(name) else {
++            return false;
++        };
++        self.lua_event_handle
++            .run_command(command.plugin, command.name, args, 0);
++        true
++    }
++
++    pub(crate) fn remote_stop(&mut self) -> Vec<Action> {
++        if self.status == Status::Streaming {
++            self.handle_cancel()
++        } else {
++            Vec::new()
++        }
++    }
++
++    pub(crate) fn remote_background(&mut self) -> Vec<Action> {
++        self.run_builtin(BuiltinAction::Background)
++    }
++
++    pub(crate) fn remote_commands(&self) -> Vec<Value> {
++        self.command_palette
++            .listing()
++            .map(|(name, description)| json!({"name": name, "description": description}))
++            .collect()
++    }
++
++    /// What a call is made of: the parts of a `batch`, or what its subagent
++    /// did so far.
++    pub(crate) fn remote_parts(&self, call: &str) -> Option<Value> {
++        if let Some(parts) = self.tool_parts.get(call) {
++            let parts = parts.iter().map(|part| {
++                let status = format!("{:?}", part.status).to_lowercase();
++                json!({"name": &*part.tool, "title": part.name, "status": status})
++            });
++            return Some(parts.collect());
++        }
++        let chat = &self.chats[self.chat_of_task(call).ok()?];
++        let (messages, ..) = chat.transcript();
++        let mut parts: Vec<Value> = messages
++            .iter()
++            .rev()
++            .filter_map(|message| match &message.role {
++                DisplayRole::Tool(role) => Some(json!({
++                    "name": &*role.name,
++                    "title": message.text.lines().next().unwrap_or_default(),
++                    "status": match role.status {
++                        ToolStatus::InProgress => "running",
++                        ToolStatus::Success => "done",
++                        ToolStatus::Error => "error",
++                    },
++                })),
++                _ => None,
++            })
++            .take(MAX_PARTS)
++            .collect();
++        parts.reverse();
++        Some(Value::Array(parts))
++    }
++
++    /// Changes when [`Self::remote_parts`] does, without building it.
++    pub(crate) fn remote_parts_hash(&self, call: &str) -> u64 {
++        let mut hash = DefaultHasher::new();
++        if let Some(parts) = self.tool_parts.get(call) {
++            for part in parts {
++                part.name.hash(&mut hash);
++                (part.status as u8).hash(&mut hash);
++            }
++        } else if self.chats.len() > 1
++            && let Ok(index) = self.chat_of_task(call)
++        {
++            for message in self.chats[index].transcript().0 {
++                if let DisplayRole::Tool(role) = &message.role {
++                    (role.status == ToolStatus::InProgress).hash(&mut hash);
++                    message.text.len().min(1).hash(&mut hash);
++                }
++            }
++        }
++        hash.finish()
++    }
++
++    pub(crate) fn remote_clear(&mut self) -> Vec<Action> {
++        self.reset_session()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crossterm::event::KeyCode;
++    use maki_agent::permissions::PermissionAnswer;
++    use maki_agent::{AgentEvent, SharedBuf, ToolStartEvent};
++    use maki_lua::{FloatConfig, WinEvent};
++    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
++
++    use super::*;
++    use crate::app::tests::{agent_msg, ask_tool_permission, streaming_app, test_app};
++    use crate::components::command::CommandPalette;
++    use crate::components::key;
++    use maki_agent::McpSnapshotReader;
++    use maki_lua::test_support::probed_event_handle;
++    use maki_lua::{LuaCommandInfo, LuaCommandReader, PluginPermissions, PluginReach};
++
++    const PERMISSION: &str = "p:perm-1";
++    const CALL: &str = "call-1";
++
++    #[test]
++    fn a_permission_answered_outside_reaches_the_agent_once() {
++        let mut app = test_app();
++        let (tx, mut answers) = unbounded_channel();
++        app.answer_tx = Some(tx);
++        ask_tool_permission(&mut app, "bash");
++        assert_eq!(app.remote_asks()[0].0, PERMISSION);
++
++        app.remote_answer(PERMISSION, Some("y"), None, None)
++            .unwrap();
++        let sent = TaggedAnswer::decode(&answers.try_recv().unwrap()).unwrap();
++        assert_eq!(sent.answer, PermissionAnswer::AllowOnce);
++        assert!(app.remote_asks().is_empty());
++        assert_eq!(
++            app.remote_answer(PERMISSION, Some("y"), None, None).err(),
++            Some(ANSWERED_ERR.into())
++        );
++    }
++
++    #[test]
++    fn a_permission_answered_in_the_terminal_is_gone() {
++        let mut app = test_app();
++        ask_tool_permission(&mut app, "bash");
++        app.permission_prompt
++            .handle_key(key(KeyCode::Char('y')).into());
++        assert!(app.remote_asks().is_empty());
++        assert!(
++            app.remote_answer(PERMISSION, Some("y"), None, None)
++                .is_err()
++        );
++    }
++
++    #[test]
++    fn deny_with_text_is_guidance() {
++        assert_eq!(
++            permission_answer("n", Some(" not that ")),
++            Some(PermissionAnswer::DenyWithGuidance("not that".into()))
++        );
++        assert_eq!(permission_answer("x", None), None);
++    }
++
++    #[test]
++    fn a_prompt_while_working_is_queued_or_refused_like_enter() {
++        let mut app = streaming_app();
++        let (reply, actions) = app.remote_prompt("and then".into(), &[]).unwrap();
++        assert_eq!((reply, actions.len()), ("queued", 0));
++        assert!(app.remote_prompt("  ".into(), &[]).is_err());
++        assert!(!app.remote_stop().is_empty());
++        assert!(app.remote_stop().is_empty());
++    }
++
++    #[test]
++    fn a_prompt_while_working_goes_to_the_hidden_command() {
++        let mut app = streaming_app();
++        app.command_palette = CommandPalette::new(
++            Arc::from([]),
++            McpSnapshotReader::empty(),
++            LuaCommandReader::from_commands(vec![LuaCommandInfo {
++                name: ADD_COMMAND.into(),
++                description: "".into(),
++                plugin: "p".into(),
++                reach: PluginReach::new(PluginPermissions::trusted()),
++                max_args: usize::MAX,
++            }]),
++        );
++        let (handle, probe) = probed_event_handle();
++        app.lua_event_handle = handle;
++        assert!(
++            app.remote_commands()
++                .iter()
++                .all(|c| c["name"] != ADD_COMMAND)
++        );
++        let (reply, actions) = app.remote_prompt("and\nthen".into(), &[]).unwrap();
++        assert_eq!((reply, actions.len(), app.queue.len()), ("queued", 0, 0));
++        assert!(probe.try_recv().is_some());
++    }
++
++    #[test]
++    fn a_bad_image_is_refused() {
++        let mut app = test_app();
++        let bad = [json!({"mime": "image/png", "base64": "***"})];
++        assert_eq!(
++            app.remote_prompt("look".into(), &bad).err(),
++            Some(BAD_IMAGE_ERR.into())
++        );
++    }
++
++    fn asking_app() -> (App, UnboundedReceiver<WinEvent>) {
++        let mut app = streaming_app();
++        app.update(agent_msg(AgentEvent::ToolStart(Box::new(ToolStartEvent {
++            id: CALL.into(),
++            tool: QUESTION_TOOL.into(),
++            summary: "1 question".into(),
++            render_header: None,
++            annotation: None,
++            input: None,
++            raw_input: Some(json!({"questions": [{"question": "Which?"}]})),
++            output: None,
++            compact_header: None,
++        }))));
++        assert!(
++            app.remote_asks().is_empty(),
++            "no form, nothing to answer yet"
++        );
++        let config = FloatConfig {
++            needs_input: true,
++            ..FloatConfig::default()
++        };
++        let (events, received) = unbounded_channel();
++        let (_commands, commands) = unbounded_channel();
++        app.float_mgr
++            .open(Arc::new(SharedBuf::new()), config, true, events, commands);
++        (app, received)
++    }
++
++    #[test]
++    fn a_question_is_answered_from_outside() {
++        let (mut app, mut events) = asking_app();
++        let ask = format!("{QUESTION_PREFIX}{CALL}");
++        assert_eq!(app.remote_asks()[0].0, ask);
++        let answers = vec![vec!["this".to_owned()]];
++        app.remote_answer(&ask, None, None, Some(answers.clone()))
++            .unwrap();
++        let Ok(WinEvent::Answer {
++            call,
++            answers: given,
++        }) = events.try_recv()
++        else {
++            panic!("the form got no answer");
++        };
++        assert_eq!((call.as_str(), given), (CALL, Some(answers)));
++    }
++
++    #[test]
++    fn a_question_answered_in_the_terminal_is_gone() {
++        let (mut app, _events) = asking_app();
++        app.float_mgr.close_all();
++        assert!(app.remote_asks().is_empty());
++        let ask = format!("{QUESTION_PREFIX}{CALL}");
++        assert_eq!(
++            app.remote_answer(&ask, Some(DISMISS), None, None).err(),
++            Some(ANSWERED_ERR.into())
++        );
++    }
++
++    #[test]
++    fn a_single_question_object_reads_like_a_list() {
++        let input = json!({"questions": {"question": "Which?", "multiSelect": true}});
++        let list = questions(&input);
++        assert_eq!(list[0]["multi"], true);
++        assert_eq!(list[0]["question"], "Which?");
++    }
++}
+diff --git a/maki-ui/src/chat.rs b/maki-ui/src/chat.rs
+index c4096ab..86f0857 100644
+--- a/maki-ui/src/chat.rs
++++ b/maki-ui/src/chat.rs
+@@ -538,6 +538,11 @@ impl Chat {
+         self.messages_panel.stream_reset();
+     }
+ 
++    /// The messages, then the thinking and the text still streaming in.
++    pub(crate) fn transcript(&self) -> (&[DisplayMessage], &str, &str) {
++        self.messages_panel.transcript()
++    }
++
+     pub fn flush(&mut self) {
+         self.messages_panel.flush();
+     }
+@@ -685,9 +690,7 @@ impl Chat {
+     pub(crate) fn running_calls(&mut self) -> &[RunningCall] {
+         let panel = &self.messages_panel;
+         self.running_calls.retain(|call| {
+-            panel.tool_message(&call.id).is_some_and(|msg| {
+-                matches!(&msg.role, DisplayRole::Tool(t) if t.status == ToolStatus::InProgress)
+-            })
++            panel.tool_message(&call.id).is_some_and(|msg| matches!(&msg.role, DisplayRole::Tool(t) if t.status == ToolStatus::InProgress))
+         });
+         &self.running_calls
+     }
+diff --git a/maki-ui/src/components/command.rs b/maki-ui/src/components/command.rs
+index 482c1bc..371e300 100644
+--- a/maki-ui/src/components/command.rs
++++ b/maki-ui/src/components/command.rs
+@@ -340,11 +340,16 @@ impl CommandPalette {
+                     PromptCommand::Mcp(_) => CommandType::McpPrompt(i),
+                 },
+             });
+-        let lua = lua_commands.iter().enumerate().map(|(i, cmd)| CommandItem {
+-            name: cmd.name.to_string(),
+-            max_args: cmd.max_args,
+-            command_type: CommandType::Lua(i),
+-        });
++        // `/_name` is for maki itself to run: nobody sees or types it
++        let lua = lua_commands
++            .iter()
++            .enumerate()
++            .filter(|(_, cmd)| !cmd.name.starts_with("/_"))
++            .map(|(i, cmd)| CommandItem {
++                name: cmd.name.to_string(),
++                max_args: cmd.max_args,
++                command_type: CommandType::Lua(i),
++            });
+         builtins.chain(prompt_commands).chain(lua)
+     }
+ 
+@@ -672,6 +677,39 @@ impl CommandPalette {
+         access.refusal(&item.name, caller)
+     }
+ 
++    /// A plugin's command as it is registered now, also a hidden one.
++    pub(crate) fn registered(&self, name: &str) -> Option<LuaCommandInfo> {
++        let commands = &self.lua_reader.load().commands;
++        commands.iter().find(|cmd| &*cmd.name == name).cloned()
++    }
++
++    /// The command a whole line names, as Enter would run it, `None` for a
++    /// message.
++    pub(crate) fn typed(&self, line: &str) -> Option<ParsedCommand> {
++        let line = line.trim();
++        if !line.starts_with('/') {
++            return None;
++        }
++        let (name, args) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
++        let bare = name.strip_suffix('!');
++        Some(ParsedCommand {
++            name: self.find_item(bare.unwrap_or(name))?.name,
++            args: args.trim().to_owned(),
++            bang: bare.is_some(),
++        })
++    }
++
++    /// Every command with its description.
++    pub(crate) fn listing(&self) -> impl Iterator<Item = (String, &str)> {
++        Self::items(&self.custom, &self.mcp_prompts, &self.lua_commands).map(|item| {
++            let found = Match {
++                command_type: item.command_type,
++                indices: Vec::new(),
++            };
++            (item.name, self.item_description(&found))
++        })
++    }
++
+     pub fn find_custom_command(&self, display_name: &str) -> Option<&CustomCommand> {
+         let name = display_name.strip_prefix(COMMAND_PREFIX)?;
+         self.custom
+diff --git a/maki-ui/src/components/lua_float.rs b/maki-ui/src/components/lua_float.rs
+index 1207056..102c79e 100644
+--- a/maki-ui/src/components/lua_float.rs
++++ b/maki-ui/src/components/lua_float.rs
+@@ -399,6 +399,17 @@ impl FloatManager {
+     /// Whether a window on screen is waiting on the user. It checks `visible`
+     /// itself instead of using [`Self::laid_out`], because this is about who
+     /// can answer, not about layout. Nobody can answer a window they cannot see.
++    /// Offers answers given outside the terminal to the windows asking. Only
++    /// the one opened for `call` takes them.
++    pub fn answer(&self, call: &str, answers: Option<Vec<Vec<String>>>) {
++        for win in self.windows.iter().filter(|w| w.needs_input()) {
++            let _ = win.event_tx.send(WinEvent::Answer {
++                call: call.to_owned(),
++                answers: answers.clone(),
++            });
++        }
++    }
++
+     pub fn needs_input(&self) -> bool {
+         self.windows.iter().any(FloatWindow::needs_input)
+     }
+diff --git a/maki-ui/src/components/messages/mod.rs b/maki-ui/src/components/messages/mod.rs
+index e92b615..098e3e3 100644
+--- a/maki-ui/src/components/messages/mod.rs
++++ b/maki-ui/src/components/messages/mod.rs
+@@ -312,6 +312,14 @@ impl MessagesPanel {
+         self.live_thinking_expanded = false;
+     }
+ 
++    pub(crate) fn transcript(&self) -> (&[DisplayMessage], &str, &str) {
++        (
++            &self.messages,
++            self.streaming_thinking.text(),
++            self.streaming_text.text(),
++        )
++    }
++
+     pub fn thinking_delta(&mut self, text: &str) {
+         self.streaming_thinking.push(text);
+     }
+diff --git a/maki-ui/src/components/permission_prompt.rs b/maki-ui/src/components/permission_prompt.rs
+index 7e98dc6..4f8a1d9 100644
+--- a/maki-ui/src/components/permission_prompt.rs
++++ b/maki-ui/src/components/permission_prompt.rs
+@@ -257,6 +257,34 @@ impl PermissionPrompt {
+         self.queue.iter().any(|request| request.id == id)
+     }
+ 
++    /// Each waiting request's id, tool, scopes and reason.
++    pub(crate) fn pending(
++        &self,
++    ) -> impl Iterator<Item = (&str, &ToolKey, &[String], Option<&str>)> {
++        self.queue.iter().map(|request| {
++            (
++                request.id.as_str(),
++                &request.tool,
++                request.scopes.as_slice(),
++                request.reason.as_deref(),
++            )
++        })
++    }
++
++    /// Settles the request `id`, on screen or still waiting behind one.
++    pub(crate) fn answer(&mut self, id: &str, answer: PermissionAnswer) -> Option<AnsweredRequest> {
++        let index = self.queue.iter().position(|request| request.id == id)?;
++        if index == 0 {
++            self.reset_entry();
++        }
++        let request = self.queue.remove(index)?;
++        Some(AnsweredRequest {
++            id: request.id,
++            subagent_id: request.subagent_id,
++            answer,
++        })
++    }
++
+     pub(crate) fn tool(&self) -> Option<&ToolKey> {
+         self.queue.front().map(|request| &request.tool)
+     }
+diff --git a/maki-ui/src/components/plan_form.rs b/maki-ui/src/components/plan_form.rs
+index 3b1f68f..b299e1e 100644
+--- a/maki-ui/src/components/plan_form.rs
++++ b/maki-ui/src/components/plan_form.rs
+@@ -161,6 +161,10 @@ impl PlanForm {
+         }
+     }
+ 
++    pub fn rows(&self) -> &[PlanFormRow] {
++        &self.menu.rows
++    }
++
+     pub fn parallel(&self) -> bool {
+         self.parallel
+     }
+@@ -266,7 +270,7 @@ impl PlanForm {
+     /// A row with a handler goes to its plugin first, carrying the built-in
+     /// outcome it kept so the host can run that after. A row with neither is
+     /// one the chain should have rejected, so it dismisses.
+-    fn row_action(&self, row: usize) -> PlanFormAction {
++    pub fn row_action(&self, row: usize) -> PlanFormAction {
+         let Some(entry) = self.menu.rows.get(row) else {
+             return PlanFormAction::Hide;
+         };
+@@ -587,7 +591,7 @@ mod tests {
+             PlanFormAction::Plugin {
+                 row,
+                 generation: GENERATION,
+-                then: None,
++                then: None
+             }
+         );
+     }
+@@ -606,7 +610,7 @@ mod tests {
+             PlanFormAction::Plugin {
+                 row: 0,
+                 generation: GENERATION,
+-                then: Some(PlanRowAction::Implement),
++                then: Some(PlanRowAction::Implement)
+             }
+         );
+     }
+diff --git a/maki-ui/src/components/streaming_content.rs b/maki-ui/src/components/streaming_content.rs
+index 5d2067b..e67e659 100644
+--- a/maki-ui/src/components/streaming_content.rs
++++ b/maki-ui/src/components/streaming_content.rs
+@@ -149,6 +149,11 @@ impl StreamingContent {
+         self.typewriter.take_all()
+     }
+ 
++    /// Everything streamed so far, revealed or not.
++    pub fn text(&self) -> &str {
++        self.typewriter.buffer()
++    }
++
+     pub fn is_empty(&self) -> bool {
+         self.typewriter.is_empty()
+     }
+diff --git a/maki-ui/src/event_loop.rs b/maki-ui/src/event_loop.rs
+index eb3c7ba..3f4f4b8 100644
+--- a/maki-ui/src/event_loop.rs
++++ b/maki-ui/src/event_loop.rs
+@@ -8,6 +8,8 @@
+ //! it wakes the moment any of them has something and never blocks a worker:
+ //! it runs under `block_on` on the main thread.
+ 
++mod remote;
++
+ use std::collections::{BTreeMap, VecDeque};
+ use std::future::{pending, ready};
+ use std::mem;
+@@ -108,6 +110,12 @@ const CWD_GONE_FLASH: &str = "current directory no longer exists. /cd to move el
+ const RESTART_FOR_BACKGROUND: &str =
+     "ui.theme: restart Maki to detect the terminal background, using dark until then";
+ 
++/// Whether a panic on this thread is one of remote control, which must not
++/// cost the user their terminal.
++pub(crate) fn remote_panic_is_contained() -> bool {
++    remote::panic_is_contained()
++}
++
+ /// Tabs carry their in-memory sessions so `/reload` reopens them without a
+ /// disk round-trip; `session_has_content` tells which ones were saved.
+ pub(crate) struct ShutdownReport {
+@@ -686,6 +694,7 @@ pub(crate) struct EventLoop<'t> {
+     /// Writes to sessions no tab has open, which shutdown waits for like it
+     /// waits for the storage writer.
+     stored_writes: TaskTracker,
++    remote: remote::Remote,
+     /// Whether the cwd was gone last frame, so the flash shows once per loss.
+     cwd_lost: bool,
+     /// nominal: whether the pointer was last set to a hand
+@@ -836,6 +845,7 @@ enum Wake {
+     SessionOpened(Option<Box<OpenedSession>>),
+     ModelsDiscovered,
+     SlotBuilt(Landed),
++    Remote(remote::Incoming),
+ }
+ 
+ /// A value from the channel, or never, once it is closed: a closed channel
+@@ -1091,6 +1101,7 @@ impl<'t> EventLoop<'t> {
+             app.open_alert(alert);
+         }
+ 
++        let area = terminal.size().map(Rect::from).unwrap_or_default();
+         Ok(Self {
+             terminal,
+             sessions: runtimes,
+@@ -1113,6 +1124,7 @@ impl<'t> EventLoop<'t> {
+             queued_focus: VecDeque::new(),
+             waiting: SlotWaiters::default(),
+             stored_writes: TaskTracker::new(),
++            remote: remote::Remote::start(area),
+             cwd_lost: false,
+             pointer_shown: false,
+             ground_shown: None,
+@@ -1126,8 +1138,14 @@ impl<'t> EventLoop<'t> {
+ 
+     fn paint(&mut self) -> Result<()> {
+         let app = &mut self.sessions[self.focused].app;
++        let watched = self.remote.wants_screen();
++        let mut drawn = None;
++        let mut area = Rect::default();
+         present(self.terminal, |frame| {
++            area = frame.area();
+             let position = app.view(frame);
++            let cursor = position.filter(|_| app.shows_terminal_cursor());
++            drawn = watched.then(|| (frame.buffer_mut().clone(), cursor));
+             color_compat::downgrade_if_needed(frame.buffer_mut());
+             position.map(|position| Caret {
+                 position,
+@@ -1135,6 +1153,10 @@ impl<'t> EventLoop<'t> {
+                 style: app.cursor_style().map(cursor_style),
+             })
+         })?;
++        self.remote.resized(area);
++        if let Some((image, cursor)) = drawn {
++            self.remote.drew(image, cursor);
++        }
+         // nominal: a hand over what a click does something with (OSC 22).
+         // Terminals that don't know it ignore it.
+         let pointer = self.sessions[self.focused].app.pointer();
+@@ -1226,6 +1248,7 @@ impl<'t> EventLoop<'t> {
+                 last_paint = Some(Instant::now());
+                 input_owed = false;
+             }
++            self.sync_remote();
+ 
+             if let Some(i) = self.sessions.iter().position(|rt| {
+                 rt.app.exit_request != ExitRequest::None
+@@ -1258,7 +1281,10 @@ impl<'t> EventLoop<'t> {
+             } else {
+                 paint_in
+             };
+-            match self.next_wake(wait).await {
++            // Lines held back for remote clients wake the loop sooner, which
++            // owes no frame of its own.
++            let held = self.remote.due_in().filter(|&held| held < wait);
++            match self.next_wake(held.unwrap_or(wait)).await {
+                 // Any event can change the screen, so paint after handling it
+                 // rather than asking every handler to prove it did.
+                 Some(wake) => {
+@@ -1272,6 +1298,7 @@ impl<'t> EventLoop<'t> {
+                 // cadence is the one from before the sleep, so motion that
+                 // just stopped still gets a last paint to clear itself off
+                 // the screen.
++                None if held.is_some() => {}
+                 None => dirty |= Dirty::from(cadence.moves()),
+             }
+         };
+@@ -1306,6 +1333,7 @@ impl<'t> EventLoop<'t> {
+             biased;
+             event = self.input.next() => event.map_or(Wake::InputGone, Wake::Input),
+             action = next_or_pending(&mut self.ui_action_rx) => Wake::Ui(action),
++            Some(incoming) = self.remote.recv() => Wake::Remote(incoming),
+             () = self.ui_waker.woken() => Wake::PluginWindow,
+             () = decor_worker::wakes().woken() => Wake::Decor,
+             Some(warning) = self.warn_rx.recv() => Wake::Warn(warning),
+@@ -1330,6 +1358,7 @@ impl<'t> EventLoop<'t> {
+             Wake::SessionOpened(answer) => self.finish_open(answer),
+             Wake::ModelsDiscovered => self.rebuild_models(),
+             Wake::SlotBuilt(landed) => self.land_slot(landed),
++            Wake::Remote(incoming) => self.handle_remote(incoming),
+         }
+         Ok(())
+     }
+@@ -1477,6 +1506,7 @@ impl<'t> EventLoop<'t> {
+             UiAction::Flash(msg) => {
+                 self.focused_app().flash(msg);
+             }
++            UiAction::Remote(line) => self.remote.heard(&line),
+             UiAction::SetWindowTitle(title) => {
+                 if let Err(error) = terminal::set_window_title(&title) {
+                     warn!(%error, "failed to set window title");
+diff --git a/maki-ui/src/event_loop/remote/items.rs b/maki-ui/src/event_loop/remote/items.rs
+new file mode 100644
+index 0000000..f14f569
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/items.rs
+@@ -0,0 +1,603 @@
++//! A chat's transcript as `item`s. History and live lines are built from the
++//! same rows, so an item keeps its id: a tool call goes by its call id, the
++//! rest by their place, which a streaming reply keeps once it lands.
++
++use std::borrow::Cow;
++use std::collections::{HashMap, HashSet};
++use std::hash::{DefaultHasher, Hash, Hasher};
++use std::mem;
++use std::sync::Arc;
++
++use maki_agent::diff::{DiffLine, compute_hunks};
++use maki_agent::{BufferSnapshot, ToolOutput};
++use serde_json::{Value, json};
++
++use crate::app::App;
++use crate::components::{DisplayMessage, DisplayRole, ToolStatus};
++
++const MAX_TEXT: usize = 1024 * 1024;
++const MAX_OUTPUT: usize = 20 * 1024;
++const MAX_INPUT: usize = 4 * 1024;
++const MAX_TITLE: usize = 500;
++const MAX_DIFF_LINES: usize = 400;
++/// A history answer has to fit into the queue of the outbox (`QUEUE_BYTES`) beside other news.
++const MAX_HISTORY_BYTES: usize = 1536 * 1024;
++/// Enough of what was sent to tell an appended text from a replaced one.
++const CHECKED_TAIL: usize = 48;
++
++const KIND_TEXT: &str = "text";
++const KIND_THINKING: &str = "thinking";
++const KIND_TOOL: &str = "tool";
++
++#[derive(Clone, Copy)]
++enum Row<'a> {
++    Message(&'a DisplayMessage),
++    Thinking(&'a str),
++    Text(&'a str),
++}
++
++impl<'a> Row<'a> {
++    fn kind(self) -> &'static str {
++        match self {
++            Self::Thinking(_) => KIND_THINKING,
++            Self::Text(_) => KIND_TEXT,
++            Self::Message(message) => match message.role {
++                DisplayRole::User => "user",
++                DisplayRole::Assistant => KIND_TEXT,
++                DisplayRole::Thinking => KIND_THINKING,
++                DisplayRole::Tool(_) => KIND_TOOL,
++                DisplayRole::Error => "error",
++                DisplayRole::PluginItem(_) | DisplayRole::Done | DisplayRole::Notice => "note",
++            },
++        }
++    }
++
++    fn text(self) -> &'a str {
++        match self {
++            Self::Message(message) => &message.text,
++            Self::Thinking(text) | Self::Text(text) => text,
++        }
++    }
++
++    fn call(self) -> Option<&'a str> {
++        match self {
++            Self::Message(DisplayMessage {
++                role: DisplayRole::Tool(role),
++                ..
++            }) => Some(&role.id),
++            _ => None,
++        }
++    }
++}
++
++fn rows(app: &App) -> Vec<(Cow<'_, str>, Row<'_>)> {
++    let (messages, thinking, text) = app.remote_transcript();
++    let live = [
++        (!thinking.is_empty()).then_some(Row::Thinking(thinking)),
++        (!text.is_empty()).then_some(Row::Text(text)),
++    ];
++    let mut calls = HashSet::new();
++    messages
++        .iter()
++        .map(Row::Message)
++        .chain(live.into_iter().flatten())
++        .enumerate()
++        .map(|(index, row)| {
++            let id = match row.call() {
++                Some(call) if calls.insert(call) => Cow::Borrowed(call),
++                Some(call) => Cow::Owned(format!("{call}#{index}")),
++                None => Cow::Owned(format!("m{index}")),
++            };
++            (id, row)
++        })
++        .collect()
++}
++
++fn head(text: &str, max: usize) -> &str {
++    &text[..text.floor_char_boundary(max)]
++}
++
++fn tail(text: &str, max: usize) -> &str {
++    &text[text.ceil_char_boundary(text.len().saturating_sub(max))..]
++}
++
++fn first_line(text: &str) -> &str {
++    text.split('\n').next().unwrap_or_default()
++}
++
++fn snapshot_text(snapshot: &BufferSnapshot) -> String {
++    let mut text = String::new();
++    for (index, line) in snapshot.lines.iter().enumerate() {
++        if index > 0 {
++            text.push('\n');
++        }
++        for span in &line.spans {
++            text.push_str(&span.text);
++        }
++    }
++    text
++}
++
++fn output(message: &DisplayMessage) -> String {
++    if let Some(output) = &message.tool_output {
++        return output.as_text().to_string();
++    }
++    if let Some(live) = &message.live_output {
++        return live.clone();
++    }
++    if let Some(snapshot) = &message.render_snapshot {
++        return snapshot_text(snapshot);
++    }
++    message
++        .text
++        .split_once('\n')
++        .map_or_else(String::new, |(_, rest)| rest.to_owned())
++}
++
++fn title(message: &DisplayMessage, name: &str) -> String {
++    let mut title = first_line(&message.text).to_owned();
++    if title.is_empty()
++        && let Some(header) = &message.render_header
++    {
++        title = first_line(&snapshot_text(header)).to_owned();
++    }
++    if title.is_empty() {
++        title = name.to_owned();
++    }
++    head(&title, MAX_TITLE).to_owned()
++}
++
++fn hunk_lines(before: &str, after: &str, lines: &mut Vec<Value>) {
++    for hunk in compute_hunks(before, after) {
++        for line in hunk.lines {
++            let (sign, text) = match line {
++                DiffLine::Unchanged(text) => (" ", text),
++                DiffLine::Added(spans) => ("+", spans.into_iter().map(|s| s.text).collect()),
++                DiffLine::Removed(spans) => ("-", spans.into_iter().map(|s| s.text).collect()),
++            };
++            if lines.len() == MAX_DIFF_LINES {
++                return;
++            }
++            lines.push(json!([sign, text]));
++        }
++    }
++}
++
++/// The change a call makes, from its output where that carries one and from
++/// what the model asked for otherwise.
++fn diff(message: &DisplayMessage, name: &str) -> Option<Value> {
++    let mut lines = Vec::new();
++    if let Some(ToolOutput::Diff { before, after, .. }) = message.tool_output.as_deref() {
++        hunk_lines(before, after, &mut lines);
++    } else {
++        let input = message.tool_raw_input.as_deref()?;
++        let text = |value: &Value, key: &str| value[key].as_str().map(str::to_owned);
++        let mut change = |edit: &Value| {
++            if let (Some(old), Some(new)) = (text(edit, "old_string"), text(edit, "new_string")) {
++                hunk_lines(&old, &new, &mut lines);
++            }
++        };
++        match name {
++            "edit" => change(input),
++            "multiedit" => input["edits"].as_array()?.iter().for_each(change),
++            "write" => hunk_lines("", input["content"].as_str()?, &mut lines),
++            _ => return None,
++        }
++    }
++    (!lines.is_empty()).then(|| Value::Array(lines))
++}
++
++fn item(app: &App, id: &str, row: Row) -> Value {
++    let mut item = json!({"id": id, "kind": row.kind(), "text": tail(row.text(), MAX_TEXT)});
++    let Row::Message(message) = row else {
++        return item;
++    };
++    let DisplayRole::Tool(role) = &message.role else {
++        return item;
++    };
++    let status = match role.status {
++        ToolStatus::InProgress if message.tool_raw_input.is_none() => "pending",
++        ToolStatus::InProgress => "running",
++        ToolStatus::Success => "done",
++        ToolStatus::Error => "error",
++    };
++    let title = title(message, &role.name);
++    item["text"] = json!(title);
++    let mut tool = json!({"name": &*role.name, "title": title, "status": status});
++    if let Some(input) = &message.tool_raw_input {
++        tool["input"] = json!(head(&input.to_string(), MAX_INPUT));
++    }
++    let output = output(message);
++    if !output.is_empty() {
++        tool["output"] = json!(tail(&output, MAX_OUTPUT));
++    }
++    if let Some(diff) = diff(message, &role.name) {
++        tool["diff"] = diff;
++    }
++    if message.movable {
++        tool["movable"] = json!(true);
++    }
++    if let Some(parts) = app.remote_parts(&role.id) {
++        tool["parts"] = parts;
++    }
++    item["tool"] = tool;
++    item
++}
++
++/// Everything about a tool row but its growing output.
++#[derive(Clone, Copy, PartialEq)]
++struct Shape {
++    status: Option<ToolStatus>,
++    started: bool,
++    movable: bool,
++    finished: bool,
++    title: u64,
++    parts: u64,
++}
++
++fn shape(app: &App, row: Row) -> Option<Shape> {
++    let Row::Message(message) = row else {
++        return None;
++    };
++    let DisplayRole::Tool(role) = &message.role else {
++        return None;
++    };
++    let mut title = DefaultHasher::new();
++    first_line(&message.text).hash(&mut title);
++    message.annotation.hash(&mut title);
++    Some(Shape {
++        status: Some(role.status),
++        started: message.tool_raw_input.is_some(),
++        movable: message.movable,
++        finished: message.tool_output.is_some(),
++        title: title.finish(),
++        parts: app.remote_parts_hash(&role.id),
++    })
++}
++
++/// What a running tool's output was built from, so it is only read again when
++/// one of them moved.
++#[derive(Clone, Copy, Default, PartialEq)]
++struct OutputSource {
++    live: usize,
++    snapshot: usize,
++}
++
++fn output_source(row: Row) -> OutputSource {
++    match row {
++        Row::Message(message) if message.tool_output.is_none() => OutputSource {
++            live: message.live_output.as_ref().map_or(0, String::len),
++            snapshot: message
++                .render_snapshot
++                .as_ref()
++                .map_or(0, |snapshot| Arc::as_ptr(&snapshot.lines) as usize),
++        },
++        _ => OutputSource::default(),
++    }
++}
++
++/// How much of a growing string the client has.
++#[derive(Default)]
++struct Had {
++    len: usize,
++    tail: String,
++}
++
++impl Had {
++    fn of(text: &str) -> Self {
++        Self {
++            len: text.len(),
++            tail: tail(text, CHECKED_TAIL).to_owned(),
++        }
++    }
++
++    /// What was appended, `None` when `text` is not the old one grown.
++    fn appended<'a>(&self, text: &'a str) -> Option<&'a str> {
++        let start = self.len.checked_sub(self.tail.len())?;
++        (text.get(start..self.len)? == self.tail).then(|| &text[self.len..])
++    }
++}
++
++struct Seen {
++    id: String,
++    kind: &'static str,
++    shape: Option<Shape>,
++    source: OutputSource,
++    had: Had,
++}
++
++impl Seen {
++    fn new(app: &App, id: &str, row: Row) -> Self {
++        let tool = shape(app, row);
++        let had = match tool {
++            Some(_) => match row {
++                Row::Message(message) => Had::of(&output(message)),
++                _ => Had::default(),
++            },
++            None => Had::of(row.text()),
++        };
++        Self {
++            id: id.to_owned(),
++            kind: row.kind(),
++            shape: tool,
++            source: output_source(row),
++            had,
++        }
++    }
++
++    /// Brings the client up to `row`, with a `delta` where appending is all it
++    /// takes and the whole item otherwise.
++    fn update(&mut self, app: &App, id: &str, row: Row, emit: &mut impl FnMut(Change)) {
++        let tool = shape(app, row);
++        let appended = if self.kind != row.kind() || self.shape != tool {
++            None
++        } else if let (Some(_), Row::Message(message)) = (tool, row) {
++            let source = output_source(row);
++            if source == self.source {
++                return;
++            }
++            let output = output(message);
++            let appended = self.had.appended(&output).filter(|a| a.len() <= MAX_OUTPUT);
++            if let Some(appended) = appended {
++                if !appended.is_empty() {
++                    emit(Change::Delta(id, appended));
++                }
++                self.had = Had::of(&output);
++                self.source = source;
++                return;
++            }
++            None
++        } else {
++            let text = row.text();
++            let appended = self.had.appended(text);
++            if appended == Some("") {
++                return;
++            }
++            appended
++                .filter(|_| matches!(self.kind, KIND_TEXT | KIND_THINKING))
++                .filter(|_| text.len() <= MAX_TEXT)
++        };
++        match appended {
++            Some(appended) => {
++                emit(Change::Delta(id, appended));
++                self.had = Had::of(row.text());
++            }
++            None => {
++                emit(Change::Item(item(app, id, row)));
++                *self = Self::new(app, id, row);
++            }
++        }
++    }
++}
++
++pub(super) enum Change<'a> {
++    Item(Value),
++    Delta(&'a str, &'a str),
++    Gone(Vec<String>),
++}
++
++/// What one watching client has of one session.
++#[derive(Default)]
++pub(super) struct Mirror {
++    seen: Vec<Seen>,
++}
++
++impl Mirror {
++    /// Takes what is there as known, for a client that reads it as history.
++    pub(super) fn of(app: &App) -> Self {
++        Self {
++            seen: rows(app)
++                .iter()
++                .map(|(id, row)| Seen::new(app, id, *row))
++                .collect(),
++        }
++    }
++
++    pub(super) fn sync(&mut self, app: &App, mut emit: impl FnMut(Change)) {
++        let rows = rows(app);
++        let mut old = mem::take(&mut self.seen).into_iter();
++        // Rows nearly always line up. After a removal the rest is found by id.
++        let mut moved: Option<HashMap<String, Seen>> = None;
++        for (id, row) in &rows {
++            let known = match &mut moved {
++                Some(map) => map.remove(id.as_ref()),
++                None => match old.next() {
++                    Some(seen) if seen.id == id.as_ref() => Some(seen),
++                    first => {
++                        let map = moved.insert(
++                            first
++                                .into_iter()
++                                .chain(old.by_ref())
++                                .map(|seen| (seen.id.clone(), seen))
++                                .collect(),
++                        );
++                        map.remove(id.as_ref())
++                    }
++                },
++            };
++            let seen = match known {
++                Some(mut seen) => {
++                    seen.update(app, id, *row, &mut emit);
++                    seen
++                }
++                None => {
++                    emit(Change::Item(item(app, id, *row)));
++                    Seen::new(app, id, *row)
++                }
++            };
++            self.seen.push(seen);
++        }
++        let gone: Vec<String> = moved
++            .into_iter()
++            .flat_map(HashMap::into_keys)
++            .chain(old.map(|seen| seen.id))
++            .collect();
++        if !gone.is_empty() {
++            emit(Change::Gone(gone));
++        }
++    }
++
++    pub(super) fn ids(&self) -> Vec<String> {
++        self.seen.iter().map(|seen| seen.id.clone()).collect()
++    }
++}
++
++/// Up to `limit` items ending before the item `before`, oldest first, and
++/// whether older ones remain.
++pub(super) fn history(app: &App, before: Option<&str>, limit: usize) -> (Vec<Value>, bool) {
++    let rows = rows(app);
++    let end = before
++        .and_then(|before| rows.iter().position(|(id, _)| id == before))
++        .unwrap_or(rows.len());
++    let mut items = Vec::new();
++    let mut bytes = 0;
++    for (id, row) in rows[..end].iter().rev().take(limit) {
++        let item = item(app, id, *row);
++        bytes += item.to_string().len();
++        if bytes > MAX_HISTORY_BYTES && !items.is_empty() {
++            break;
++        }
++        items.push(item);
++    }
++    let more = end > items.len();
++    items.reverse();
++    (items, more)
++}
++
++#[cfg(test)]
++mod tests {
++    use maki_agent::{AgentEvent, ToolDoneEvent, ToolStartEvent};
++
++    use super::*;
++    use crate::app::tests::{agent_msg, streaming_app};
++
++    const CALL: &str = "call-1";
++    const BASH: &str = "bash";
++
++    fn changes(mirror: &mut Mirror, app: &App) -> Vec<Value> {
++        let mut changes = Vec::new();
++        mirror.sync(app, |change| {
++            changes.push(match change {
++                Change::Item(item) => json!({"item": item}),
++                Change::Delta(id, text) => json!({"delta": [id, text]}),
++                Change::Gone(ids) => json!({"gone": ids}),
++            });
++        });
++        changes
++    }
++
++    fn say(app: &mut App, text: &str) {
++        app.update(agent_msg(AgentEvent::TextDelta { text: text.into() }));
++    }
++
++    fn start_bash(app: &mut App) {
++        app.update(agent_msg(AgentEvent::ToolStart(Box::new(ToolStartEvent {
++            id: CALL.into(),
++            tool: BASH.into(),
++            summary: "ls".into(),
++            render_header: None,
++            annotation: None,
++            input: None,
++            raw_input: Some(json!({"command": "ls"})),
++            output: None,
++            compact_header: None,
++        }))));
++    }
++
++    fn output_so_far(app: &mut App, content: &str) {
++        app.update(agent_msg(AgentEvent::ToolOutput {
++            id: CALL.into(),
++            content: content.into(),
++        }));
++    }
++
++    #[test]
++    fn a_reply_arrives_as_one_item_then_deltas_and_keeps_its_id() {
++        let mut app = streaming_app();
++        let mut mirror = Mirror::of(&app);
++        say(&mut app, "Hel");
++        let first = changes(&mut mirror, &app);
++        let id = first[0]["item"]["id"].clone();
++        assert_eq!(first[0]["item"]["kind"], KIND_TEXT);
++        assert_eq!(first[0]["item"]["text"], "Hel");
++
++        say(&mut app, "lo");
++        assert_eq!(changes(&mut mirror, &app), [json!({"delta": [id, "lo"]})]);
++        assert!(changes(&mut mirror, &app).is_empty());
++
++        start_bash(&mut app);
++        let after = changes(&mut mirror, &app);
++        assert_eq!(
++            after.len(),
++            1,
++            "the landed reply is not sent again: {after:?}"
++        );
++        assert_eq!(after[0]["item"]["id"], CALL);
++        let (items, more) = history(&app, None, 2);
++        assert_eq!(items[0]["id"], id);
++        assert_eq!(items[0]["text"], "Hello");
++        assert_eq!(items[1]["id"], CALL);
++        assert!(!more);
++        assert!(history(&app, None, 1).1);
++        assert_eq!(
++            history(&app, Some(CALL), 100),
++            (vec![items[0].clone()], false)
++        );
++        assert_eq!(history(&app, id.as_str(), 100), (vec![], false));
++    }
++
++    #[test]
++    fn tool_output_grows_by_deltas_and_ends_as_an_item() {
++        let mut app = streaming_app();
++        start_bash(&mut app);
++        let mut mirror = Mirror::of(&app);
++        output_so_far(&mut app, "one\n");
++        let first = changes(&mut mirror, &app);
++        assert_eq!(first, [json!({"delta": [CALL, "one\n"]})]);
++        output_so_far(&mut app, "one\ntwo\n");
++        assert_eq!(
++            changes(&mut mirror, &app),
++            [json!({"delta": [CALL, "two\n"]})]
++        );
++        output_so_far(&mut app, "other\n");
++        let replaced = changes(&mut mirror, &app);
++        assert_eq!(replaced[0]["item"]["tool"]["output"], "other\n");
++
++        app.update(agent_msg(AgentEvent::ToolDone(Box::new(ToolDoneEvent {
++            id: CALL.into(),
++            tool: BASH.into(),
++            output: Arc::new(ToolOutput::Plain("done".into())),
++            is_error: false,
++            annotation: None,
++            written_path: None,
++            call: None,
++            backgrounded: false,
++        }))));
++        let done = changes(&mut mirror, &app);
++        assert_eq!(done[0]["item"]["tool"]["status"], "done");
++        assert_eq!(done[0]["item"]["tool"]["output"], "done");
++    }
++
++    #[test]
++    fn a_new_chat_removes_what_the_client_had() {
++        let mut app = streaming_app();
++        say(&mut app, "Hello");
++        let mut mirror = Mirror::of(&app);
++        let ids = mirror.ids();
++        app.remote_clear();
++        assert_eq!(changes(&mut mirror, &app), [json!({"gone": ids})]);
++    }
++
++    #[test]
++    fn edits_carry_their_diff() {
++        let mut message = DisplayMessage::new(DisplayRole::User, String::new());
++        message.tool_raw_input = Some(Arc::new(
++            json!({"path": "a", "old_string": "x\n", "new_string": "y\n"}),
++        ));
++        assert_eq!(
++            diff(&message, "edit"),
++            Some(json!([["-", "x"], ["+", "y"]]))
++        );
++        assert_eq!(diff(&message, "read"), None);
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/mod.rs b/maki-ui/src/event_loop/remote/mod.rs
+new file mode 100644
+index 0000000..31072e3
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/mod.rs
+@@ -0,0 +1,398 @@
++//! nominal remote: this terminal's chats for the phone app, over a local pipe
++//! (the contract is `docs/REMOTE.md` of nominal). The UI thread only ever
++//! queues lines for a client, never waits for one, and does nothing while
++//! nobody is connected.
++
++mod items;
++mod outbox;
++mod requests;
++mod screen;
++mod server;
++mod workers;
++
++use std::cell::Cell;
++use std::collections::HashMap;
++use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::sync::Arc;
++use std::thread;
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use maki_storage::id::MakiId;
++use maki_storage::paths;
++use ratatui::buffer::Buffer;
++use ratatui::layout::{Position, Rect};
++use serde_json::{Value, json};
++use tracing::{error, warn};
++
++use self::items::{Change, Mirror};
++use self::outbox::Outbox;
++pub(super) use self::server::Incoming;
++use self::server::Server;
++use self::workers::Workers;
++use super::{EventLoop, Mode, SessionRuntime, SessionStatus};
++
++const STATE_DIR: &str = ".nominal";
++const REMOTE_DIR: &str = "remote";
++/// How long text deltas are collected.
++const ITEMS_INTERVAL: Duration = Duration::from_millis(20);
++const SESSIONS_INTERVAL: Duration = Duration::from_millis(250);
++const WORKERS_INTERVAL: Duration = Duration::from_millis(500);
++
++thread_local! {
++    static CONTAINED: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Whether a panic on this thread stays inside the remote code. The panic hook
++/// asks, so that one does not take the terminal down.
++pub(super) fn panic_is_contained() -> bool {
++    CONTAINED.get() || thread::current().name() == Some(server::THREAD_NAME)
++}
++
++struct Watch {
++    session: MakiId,
++    mirror: Mirror,
++}
++
++struct Screen {
++    interval: Duration,
++    at: Option<Instant>,
++    sent: screen::Sent,
++    /// The drawing this client was last brought up to.
++    version: u64,
++}
++
++struct Client {
++    id: u64,
++    outbox: Arc<Outbox>,
++    watch: Option<Watch>,
++    watched_at: Option<Instant>,
++    sessions: String,
++    sessions_at: Option<Instant>,
++    /// Open asks it was told about, by session and ask id.
++    asks: HashMap<(String, String), Value>,
++    screen: Option<Screen>,
++    /// The workers of the watched chat, as this client has them.
++    workers: Option<Value>,
++    workers_at: Option<Instant>,
++}
++
++impl Client {
++    fn new(id: u64, outbox: Arc<Outbox>) -> Self {
++        Self {
++            id,
++            outbox,
++            watch: None,
++            watched_at: None,
++            sessions: String::new(),
++            sessions_at: None,
++            asks: HashMap::new(),
++            screen: None,
++            workers: None,
++            workers_at: None,
++        }
++    }
++
++    fn sync_workers(&mut self, workers: &Workers, now: Instant, due: &mut Option<Instant>) {
++        let Some(watch) = &self.watch else {
++            return;
++        };
++        let session = watch.session.to_string();
++        let Some(list) = workers.list(&session) else {
++            return;
++        };
++        if self.workers.as_ref() != Some(&list)
++            && elapsed(self.workers_at, WORKERS_INTERVAL, now, due)
++        {
++            // `now` lets the client's clock differ: the times in the list are ours.
++            let clock = SystemTime::now()
++                .duration_since(UNIX_EPOCH)
++                .unwrap_or_default();
++            let line = json!({"t": "workers", "s": session, "now": clock.as_millis() as u64, "list": list});
++            self.outbox.push(&line);
++            self.workers = Some(list);
++            self.workers_at = Some(now);
++        }
++    }
++
++    fn sync_asks(&mut self, asks: &[((String, String), Value)]) {
++        self.asks.retain(|key, _| {
++            let open = asks.iter().any(|(open, _)| open == key);
++            if !open {
++                let (session, ask) = key;
++                self.outbox
++                    .push(&json!({"t": "ask_done", "s": session, "id": ask}));
++            }
++            open
++        });
++        for (key, ask) in asks {
++            if self.asks.get(key) != Some(ask) {
++                self.outbox.push(ask);
++                self.asks.insert(key.clone(), ask.clone());
++            }
++        }
++    }
++
++    /// Sends what changed in the watched chat.
++    fn sync_watch(&mut self, sessions: &[SessionRuntime]) {
++        let Some(watch) = &mut self.watch else {
++            return;
++        };
++        let session = watch.session.to_string();
++        let Some(rt) = sessions.iter().find(|rt| rt.id() == watch.session) else {
++            let ids = watch.mirror.ids();
++            if !ids.is_empty() {
++                self.outbox
++                    .push(&json!({"t": "gone", "s": session, "ids": ids}));
++            }
++            self.watch = None;
++            return;
++        };
++        let mut sent = false;
++        watch.mirror.sync(&rt.app, |change| {
++            sent = true;
++            self.outbox.push(&match change {
++                Change::Item(item) => json!({"t": "item", "s": session, "item": item}),
++                Change::Delta(id, text) => {
++                    json!({"t": "delta", "s": session, "id": id, "text": text})
++                }
++                Change::Gone(ids) => json!({"t": "gone", "s": session, "ids": ids}),
++            });
++        });
++        if sent {
++            self.watched_at = Some(Instant::now());
++        }
++    }
++}
++
++/// Whether {interval} has passed since {last}. If not, {due} is when it will.
++fn elapsed(
++    last: Option<Instant>,
++    interval: Duration,
++    now: Instant,
++    due: &mut Option<Instant>,
++) -> bool {
++    match last.map(|last| last + interval) {
++        Some(at) if now < at => {
++            *due = Some(due.map_or(at, |due| due.min(at)));
++            false
++        }
++        _ => true,
++    }
++}
++
++#[derive(Default)]
++pub(super) struct Remote {
++    server: Option<Server>,
++    clients: Vec<Client>,
++    image: Option<Buffer>,
++    cursor: Option<Position>,
++    version: u64,
++    /// When something held back to keep the pace has to go out.
++    due: Option<Instant>,
++    workers: Workers,
++    workers_asked_at: Option<Instant>,
++}
++
++impl Remote {
++    pub(super) fn start(area: Rect) -> Self {
++        let server = paths::home().and_then(|home| {
++            Server::start(home.join(STATE_DIR).join(REMOTE_DIR))
++                .inspect_err(|error| warn!(%error, "remote control not available"))
++                .ok()
++        });
++        let remote = Self {
++            server,
++            ..Self::default()
++        };
++        remote.resized(area);
++        remote
++    }
++
++    pub(super) fn resized(&self, area: Rect) {
++        if let Some(server) = &self.server {
++            server.resized(area.width, area.height);
++        }
++    }
++
++    pub(super) async fn recv(&mut self) -> Option<Incoming> {
++        self.server.as_mut()?.incoming.recv().await
++    }
++
++    pub(super) fn due_in(&self) -> Option<Duration> {
++        self.due
++            .map(|due| due.saturating_duration_since(Instant::now()))
++    }
++
++    /// What a plugin handed over.
++    pub(super) fn heard(&mut self, line: &str) {
++        self.workers.heard(line);
++    }
++
++    pub(super) fn wants_screen(&self) -> bool {
++        self.clients.iter().any(|client| client.screen.is_some())
++    }
++
++    pub(super) fn drew(&mut self, image: Buffer, cursor: Option<Position>) {
++        self.image = Some(image);
++        self.cursor = cursor;
++        self.version += 1;
++    }
++
++    /// After a panic in here: no more remote control, the terminal goes on.
++    fn disable(&mut self) {
++        error!("remote control stopped after an internal error");
++        *self = Self::default();
++    }
++}
++
++impl EventLoop<'_> {
++    /// Runs {work} so that a panic in it ends remote control only.
++    fn contained(&mut self, work: impl FnOnce(&mut Self)) {
++        CONTAINED.set(true);
++        let done = catch_unwind(AssertUnwindSafe(|| work(self)));
++        CONTAINED.set(false);
++        if done.is_err() {
++            self.remote.disable();
++        }
++    }
++
++    pub(super) fn handle_remote(&mut self, incoming: Incoming) {
++        self.contained(|el| match incoming {
++            Incoming::Connected(id, outbox) => el.remote.clients.push(Client::new(id, outbox)),
++            Incoming::Request(client, request) => el.remote_request(client, &request),
++        });
++    }
++
++    /// Sends every client what it has not seen yet.
++    pub(super) fn sync_remote(&mut self) {
++        self.remote.due = None;
++        if !self.remote.clients.is_empty() {
++            self.contained(Self::sync_clients);
++        }
++    }
++
++    fn session_list(&self) -> Value {
++        let sessions = self.sessions.iter().enumerate().map(|(index, rt)| {
++            let app = &rt.app;
++            let state = &app.state;
++            let status = SessionStatus::of(app);
++            json!({
++                "id": rt.id(),
++                "title": state.session.title,
++                "status": status.as_str(),
++                "attention": status.attention().map(|attention| attention.message()),
++                "focused": index == self.focused,
++                "model": state.model.spec(),
++                "mode": if state.mode == Mode::Plan { "plan" } else { "build" },
++                "thinking": state.thinking.to_string(),
++                "cwd": state.session.cwd,
++                "updated_at": state.session.updated_at,
++                "context": state.context_size,
++                "context_window": state.model.context_window,
++                "cost": state.cost,
++                "queue": app.queue.text_messages().len(),
++            })
++        });
++        let mut sessions: Vec<Value> = sessions.collect();
++        for (entry, rt) in sessions.iter_mut().zip(&self.sessions) {
++            if let Some(count) = self.remote.workers.count(&rt.id().to_string()) {
++                entry["workers"] = count.clone();
++            }
++        }
++        Value::Array(sessions)
++    }
++
++    /// Asks for the workers, at a pace of its own.
++    fn ask_workers(&mut self) {
++        let watched: Vec<String> = self
++            .remote
++            .clients
++            .iter()
++            .filter_map(|client| Some(client.watch.as_ref()?.session.to_string()))
++            .collect();
++        let every = if watched.is_empty() {
++            workers::UNWATCHED_EVERY
++        } else {
++            workers::WATCHED_EVERY
++        };
++        let now = Instant::now();
++        let remote = &mut self.remote;
++        if !elapsed(remote.workers_asked_at, every, now, &mut remote.due) {
++            return;
++        }
++        remote.workers_asked_at = Some(now);
++        let ids: Vec<String> = self.sessions.iter().map(|rt| rt.id().to_string()).collect();
++        let ask = json!({"do": "workers", "sessions": ids, "watched": watched});
++        if self.sessions[self.focused]
++            .app
++            .remote_run_lua(workers::COMMAND, ask.to_string())
++        {
++            let next = now + every;
++            self.remote.due = Some(self.remote.due.map_or(next, |due| due.min(next)));
++        }
++    }
++
++    fn sync_clients(&mut self) {
++        self.remote
++            .clients
++            .retain(|client| !client.outbox.is_closed());
++        if self.remote.clients.is_empty() {
++            self.remote.image = None;
++            self.remote.workers = Workers::default();
++            self.remote.workers_asked_at = None;
++            return;
++        }
++        self.ask_workers();
++        let list = self.session_list();
++        let listed = list.to_string();
++        let asks: Vec<((String, String), Value)> = self
++            .sessions
++            .iter()
++            .flat_map(|rt| {
++                let session = rt.id().to_string();
++                rt.app.remote_asks().into_iter().map(move |(id, mut ask)| {
++                    ask["s"] = json!(session);
++                    ((session.clone(), id), ask)
++                })
++            })
++            .collect();
++        let now = Instant::now();
++        let remote = &mut self.remote;
++        for client in &mut remote.clients {
++            if client.outbox.take_lost() {
++                client.sessions.clear();
++                client.asks.clear();
++                client.workers = None;
++                if let Some(screen) = &mut client.screen {
++                    screen.sent.redraw();
++                    screen.version = 0;
++                }
++            }
++            if client.sessions != listed
++                && elapsed(client.sessions_at, SESSIONS_INTERVAL, now, &mut remote.due)
++            {
++                client.outbox.push(&json!({"t": "sessions", "list": list}));
++                client.sessions.clone_from(&listed);
++                client.sessions_at = Some(now);
++            }
++            client.sync_asks(&asks);
++            if client.watch.is_some()
++                && elapsed(client.watched_at, ITEMS_INTERVAL, now, &mut remote.due)
++            {
++                client.sync_watch(&self.sessions);
++            }
++            client.sync_workers(&remote.workers, now, &mut remote.due);
++            if let Some(screen) = &mut client.screen
++                && let Some(image) = &remote.image
++                && screen.version != remote.version
++                && elapsed(screen.at, screen.interval, now, &mut remote.due)
++            {
++                screen.version = remote.version;
++                if let Some(frame) = screen.sent.frame(image, remote.cursor) {
++                    client.outbox.push(&frame);
++                    screen.at = Some(now);
++                }
++            }
++        }
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/outbox.rs b/maki-ui/src/event_loop/remote/outbox.rs
+new file mode 100644
+index 0000000..a0415f2
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/outbox.rs
+@@ -0,0 +1,111 @@
++//! The bounded queue between the UI thread and one client. Pushing never
++//! blocks: a client that cannot keep up loses what was queued and is told so.
++
++use std::collections::VecDeque;
++use std::sync::{Mutex, MutexGuard, PoisonError};
++
++use tokio::sync::Notify;
++
++pub(super) const LOST_LINE: &str = "{\"t\":\"lost\"}\n";
++const QUEUE_BYTES: usize = 2 * 1024 * 1024;
++
++#[derive(Default)]
++struct State {
++    lines: VecDeque<String>,
++    bytes: usize,
++    lost: bool,
++    closed: bool,
++}
++
++#[derive(Default)]
++pub(crate) struct Outbox {
++    state: Mutex<State>,
++    ready: Notify,
++}
++
++impl Outbox {
++    fn state(&self) -> MutexGuard<'_, State> {
++        self.state.lock().unwrap_or_else(PoisonError::into_inner)
++    }
++
++    pub(super) fn push(&self, line: &serde_json::Value) {
++        let mut line = line.to_string();
++        line.push('\n');
++        let mut state = self.state();
++        if state.closed {
++            return;
++        }
++        // One line larger than the whole queue still goes out on its own.
++        if !state.lines.is_empty() && state.bytes + line.len() > QUEUE_BYTES {
++            state.lines.clear();
++            state.lost = true;
++            state.bytes = 0;
++            line = LOST_LINE.to_owned();
++        }
++        state.bytes += line.len();
++        state.lines.push_back(line);
++        drop(state);
++        self.ready.notify_one();
++    }
++
++    /// Whether lines were dropped since the last call.
++    pub(super) fn take_lost(&self) -> bool {
++        std::mem::take(&mut self.state().lost)
++    }
++
++    pub(super) fn close(&self) {
++        self.state().closed = true;
++        self.ready.notify_one();
++    }
++
++    pub(super) fn is_closed(&self) -> bool {
++        self.state().closed
++    }
++
++    /// The next line to write, `None` once the client is gone.
++    pub(super) async fn next(&self) -> Option<String> {
++        loop {
++            {
++                let mut state = self.state();
++                if state.closed {
++                    return None;
++                }
++                if let Some(line) = state.lines.pop_front() {
++                    state.bytes -= line.len();
++                    return Some(line);
++                }
++            }
++            self.ready.notified().await;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::json;
++
++    use super::*;
++
++    const BIG: usize = QUEUE_BYTES / 2 + 1;
++
++    #[tokio::test]
++    async fn a_slow_client_gets_lost_instead_of_a_growing_queue() {
++        let outbox = Outbox::default();
++        let big = json!("x".repeat(BIG));
++        outbox.push(&big);
++        assert!(!outbox.take_lost());
++        outbox.push(&big);
++        assert!(outbox.take_lost());
++        assert_eq!(outbox.next().await.as_deref(), Some(LOST_LINE));
++        outbox.push(&json!(1));
++        assert_eq!(outbox.next().await.as_deref(), Some("1\n"));
++    }
++
++    #[tokio::test]
++    async fn a_closed_queue_ends() {
++        let outbox = Outbox::default();
++        outbox.push(&json!(1));
++        outbox.close();
++        assert_eq!(outbox.next().await, None);
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/requests.rs b/maki-ui/src/event_loop/remote/requests.rs
+new file mode 100644
+index 0000000..68260a2
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/requests.rs
+@@ -0,0 +1,407 @@
++//! The client's requests, answered through the paths plugins and keys use.
++
++use std::env;
++use std::path::Path;
++use std::process::{Command, Stdio};
++use std::sync::Arc;
++use std::thread;
++use std::time::Duration;
++
++use crossterm::event::KeyEvent;
++use maki_lua::{Key, SessionEndReason, SessionRequest, UiReply};
++use serde_json::{Value, json};
++use tokio::sync::oneshot;
++
++use super::items::{self, Mirror};
++use super::screen::{Sent, parse_key};
++use super::workers;
++use super::{Screen, Watch};
++use crate::OpenSession;
++use crate::app::Msg;
++use crate::event_loop::{
++    CreatedSession, EventLoop, Pick, PickOrigin, SessionStatus, Wanted, parse_session_id,
++};
++
++const MAX_HISTORY: u64 = 100;
++const MAX_FPS: u64 = 30;
++const DEFAULT_FPS: u64 = 10;
++const NOMINAL_ENV: &str = "NOMINAL_BIN";
++const UNKNOWN_ERR: &str = "unknown request";
++const DROPPED_ERR: &str = "the request was dropped";
++const BAD_KEY_ERR: &str = "unknown key";
++const NO_FOLDER_ERR: &str = "folder not found";
++
++enum Reply {
++    Done(Result<Value, String>),
++    /// Answered by whatever finishes the work.
++    Later(oneshot::Receiver<UiReply>),
++}
++
++fn done() -> Result<Reply, String> {
++    Ok(Reply::Done(Ok(Value::Null)))
++}
++
++fn data(value: Value) -> Result<Reply, String> {
++    Ok(Reply::Done(Ok(value)))
++}
++
++fn field<'a>(request: &'a Value, name: &str) -> Result<&'a str, String> {
++    request[name]
++        .as_str()
++        .ok_or_else(|| format!("'{name}' is missing"))
++}
++
++fn answer(id: &Value, result: Result<Value, String>) -> Value {
++    match result {
++        Ok(Value::Null) => json!({"t": "re", "id": id, "ok": true}),
++        Ok(data) => json!({"t": "re", "id": id, "ok": true, "data": data}),
++        Err(error) => json!({"t": "re", "id": id, "ok": false, "error": error}),
++    }
++}
++
++/// Another nominal window on the desktop. The launcher knows how to open one.
++fn spawn_window(cwd: &str) -> Result<(), String> {
++    let dir = Path::new(cwd);
++    if !dir.is_dir() {
++        return Err(format!("{NO_FOLDER_ERR}: {cwd}"));
++    }
++    let mut command = match env::var_os(NOMINAL_ENV) {
++        Some(nominal) => {
++            let mut command = Command::new(nominal);
++            command.arg("pop");
++            command
++        }
++        None => own_window()?,
++    };
++    let mut child = command
++        .current_dir(dir)
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .spawn()
++        .map_err(|e| e.to_string())?;
++    thread::spawn(move || child.wait());
++    Ok(())
++}
++
++#[cfg(windows)]
++fn own_window() -> Result<Command, String> {
++    use std::os::windows::process::CommandExt;
++
++    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
++    let exe = env::current_exe().map_err(|e| e.to_string())?;
++    let mut command = Command::new("cmd");
++    command
++        .args(["/c", "start", ""])
++        .arg(exe)
++        .creation_flags(CREATE_NO_WINDOW);
++    Ok(command)
++}
++
++#[cfg(not(windows))]
++fn own_window() -> Result<Command, String> {
++    Err("a new window needs the nominal launcher".into())
++}
++
++impl EventLoop<'_> {
++    pub(super) fn remote_request(&mut self, client: u64, request: &Value) {
++        let Some(index) = self.remote.clients.iter().position(|c| c.id == client) else {
++            return;
++        };
++        let reply = self
++            .run_request(index, request)
++            .unwrap_or_else(|error| Reply::Done(Err(error)));
++        let id = request["id"].clone();
++        if id.is_null() {
++            return;
++        }
++        let outbox = Arc::clone(&self.remote.clients[index].outbox);
++        match reply {
++            Reply::Done(result) => outbox.push(&answer(&id, result)),
++            Reply::Later(reply) => {
++                tokio::spawn(async move {
++                    let result = reply.await.unwrap_or_else(|_| Err(DROPPED_ERR.into()));
++                    outbox.push(&answer(&id, result));
++                });
++            }
++        }
++    }
++
++    fn requested_session(&self, request: &Value) -> Result<usize, String> {
++        self.resolve_session_index(request["s"].as_str())
++    }
++
++    fn run_request(&mut self, client: usize, request: &Value) -> Result<Reply, String> {
++        match field(request, "do")? {
++            "watch" => {
++                let watch = match request["s"].as_str() {
++                    None => None,
++                    Some(_) => {
++                        let rt = &self.sessions[self.requested_session(request)?];
++                        Some(Watch {
++                            session: rt.id(),
++                            mirror: Mirror::of(&rt.app),
++                        })
++                    }
++                };
++                let client = &mut self.remote.clients[client];
++                client.watch = watch;
++                // Its workers come at once.
++                client.workers = None;
++                client.workers_at = None;
++                self.remote.workers_asked_at = None;
++                done()
++            }
++            "history" => {
++                let index = self.requested_session(request)?;
++                // Deltas already collected go out first, or the client would
++                // append them to a history that has them.
++                let session = self.sessions[index].id();
++                let watcher = &mut self.remote.clients[client];
++                if watcher.watch.as_ref().is_some_and(|w| w.session == session) {
++                    watcher.sync_watch(&self.sessions);
++                }
++                let limit = request["limit"].as_u64().unwrap_or(MAX_HISTORY);
++                let (items, more) = items::history(
++                    &self.sessions[index].app,
++                    request["before"].as_str(),
++                    limit.min(MAX_HISTORY) as usize,
++                );
++                data(json!({"items": items, "more": more}))
++            }
++            "prompt" => {
++                let index = self.requested_session(request)?;
++                let text = request["text"].as_str().unwrap_or_default().to_owned();
++                let images = request["images"].as_array().map_or(&[][..], Vec::as_slice);
++                let (outcome, actions) = self.sessions[index].app.remote_prompt(text, images)?;
++                self.dispatch(index, actions);
++                data(json!(outcome))
++            }
++            "stop" => {
++                let index = self.requested_session(request)?;
++                let actions = self.sessions[index].app.remote_stop();
++                self.dispatch(index, actions);
++                done()
++            }
++            "background" => {
++                let index = self.requested_session(request)?;
++                let actions = self.sessions[index].app.remote_background();
++                self.dispatch(index, actions);
++                done()
++            }
++            "answer" => {
++                let index = self.requested_session(request)?;
++                let answers = serde_json::from_value(request["answers"].clone())
++                    .map_err(|e| e.to_string())?;
++                let actions = self.sessions[index].app.remote_answer(
++                    field(request, "ask")?,
++                    request["key"].as_str(),
++                    request["text"].as_str(),
++                    answers,
++                )?;
++                self.dispatch(index, actions);
++                done()
++            }
++            "focus" => {
++                let id = parse_session_id(field(request, "s")?)?;
++                let (tx, rx) = oneshot::channel();
++                self.focus_session(id, tx);
++                Ok(Reply::Later(rx))
++            }
++            "close" => {
++                self.close_tab(self.requested_session(request)?);
++                done()
++            }
++            "rename" => {
++                let id = self.sessions[self.requested_session(request)?].id();
++                let (tx, rx) = oneshot::channel();
++                let title = field(request, "title")?.to_owned();
++                self.handle_session_request(
++                    SessionRequest::SetTitle {
++                        id: id.to_string(),
++                        title,
++                    },
++                    tx,
++                );
++                Ok(Reply::Later(rx))
++            }
++            "new" => Ok(Reply::Later(self.new_chat(request["prompt"].as_str()))),
++            "mode" => {
++                let id = self.sessions[self.requested_session(request)?].id();
++                let (tx, rx) = oneshot::channel();
++                let mode = field(request, "mode")?.to_owned();
++                self.handle_session_request(
++                    SessionRequest::SetMode {
++                        id: Some(id.to_string()),
++                        mode,
++                    },
++                    tx,
++                );
++                Ok(Reply::Later(rx))
++            }
++            "model" => {
++                let index = self.requested_session(request)?;
++                let spec = field(request, "model")?.to_owned();
++                let (reply_tx, rx) = oneshot::channel();
++                let origin = PickOrigin::Lua {
++                    thinking: None,
++                    fast: None,
++                    context_window: None,
++                    reply_tx,
++                };
++                let tab = Arc::downgrade(&self.sessions[index].slot);
++                self.wait_for_slot(spec, Wanted::Pick(Pick { tab, origin }));
++                Ok(Reply::Later(rx))
++            }
++            "thinking" => {
++                let index = self.requested_session(request)?;
++                let level = field(request, "level")?.to_owned();
++                self.apply_settings(index, Some(level), None, None)?;
++                done()
++            }
++            "models" => {
++                let available = self.ctx.available_models.load();
++                let specs = available.as_deref().map(|list| list.specs.as_slice());
++                let models = specs.unwrap_or_default().iter().map(|spec| {
++                    let (provider, name) = spec.split_once('/').unwrap_or_default();
++                    json!({"id": spec, "name": name, "provider": provider})
++                });
++                data(models.collect())
++            }
++            what @ ("worker" | "worker_stop") => {
++                let index = self.requested_session(request)?;
++                let ask = json!({
++                    "do": what,
++                    "s": self.sessions[index].id(),
++                    "worker": field(request, "worker")?,
++                });
++                Ok(Reply::Later(self.ask_worker(index, ask)?))
++            }
++            "commands" => {
++                let index = match request["s"].as_str() {
++                    Some(_) => self.requested_session(request)?,
++                    None => self.focused,
++                };
++                data(Value::Array(self.sessions[index].app.remote_commands()))
++            }
++            "spawn" => {
++                spawn_window(field(request, "cwd")?)?;
++                done()
++            }
++            "screen" => {
++                let fps = request["fps"].as_u64().unwrap_or(DEFAULT_FPS);
++                let interval = Duration::from_secs(1) / fps.clamp(1, MAX_FPS) as u32;
++                self.remote.clients[client].screen =
++                    (request["on"].as_bool() == Some(true)).then(|| Screen {
++                        interval,
++                        at: None,
++                        sent: Sent::default(),
++                        version: 0,
++                    });
++                // Whatever was kept may be old, and the next paint comes now.
++                self.remote.image = None;
++                done()
++            }
++            "key" => {
++                let key = parse_key(field(request, "key")?).ok_or(BAD_KEY_ERR)?;
++                let key = Key::from_event(key).map_or(key, KeyEvent::from);
++                self.press(Msg::Key(key));
++                done()
++            }
++            "paste" => {
++                self.press(Msg::Paste(field(request, "text")?.to_owned()));
++                done()
++            }
++            _ => Err(UNKNOWN_ERR.into()),
++        }
++    }
++
++    /// Passes a question about one worker on to the plugin.
++    fn ask_worker(
++        &mut self,
++        index: usize,
++        mut ask: Value,
++    ) -> Result<oneshot::Receiver<UiReply>, String> {
++        let (tx, rx) = oneshot::channel();
++        ask["re"] = json!(self.remote.workers.expect(tx));
++        let app = &self.sessions[index].app;
++        if !app.remote_run_lua(workers::COMMAND, ask.to_string()) {
++            return Err(workers::NONE_ERR.into());
++        }
++        Ok(rx)
++    }
++
++    fn press(&mut self, msg: Msg) {
++        let actions = self.focused_app().update(msg);
++        self.dispatch(self.focused, actions);
++    }
++
++    /// Closes the tab, keeping the session on disk. The last tab starts over
++    /// instead, as the terminal needs one.
++    fn close_tab(&mut self, index: usize) {
++        if self.sessions.len() == 1 {
++            let actions = self.sessions[index].app.remote_clear();
++            self.dispatch(index, actions);
++            return;
++        }
++        if index == self.focused {
++            self.set_focused(usize::from(index == 0));
++        }
++        let mut rt = self.remove_runtime(index);
++        rt.app.checkpoint_now();
++        self.ctx
++            .lua_event_handle
++            .end_session(rt.id(), SessionEndReason::Delete);
++        rt.handles.cancel_all();
++    }
++
++    /// A new chat in front, in the focused tab while that is still blank.
++    fn new_chat(&mut self, prompt: Option<&str>) -> oneshot::Receiver<UiReply> {
++        let (reply_tx, rx) = oneshot::channel();
++        let prompt = prompt.map(str::to_owned);
++        let rt = &self.sessions[self.focused];
++        if rt.app.is_blank() && SessionStatus::of(&rt.app) == SessionStatus::Idle {
++            let id = rt.id();
++            let sent = prompt.map_or(Ok(Value::Null), |text| self.submit_text(self.focused, text));
++            let _ = reply_tx.send(sent.map(|_| json!(id)));
++            return rx;
++        }
++        let state = &rt.app.state;
++        let open = OpenSession::fresh(&state.model.spec(), &state.session.cwd, &self.ctx.storage);
++        let slot = Arc::clone(&rt.base);
++        let created = CreatedSession {
++            open,
++            prompt,
++            focus: true,
++            reply_tx,
++        };
++        self.show_created(created, slot, None);
++        rx
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The launcher numbers its own requests from here on.
++    const LAUNCHER_ID: u64 = 1 << 50;
++
++    #[test]
++    fn answers_carry_64_bit_ids_unchanged() {
++        let request: Value =
++            serde_json::from_str(&format!("{{\"id\":{}}}", LAUNCHER_ID + 1)).unwrap();
++        let line = answer(&request["id"], Ok(Value::Null)).to_string();
++        assert!(line.contains("\"id\":1125899906842625,"), "{line}");
++    }
++
++    #[test]
++    fn a_window_needs_a_folder_that_exists() {
++        let dir = tempfile::TempDir::new().unwrap();
++        let missing = dir.path().join("missing").to_string_lossy().into_owned();
++        assert_eq!(
++            spawn_window(&missing),
++            Err(format!("{NO_FOLDER_ERR}: {missing}"))
++        );
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/screen.rs b/maki-ui/src/event_loop/remote/screen.rs
+new file mode 100644
+index 0000000..2ed6f0e
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/screen.rs
+@@ -0,0 +1,235 @@
++//! The terminal picture as `frame` lines, and key names back into keys.
++
++use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
++use ratatui::buffer::{Buffer, CellWidth};
++use ratatui::layout::Position;
++use ratatui::style::{Color, Modifier};
++use serde_json::{Value, json};
++
++const ATTRS: [(Modifier, u8); 5] = [
++    (Modifier::BOLD, 1),
++    (Modifier::DIM, 2),
++    (Modifier::ITALIC, 4),
++    (Modifier::UNDERLINED, 8),
++    (Modifier::REVERSED, 16),
++];
++/// The xterm defaults of the sixteen named colours.
++const NAMED: [u32; 16] = [
++    0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x7f7f7f,
++    0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
++];
++const CUBE: [u32; 6] = [0, 95, 135, 175, 215, 255];
++
++#[derive(PartialEq)]
++struct Run {
++    text: String,
++    fg: Color,
++    bg: Color,
++    attr: u8,
++}
++
++fn rgb(index: u8) -> u32 {
++    match index {
++        0..16 => NAMED[usize::from(index)],
++        16..232 => {
++            let cube = usize::from(index - 16);
++            CUBE[cube / 36] << 16 | CUBE[cube / 6 % 6] << 8 | CUBE[cube % 6]
++        }
++        _ => (8 + 10 * u32::from(index - 232)) * 0x01_01_01,
++    }
++}
++
++fn colour(colour: Color) -> Value {
++    let value = match colour {
++        Color::Reset => return Value::Null,
++        Color::Rgb(r, g, b) => u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
++        Color::Indexed(index) => rgb(index),
++        Color::Black => rgb(0),
++        Color::Red => rgb(1),
++        Color::Green => rgb(2),
++        Color::Yellow => rgb(3),
++        Color::Blue => rgb(4),
++        Color::Magenta => rgb(5),
++        Color::Cyan => rgb(6),
++        Color::Gray => rgb(7),
++        Color::DarkGray => rgb(8),
++        Color::LightRed => rgb(9),
++        Color::LightGreen => rgb(10),
++        Color::LightYellow => rgb(11),
++        Color::LightBlue => rgb(12),
++        Color::LightMagenta => rgb(13),
++        Color::LightCyan => rgb(14),
++        Color::White => rgb(15),
++    };
++    json!(format!("#{value:06x}"))
++}
++
++fn row(buffer: &Buffer, y: u16) -> Vec<Run> {
++    let area = buffer.area;
++    let mut runs: Vec<Run> = Vec::new();
++    let mut x = area.left();
++    while x < area.right() {
++        let cell = &buffer[(x, y)];
++        let attr = ATTRS
++            .iter()
++            .filter(|(modifier, _)| cell.modifier.contains(*modifier))
++            .fold(0, |all, (_, bit)| all | bit);
++        match runs.last_mut() {
++            Some(run) if run.fg == cell.fg && run.bg == cell.bg && run.attr == attr => {
++                run.text.push_str(cell.symbol());
++            }
++            _ => runs.push(Run {
++                text: cell.symbol().to_owned(),
++                fg: cell.fg,
++                bg: cell.bg,
++                attr,
++            }),
++        }
++        // A wide glyph covers the cells after it.
++        x += cell.cell_width().max(1);
++    }
++    runs
++}
++
++/// What one client last saw.
++#[derive(Default)]
++pub(super) struct Sent {
++    size: (u16, u16),
++    rows: Vec<Vec<Run>>,
++    cursor: Option<Position>,
++    seq: u64,
++}
++
++impl Sent {
++    /// The next frame is a full one again.
++    pub(super) fn redraw(&mut self) {
++        self.size = (0, 0);
++    }
++
++    /// The `frame` line that brings the client to `buffer`, `None` while it is
++    /// there already.
++    pub(super) fn frame(&mut self, buffer: &Buffer, cursor: Option<Position>) -> Option<Value> {
++        let area = buffer.area;
++        let size = (area.width, area.height);
++        let full = self.seq == 0 || size != self.size;
++        if full {
++            self.rows.clear();
++            self.size = size;
++        }
++        let mut lines = Vec::new();
++        for (index, y) in (area.top()..area.bottom()).enumerate() {
++            let runs = row(buffer, y);
++            if self.rows.get(index) == Some(&runs) {
++                continue;
++            }
++            let spans: Vec<Value> = runs
++                .iter()
++                .map(|run| json!([run.text, colour(run.fg), colour(run.bg), run.attr]))
++                .collect();
++            lines.push(json!([index, spans]));
++            match self.rows.get_mut(index) {
++                Some(seen) => *seen = runs,
++                None => self.rows.push(runs),
++            }
++        }
++        if lines.is_empty() && cursor == self.cursor {
++            return None;
++        }
++        self.cursor = cursor;
++        self.seq += 1;
++        Some(json!({
++            "t": "frame",
++            "seq": self.seq,
++            "cols": size.0,
++            "rows": size.1,
++            "full": full,
++            "lines": lines,
++            "cursor": cursor.map(|at| [at.x, at.y]),
++        }))
++    }
++}
++
++pub(super) fn parse_key(name: &str) -> Option<KeyEvent> {
++    let plain = |code| Some(KeyEvent::new(code, KeyModifiers::NONE));
++    let mut chars = name.chars();
++    if let (Some(one), None) = (chars.next(), chars.next()) {
++        return plain(KeyCode::Char(one));
++    }
++    for (prefix, modifier) in [
++        ("ctrl+", KeyModifiers::CONTROL),
++        ("alt+", KeyModifiers::ALT),
++    ] {
++        if let Some(rest) = name.strip_prefix(prefix) {
++            return parse_key(rest).map(|key| KeyEvent::new(key.code, key.modifiers | modifier));
++        }
++    }
++    match name {
++        "enter" => plain(KeyCode::Enter),
++        "esc" => plain(KeyCode::Esc),
++        "tab" => plain(KeyCode::Tab),
++        "shift+tab" => Some(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
++        "up" => plain(KeyCode::Up),
++        "down" => plain(KeyCode::Down),
++        "left" => plain(KeyCode::Left),
++        "right" => plain(KeyCode::Right),
++        "backspace" => plain(KeyCode::Backspace),
++        "pgup" => plain(KeyCode::PageUp),
++        "pgdn" => plain(KeyCode::PageDown),
++        _ => name
++            .strip_prefix('f')
++            .and_then(|number| number.parse().ok())
++            .filter(|number| (1..=12).contains(number))
++            .and_then(|number| plain(KeyCode::F(number))),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use ratatui::layout::Rect;
++    use ratatui::style::Style;
++    use test_case::test_case;
++
++    use super::*;
++
++    const AREA: Rect = Rect::new(0, 0, 6, 2);
++
++    #[test]
++    fn only_changed_lines_follow_the_full_frame() {
++        let mut buffer = Buffer::empty(AREA);
++        buffer.set_string(0, 0, "a漢b", Style::new().fg(Color::Rgb(1, 2, 3)));
++        let mut sent = Sent::default();
++        let first = sent.frame(&buffer, None).unwrap();
++        assert_eq!(first["full"], true);
++        assert_eq!(first["lines"].as_array().unwrap().len(), 2);
++        assert_eq!(first["lines"][0][1][0], json!(["a漢b", "#010203", null, 0]));
++        assert_eq!(sent.frame(&buffer, None), None);
++
++        buffer.set_string(0, 1, "x", Style::new().add_modifier(Modifier::BOLD));
++        let second = sent.frame(&buffer, None).unwrap();
++        assert_eq!(second["full"], false);
++        assert_eq!(second["seq"], 2);
++        assert_eq!(
++            second["lines"],
++            json!([[1, [["x", null, null, 1], ["     ", null, null, 0]]]])
++        );
++
++        let resized = sent
++            .frame(&Buffer::empty(Rect::new(0, 0, 7, 2)), None)
++            .unwrap();
++        assert_eq!(resized["full"], true);
++    }
++
++    #[test_case("enter", KeyCode::Enter, KeyModifiers::NONE ; "enter")]
++    #[test_case("ctrl+b", KeyCode::Char('b'), KeyModifiers::CONTROL ; "ctrl")]
++    #[test_case("alt+x", KeyCode::Char('x'), KeyModifiers::ALT ; "alt")]
++    #[test_case("f", KeyCode::Char('f'), KeyModifiers::NONE ; "letter_f")]
++    #[test_case("f1", KeyCode::F(1), KeyModifiers::NONE ; "function")]
++    fn key_names(name: &str, code: KeyCode, modifiers: KeyModifiers) {
++        assert_eq!(parse_key(name), Some(KeyEvent::new(code, modifiers)));
++    }
++
++    #[test]
++    fn unknown_key_names_are_refused() {
++        assert_eq!(parse_key("hyper+q"), None);
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/server.rs b/maki-ui/src/event_loop/remote/server.rs
+new file mode 100644
+index 0000000..cfce385
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/server.rs
+@@ -0,0 +1,675 @@
++//! The pipe (a unix socket elsewhere), the registry file and the hello, on a
++//! thread of their own so no client can cost the UI or the agent anything.
++
++use std::fs;
++use std::io;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicU32, Ordering};
++use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
++use std::thread;
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
++
++use serde_json::{Value, json};
++use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
++use tokio::sync::{mpsc, oneshot};
++use tokio::task::JoinSet;
++use tokio::time::{interval, sleep, timeout};
++use tracing::{debug, warn};
++
++use super::outbox::Outbox;
++
++pub(super) const THREAD_NAME: &str = "maki-remote";
++pub(super) const OFF_FILE: &str = "off";
++const PROTO: u32 = 1;
++const KEY_BYTES: usize = 16;
++const NAME_BYTES: usize = 4;
++const MAX_LINE: usize = 4 * 1024 * 1024;
++const HELLO_LIMIT: usize = 4 * 1024;
++const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
++const OFF_POLL: Duration = Duration::from_secs(3);
++const ACCEPT_RETRY: Duration = Duration::from_secs(1);
++const MAX_CLIENTS: usize = 16;
++const INCOMING_QUEUE: usize = 64;
++
++pub(crate) enum Incoming {
++    Connected(u64, Arc<Outbox>),
++    Request(u64, Value),
++}
++
++/// The registry file, shared so that dropping the [`Server`] removes it at
++/// once and the thread cannot write it again afterwards.
++#[derive(Default)]
++struct Registry {
++    file: Option<PathBuf>,
++    closed: bool,
++}
++
++pub(super) struct Server {
++    pub(super) incoming: mpsc::Receiver<Incoming>,
++    registry: Arc<Mutex<Registry>>,
++    size: Size,
++    _stop: oneshot::Sender<()>,
++}
++
++/// The terminal's size, columns over rows, for `hello`. The thread says it on
++/// its own, so that a busy UI never holds up a greeting.
++#[derive(Clone, Default)]
++struct Size(Arc<AtomicU32>);
++
++impl Size {
++    fn set(&self, columns: u16, rows: u16) {
++        let packed = u32::from(columns) << 16 | u32::from(rows);
++        self.0.store(packed, Ordering::Relaxed);
++    }
++
++    fn get(&self) -> (u32, u32) {
++        let packed = self.0.load(Ordering::Relaxed);
++        (packed >> 16, packed & u32::from(u16::MAX))
++    }
++}
++
++fn greeting(size: &Size) -> Value {
++    let (cols, rows) = size.get();
++    json!({
++        "t": "hello",
++        "proto": PROTO,
++        "pid": std::process::id(),
++        "cwd": std::env::current_dir().unwrap_or_default().to_string_lossy(),
++        "version": env!("CARGO_PKG_VERSION"),
++        "cols": cols,
++        "rows": rows,
++    })
++}
++
++fn locked(registry: &Mutex<Registry>) -> MutexGuard<'_, Registry> {
++    registry.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++fn unpublish(registry: &mut Registry) {
++    if let Some(file) = registry.file.take()
++        && let Err(error) = fs::remove_file(&file)
++    {
++        debug!(%error, "remote registry file not removed");
++    }
++}
++
++impl Drop for Server {
++    fn drop(&mut self) {
++        let mut registry = locked(&self.registry);
++        registry.closed = true;
++        unpublish(&mut registry);
++    }
++}
++
++impl Server {
++    pub(super) fn resized(&self, columns: u16, rows: u16) {
++        self.size.set(columns, rows);
++    }
++
++    /// `dir` is `~/.nominal/remote`.
++    pub(super) fn start(dir: PathBuf) -> io::Result<Self> {
++        let (tx, incoming) = mpsc::channel(INCOMING_QUEUE);
++        let (stop, stopped) = oneshot::channel();
++        let registry = Arc::new(Mutex::new(Registry::default()));
++        let shared = Arc::clone(&registry);
++        let size = Size::default();
++        let greeted = size.clone();
++        let runtime = tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()?;
++        thread::Builder::new()
++            .name(THREAD_NAME.into())
++            .spawn(move || {
++                runtime.block_on(async {
++                    tokio::select! {
++                        () = serve(&dir, &shared, &greeted, tx) => {}
++                        _ = stopped => {}
++                    }
++                });
++            })?;
++        Ok(Self {
++            incoming,
++            registry,
++            size,
++            _stop: stop,
++        })
++    }
++}
++
++fn random_hex(bytes: usize) -> io::Result<String> {
++    let mut random = vec![0; bytes];
++    getrandom::fill(&mut random).map_err(io::Error::other)?;
++    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
++}
++
++async fn serve(dir: &Path, registry: &Mutex<Registry>, size: &Size, tx: mpsc::Sender<Incoming>) {
++    let off = dir.join(OFF_FILE);
++    let mut next_client = 0;
++    loop {
++        if !off.exists()
++            && let Err(error) = open(dir, &off, registry, size, &tx, &mut next_client).await
++        {
++            warn!(%error, "remote channel failed");
++        }
++        sleep(OFF_POLL).await;
++    }
++}
++
++/// One channel, from its registry file to the `off` file that ends it.
++async fn open(
++    dir: &Path,
++    off: &Path,
++    registry: &Mutex<Registry>,
++    size: &Size,
++    tx: &mpsc::Sender<Incoming>,
++    next_client: &mut u64,
++) -> io::Result<()> {
++    platform::private_dir(dir)?;
++    let pid = std::process::id();
++    let mut listener =
++        platform::Listener::bind(dir, &format!("{pid}-{}", random_hex(NAME_BYTES)?))?;
++    let key: Arc<str> = random_hex(KEY_BYTES)?.into();
++    publish(dir, pid, listener.name(), &key, registry)?;
++
++    // Dropping the set ends every client, and `off` means they end.
++    let mut clients = JoinSet::new();
++    let mut poll = interval(OFF_POLL);
++    loop {
++        tokio::select! {
++            accepted = listener.accept() => match accepted {
++                Ok(stream) if clients.len() < MAX_CLIENTS => {
++                    *next_client += 1;
++                    let greeted = size.clone();
++                    clients.spawn(client(stream, Arc::clone(&key), *next_client, greeted, tx.clone()));
++                }
++                Ok(_) => debug!("remote client refused: too many"),
++                Err(error) => {
++                    debug!(%error, "remote accept failed");
++                    sleep(ACCEPT_RETRY).await;
++                }
++            },
++            Some(_) = clients.join_next() => {}
++            _ = poll.tick() => {
++                if off.exists() {
++                    unpublish(&mut locked(registry));
++                    return Ok(());
++                }
++            }
++        }
++    }
++}
++
++fn publish(
++    dir: &Path,
++    pid: u32,
++    pipe: &str,
++    key: &str,
++    registry: &Mutex<Registry>,
++) -> io::Result<()> {
++    let started = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_or(0, |since| since.as_millis() as u64);
++    let cwd = std::env::current_dir().unwrap_or_default();
++    let entry = json!({
++        "proto": PROTO,
++        "pid": pid,
++        "pipe": pipe,
++        "key": key,
++        "cwd": cwd.to_string_lossy(),
++        "started": started,
++        "version": env!("CARGO_PKG_VERSION"),
++    });
++    let mut registry = locked(registry);
++    if registry.closed {
++        return Ok(());
++    }
++    let file = dir.join(format!("{pid}.json"));
++    let partial = dir.join(format!("{pid}.json.tmp"));
++    platform::write_private(&partial, entry.to_string().as_bytes())?;
++    fs::rename(&partial, &file)?;
++    registry.file = Some(file);
++    Ok(())
++}
++
++fn same_key(given: &[u8], expected: &[u8]) -> bool {
++    given.len() == expected.len()
++        && given
++            .iter()
++            .zip(expected)
++            .fold(0, |differs, (a, b)| differs | (a ^ b))
++            == 0
++}
++
++/// One line without its newline, `false` at the end of the stream. A line over
++/// {limit} is an error, so a client cannot make us buffer without end.
++async fn read_line(
++    reader: &mut (impl AsyncBufRead + Unpin),
++    line: &mut Vec<u8>,
++    limit: usize,
++) -> io::Result<bool> {
++    line.clear();
++    loop {
++        let chunk = reader.fill_buf().await?;
++        if chunk.is_empty() {
++            return Ok(false);
++        }
++        let end = chunk.iter().position(|&b| b == b'\n');
++        let taken = end.unwrap_or(chunk.len());
++        if line.len() + taken > limit {
++            return Err(io::Error::from(io::ErrorKind::InvalidData));
++        }
++        line.extend_from_slice(&chunk[..taken]);
++        reader.consume(taken + usize::from(end.is_some()));
++        if end.is_some() {
++            return Ok(true);
++        }
++    }
++}
++
++fn is_hello(line: &[u8], key: &str) -> bool {
++    serde_json::from_slice::<Value>(line).is_ok_and(|hello| {
++        hello["hello"] == PROTO
++            && hello["key"]
++                .as_str()
++                .is_some_and(|given| same_key(given.as_bytes(), key.as_bytes()))
++    })
++}
++
++struct CloseOnDrop(Arc<Outbox>);
++
++impl Drop for CloseOnDrop {
++    fn drop(&mut self) {
++        self.0.close();
++    }
++}
++
++async fn client(
++    stream: impl AsyncRead + AsyncWrite,
++    key: Arc<str>,
++    id: u64,
++    size: Size,
++    tx: mpsc::Sender<Incoming>,
++) {
++    let (reader, mut writer) = tokio::io::split(stream);
++    let mut reader = BufReader::new(reader);
++    let mut line = Vec::new();
++    let hello = timeout(
++        HELLO_TIMEOUT,
++        read_line(&mut reader, &mut line, HELLO_LIMIT),
++    )
++    .await;
++    if !matches!(hello, Ok(Ok(true))) || !is_hello(&line, &key) {
++        debug!("remote client refused: no valid hello");
++        return;
++    }
++    let outbox = Arc::new(Outbox::default());
++    let _close = CloseOnDrop(Arc::clone(&outbox));
++    outbox.push(&greeting(&size));
++    let connected = Incoming::Connected(id, Arc::clone(&outbox));
++    if tx.send(connected).await.is_err() {
++        return;
++    }
++    let read = async {
++        while let Ok(true) = read_line(&mut reader, &mut line, MAX_LINE).await {
++            if let Ok(request) = serde_json::from_slice(&line)
++                && tx.send(Incoming::Request(id, request)).await.is_err()
++            {
++                break;
++            }
++        }
++    };
++    let write = async {
++        while let Some(line) = outbox.next().await {
++            if writer.write_all(line.as_bytes()).await.is_err() {
++                break;
++            }
++        }
++    };
++    tokio::select! {
++        () = read => {}
++        () = write => {}
++    }
++}
++
++#[cfg(windows)]
++mod platform {
++    use std::ffi::c_void;
++    use std::fs;
++    use std::io;
++    use std::path::Path;
++    use std::ptr;
++
++    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
++    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
++    use windows_sys::Win32::Security::Authorization::{
++        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
++        SDDL_REVISION_1,
++    };
++    use windows_sys::Win32::Security::{
++        GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
++        TokenUser,
++    };
++    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++
++    const PIPE_PREFIX: &str = r"\\.\pipe\nominal-";
++    /// Room for `TOKEN_USER` and the SID it points at, aligned for both.
++    const TOKEN_WORDS: usize = 32;
++
++    pub(super) fn private_dir(dir: &Path) -> io::Result<()> {
++        fs::create_dir_all(dir)
++    }
++
++    /// The profile folder's permissions already keep other users out.
++    pub(super) fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
++        fs::write(path, content)
++    }
++
++    /// A security descriptor granting the current user and nobody else.
++    struct UserOnly(PSECURITY_DESCRIPTOR);
++
++    // SAFETY: the descriptor is a heap block that only its owner reads.
++    unsafe impl Send for UserOnly {}
++
++    impl Drop for UserOnly {
++        fn drop(&mut self) {
++            // SAFETY: allocated by the conversion call, freed once.
++            unsafe { LocalFree(self.0) };
++        }
++    }
++
++    fn user_sid() -> io::Result<String> {
++        let mut token: HANDLE = ptr::null_mut();
++        // SAFETY: the pseudo handle needs no closing and `token` is ours.
++        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
++            return Err(io::Error::last_os_error());
++        }
++        let mut buffer = [0u64; TOKEN_WORDS];
++        let mut needed = 0;
++        // SAFETY: the length passed is the buffer's own.
++        let read = unsafe {
++            GetTokenInformation(
++                token,
++                TokenUser,
++                buffer.as_mut_ptr().cast(),
++                size_of_val(&buffer) as u32,
++                &mut needed,
++            )
++        };
++        let failure = io::Error::last_os_error();
++        // SAFETY: opened above.
++        unsafe { CloseHandle(token) };
++        if read == 0 {
++            return Err(failure);
++        }
++        let mut text = ptr::null_mut();
++        // SAFETY: a successful call left a `TOKEN_USER` at the start.
++        let converted = unsafe {
++            let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
++            ConvertSidToStringSidW(user.User.Sid, &mut text)
++        };
++        if converted == 0 {
++            return Err(io::Error::last_os_error());
++        }
++        // SAFETY: a NUL terminated string the call allocated, freed once.
++        unsafe {
++            let mut len = 0;
++            while *text.add(len) != 0 {
++                len += 1;
++            }
++            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
++            LocalFree(text.cast());
++            Ok(sid)
++        }
++    }
++
++    fn user_only() -> io::Result<UserOnly> {
++        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", user_sid()?)
++            .encode_utf16()
++            .chain([0])
++            .collect();
++        let mut descriptor = ptr::null_mut();
++        // SAFETY: `sddl` is NUL terminated and outlives the call.
++        let converted = unsafe {
++            ConvertStringSecurityDescriptorToSecurityDescriptorW(
++                sddl.as_ptr(),
++                SDDL_REVISION_1,
++                &mut descriptor,
++                ptr::null_mut(),
++            )
++        };
++        if converted == 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(UserOnly(descriptor))
++    }
++
++    fn create(name: &str, security: &UserOnly, first: bool) -> io::Result<NamedPipeServer> {
++        let mut attributes = SECURITY_ATTRIBUTES {
++            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
++            lpSecurityDescriptor: security.0,
++            bInheritHandle: 0,
++        };
++        // SAFETY: the attributes and their descriptor live across the call.
++        unsafe {
++            ServerOptions::new()
++                .first_pipe_instance(first)
++                .reject_remote_clients(true)
++                .create_with_security_attributes_raw(name, (&raw mut attributes).cast::<c_void>())
++        }
++    }
++
++    pub(super) struct Listener {
++        name: String,
++        security: UserOnly,
++        waiting: NamedPipeServer,
++    }
++
++    impl Listener {
++        pub(super) fn bind(_dir: &Path, unique: &str) -> io::Result<Self> {
++            let name = format!("{PIPE_PREFIX}{unique}");
++            let security = user_only()?;
++            let waiting = create(&name, &security, true)?;
++            Ok(Self {
++                name,
++                security,
++                waiting,
++            })
++        }
++
++        pub(super) fn name(&self) -> &str {
++            &self.name
++        }
++
++        /// Cancel safe: a dropped wait leaves the instance waiting.
++        pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
++            let connected = self.waiting.connect().await;
++            let fresh = create(&self.name, &self.security, false)?;
++            let stream = std::mem::replace(&mut self.waiting, fresh);
++            connected.map(|()| stream)
++        }
++    }
++}
++
++#[cfg(unix)]
++mod platform {
++    use std::fs;
++    use std::io::{self, Write};
++    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
++    use std::path::{Path, PathBuf};
++
++    use tokio::net::{UnixListener, UnixStream};
++
++    const DIR_MODE: u32 = 0o700;
++    const FILE_MODE: u32 = 0o600;
++
++    pub(super) fn private_dir(dir: &Path) -> io::Result<()> {
++        fs::DirBuilder::new()
++            .recursive(true)
++            .mode(DIR_MODE)
++            .create(dir)?;
++        fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))
++    }
++
++    pub(super) fn write_private(path: &Path, content: &[u8]) -> io::Result<()> {
++        fs::OpenOptions::new()
++            .write(true)
++            .create(true)
++            .truncate(true)
++            .mode(FILE_MODE)
++            .open(path)?
++            .write_all(content)
++    }
++
++    pub(super) struct Listener {
++        path: PathBuf,
++        name: String,
++        socket: UnixListener,
++    }
++
++    impl Listener {
++        pub(super) fn bind(dir: &Path, unique: &str) -> io::Result<Self> {
++            let path = dir.join(format!("{unique}.sock"));
++            let socket = UnixListener::bind(&path)?;
++            Ok(Self {
++                name: path.to_string_lossy().into_owned(),
++                path,
++                socket,
++            })
++        }
++
++        pub(super) fn name(&self) -> &str {
++            &self.name
++        }
++
++        pub(super) async fn accept(&mut self) -> io::Result<UnixStream> {
++            self.socket.accept().await.map(|(stream, _)| stream)
++        }
++    }
++
++    impl Drop for Listener {
++        fn drop(&mut self) {
++            let _ = fs::remove_file(&self.path);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::time::Instant;
++
++    use tempfile::TempDir;
++    use test_case::test_case;
++    use tokio::io::{AsyncReadExt, DuplexStream};
++
++    use super::*;
++
++    const KEY: &str = "0123456789abcdef0123456789abcdef";
++    const WAIT: Duration = Duration::from_secs(10);
++
++    #[test_case(r#"{"hello":1,"key":"0123456789abcdef0123456789abcdef"}"#, true ; "right_key")]
++    #[test_case(r#"{"hello":1,"key":"0123456789abcdef0123456789abcdee"}"#, false ; "wrong_key")]
++    #[test_case(r#"{"hello":1}"#, false ; "no_key")]
++    #[test_case(r#"{"key":"0123456789abcdef0123456789abcdef"}"#, false ; "no_hello")]
++    fn hello_needs_the_key(line: &str, accepted: bool) {
++        assert_eq!(is_hello(line.as_bytes(), KEY), accepted);
++    }
++
++    async fn greet(key: &str) -> (DuplexStream, mpsc::Receiver<Incoming>) {
++        let (mut ours, theirs) = tokio::io::duplex(1024);
++        let (tx, rx) = mpsc::channel(4);
++        let size = Size::default();
++        size.set(120, 40);
++        tokio::spawn(client(theirs, KEY.into(), 1, size, tx));
++        let hello = format!("{}\n", json!({"hello": PROTO, "key": key}));
++        ours.write_all(hello.as_bytes()).await.unwrap();
++        (ours, rx)
++    }
++
++    #[tokio::test]
++    async fn a_wrong_key_is_closed() {
++        let (mut stream, mut rx) = greet("nope").await;
++        assert_eq!(stream.read(&mut [0; 8]).await.unwrap(), 0);
++        assert!(rx.recv().await.is_none());
++    }
++
++    #[tokio::test]
++    async fn the_right_key_connects_and_gets_lines_through() {
++        let (mut stream, mut rx) = greet(KEY).await;
++        let Some(Incoming::Connected(_, outbox)) = rx.recv().await else {
++            panic!("no connection");
++        };
++        let mut reader = BufReader::new(&mut stream);
++        let mut line = Vec::new();
++        assert!(read_line(&mut reader, &mut line, MAX_LINE).await.unwrap());
++        let hello: Value = serde_json::from_slice(&line).unwrap();
++        assert_eq!(
++            (&hello["t"], &hello["cols"], &hello["rows"]),
++            (&json!("hello"), &json!(120), &json!(40))
++        );
++        stream.write_all(b"{\"id\":1}\n").await.unwrap();
++        assert!(matches!(rx.recv().await, Some(Incoming::Request(1, _))));
++        outbox.push(&json!(7));
++        let mut line = [0; 2];
++        stream.read_exact(&mut line).await.unwrap();
++        assert_eq!(&line, b"7\n");
++    }
++
++    fn wait_for(what: impl Fn() -> bool) {
++        let started = Instant::now();
++        while !what() {
++            assert!(started.elapsed() < WAIT, "timed out");
++            thread::yield_now();
++        }
++    }
++
++    #[cfg(windows)]
++    async fn connect(pipe: &str) -> impl AsyncRead + AsyncWrite + Unpin + use<> {
++        tokio::net::windows::named_pipe::ClientOptions::new()
++            .open(pipe)
++            .unwrap()
++    }
++
++    #[cfg(unix)]
++    async fn connect(path: &str) -> impl AsyncRead + AsyncWrite + Unpin + use<> {
++        tokio::net::UnixStream::connect(path).await.unwrap()
++    }
++
++    /// The launcher connects while the phone is on, and gives a terminal three
++    /// seconds to say hello. Nothing here ever reads the UI's side.
++    #[tokio::test]
++    async fn two_clients_are_greeted_over_the_real_channel_without_the_ui() {
++        const GREETED_WITHIN: Duration = Duration::from_secs(3);
++        let dir = TempDir::new().unwrap();
++        let file = dir.path().join(format!("{}.json", std::process::id()));
++        let _server = Server::start(dir.path().to_owned()).unwrap();
++        wait_for(|| file.exists());
++        let entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
++        let hello = format!("{}\n", json!({"hello": PROTO, "key": entry["key"]}));
++        let pipe = entry["pipe"].as_str().unwrap();
++        let mut open = Vec::new();
++        for _ in 0..2 {
++            let mut reader = BufReader::new(connect(pipe).await);
++            reader.write_all(hello.as_bytes()).await.unwrap();
++            let mut line = Vec::new();
++            let read = read_line(&mut reader, &mut line, MAX_LINE);
++            assert!(timeout(GREETED_WITHIN, read).await.unwrap().unwrap());
++            let greeting: Value = serde_json::from_slice(&line).unwrap();
++            assert_eq!(greeting["pid"], std::process::id());
++            open.push(reader);
++        }
++    }
++
++    #[test]
++    fn the_registry_file_names_the_channel_and_goes_on_exit() {
++        let dir = TempDir::new().unwrap();
++        let file = dir.path().join(format!("{}.json", std::process::id()));
++        let server = Server::start(dir.path().to_owned()).unwrap();
++        wait_for(|| file.exists());
++        let entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
++        assert_eq!(entry["proto"], PROTO);
++        assert_eq!(entry["key"].as_str().unwrap().len(), KEY_BYTES * 2);
++        assert!(entry["pipe"].as_str().is_some_and(|pipe| !pipe.is_empty()));
++        drop(server);
++        assert!(!file.exists());
++    }
++}
+diff --git a/maki-ui/src/event_loop/remote/workers.rs b/maki-ui/src/event_loop/remote/workers.rs
+new file mode 100644
+index 0000000..9caa9d7
+--- /dev/null
++++ b/maki-ui/src/event_loop/remote/workers.rs
+@@ -0,0 +1,110 @@
++//! The workers of the chats. A plugin knows them, and is asked only while a
++//! client is connected.
++
++use std::collections::HashMap;
++use std::time::Duration;
++
++use maki_lua::UiReply;
++use serde_json::{Map, Value, json};
++use tokio::sync::oneshot;
++
++/// The plugin's hidden command, run with a question as JSON. It answers
++/// through `maki.ui.remote`.
++pub(super) const COMMAND: &str = "/_remote";
++/// How often it is asked while a chat is watched, and while none is.
++pub(super) const WATCHED_EVERY: Duration = Duration::from_millis(500);
++pub(super) const UNWATCHED_EVERY: Duration = Duration::from_secs(2);
++pub(super) const NONE_ERR: &str = "this terminal knows no workers";
++
++#[derive(Default)]
++pub(super) struct Workers {
++    /// By session: `{count?, list?}`, as last heard.
++    known: Map<String, Value>,
++    /// Questions about one worker that wait for their answer.
++    pending: HashMap<u64, oneshot::Sender<UiReply>>,
++    token: u64,
++}
++
++/// An empty list of a plugin arrives as an empty object.
++fn list_of(value: &Value) -> Value {
++    if value.is_array() {
++        value.clone()
++    } else {
++        json!([])
++    }
++}
++
++impl Workers {
++    /// `{works, all, failed}` of a chat that has workers.
++    pub(super) fn count(&self, session: &str) -> Option<&Value> {
++        self.known.get(session)?.get("count")
++    }
++
++    /// The workers of a chat, `None` while they are not known.
++    pub(super) fn list(&self, session: &str) -> Option<Value> {
++        self.known.get(session)?.get("list").map(list_of)
++    }
++
++    /// Notes a question and returns the number its answer comes with.
++    pub(super) fn expect(&mut self, reply: oneshot::Sender<UiReply>) -> u64 {
++        self.token += 1;
++        self.pending.insert(self.token, reply);
++        self.token
++    }
++
++    /// What the plugin said.
++    pub(super) fn heard(&mut self, line: &str) {
++        let Ok(Value::Object(mut said)) = serde_json::from_str(line) else {
++            return;
++        };
++        if let Some(token) = said.get("re").and_then(Value::as_u64) {
++            let Some(reply) = self.pending.remove(&token) else {
++                return;
++            };
++            let result = match said.get("error").and_then(Value::as_str) {
++                Some(error) => Err(error.to_owned()),
++                None => {
++                    let mut data = said.remove("data").unwrap_or_default();
++                    if let Some(steps) = data.get("steps").map(list_of) {
++                        data["steps"] = steps;
++                    }
++                    Ok(data)
++                }
++            };
++            let _ = reply.send(result);
++        } else if let Some(Value::Object(sessions)) = said.remove("sessions") {
++            self.known = sessions;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn lists_and_counts_as_last_heard() {
++        let mut workers = Workers::default();
++        assert_eq!(workers.list("a"), None);
++        workers.heard(r#"{"sessions":{"a":{"list":{}},"b":{"count":{"all":1}}}}"#);
++        assert_eq!(workers.list("a"), Some(json!([])));
++        assert_eq!(workers.count("a"), None);
++        assert_eq!(workers.count("b"), Some(&json!({"all": 1})));
++        assert_eq!(workers.list("b"), None);
++    }
++
++    #[test]
++    fn an_answer_reaches_who_asked_once() {
++        let mut workers = Workers::default();
++        let (tx, mut rx) = oneshot::channel();
++        let token = workers.expect(tx);
++        let line = json!({"re": token, "data": {"task": "t", "steps": {}}}).to_string();
++        workers.heard(&line);
++        workers.heard(&line);
++        assert_eq!(rx.try_recv(), Ok(Ok(json!({"task": "t", "steps": []}))));
++        let (tx, mut rx) = oneshot::channel();
++        let token = workers.expect(tx);
++        workers.heard(&json!({"re": token, "error": "no"}).to_string());
++        assert_eq!(rx.try_recv(), Ok(Err("no".into())));
++    }
++}
+diff --git a/maki-ui/src/terminal.rs b/maki-ui/src/terminal.rs
+index 9594e89..6c4aaa4 100644
+--- a/maki-ui/src/terminal.rs
++++ b/maki-ui/src/terminal.rs
+@@ -34,6 +34,7 @@ use tokio::process::Command as ProcessCommand;
+ use tokio::time::timeout;
+ 
+ use crate::backend::{Tui, Vs16SafeBackend};
++use crate::event_loop::remote_panic_is_contained;
+ 
+ const FALLBACK_NOTIFICATION_MESSAGE: &str = "Maki needs attention";
+ const NOTIFICATION_TITLE: &str = "Maki";
+@@ -543,6 +544,10 @@ impl TerminalGuard {
+                 tracing::warn!(panic = %info, "grammar thread panicked");
+                 return;
+             }
++            if remote_panic_is_contained() {
++                tracing::error!(panic = %info, "remote control panicked");
++                return;
++            }
+             stderr::unmute();
+             ratatui::restore();
+             restore_hook(info);
+diff --git a/plugins/question/init.lua b/plugins/question/init.lua
+index ebfcdec..4ea8c2f 100644
+--- a/plugins/question/init.lua
++++ b/plugins/question/init.lua
+@@ -84,7 +84,7 @@ maki.api.register_tool({
+     if #questions == 0 then
+       return { llm_output = "error: at least one question is required", is_error = true }
+     end
+-    local result = QuestionForm.open(questions)
++    local result = QuestionForm.open(questions, ctx:tool_use_id())
+     local opts = QuestionHelpers.view_opts(ctx)
+     if result.type == "dismiss" then
+       return {
+diff --git a/plugins/question/question_form.lua b/plugins/question/question_form.lua
+index fde6f0d..e0e2082 100644
+--- a/plugins/question/question_form.lua
++++ b/plugins/question/question_form.lua
+@@ -592,7 +592,7 @@ QuestionForm._is_selected = is_selected
+ QuestionForm._wrap_spans = wrap_spans
+ QuestionForm.MODE = MODE
+ 
+-function QuestionForm.open(questions)
++function QuestionForm.open(questions, call)
+   local state = initial_state(questions)
+   local buf = maki.ui.buf()
+   local max_h = math.floor(maki.ui.terminal_size().rows * MAX_HEIGHT_RATIO)
+@@ -624,7 +624,13 @@ function QuestionForm.open(questions)
+       return { type = "dismiss" }
+     end
+ 
+-    if ev.type == "resize" then
++    if ev.type == "answer" and ev.call == call then
++      win:close()
++      if not ev.answers then
++        return { type = "dismiss" }
++      end
++      return { type = "submit", answers = ev.answers }
++    elseif ev.type == "resize" then
+       width = ev.width
+       max_h = math.floor(maki.ui.terminal_size().rows * MAX_HEIGHT_RATIO)
+     elseif ev.type == "paste" and state.mode == MODE.EDITING_CUSTOM then

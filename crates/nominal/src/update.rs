@@ -63,28 +63,34 @@ pub fn check() -> Result<u8> {
     let before: Value = std::fs::read(&file).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or(json!({}));
     let note = |v: &Value| install::write(&file, v.to_string().as_bytes());
     note(&before)?; // so that a second window doesn't look too
-    let mut curl = Command::new("curl");
-    curl.args(["-sSI", "--proto", "=https", "--max-time", "20", "-w", "\n%{redirect_url}", LATEST]).stdin(Stdio::null());
-    let out = curl.output().map_err(|e| format!("could not start curl: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let Some(version) = newer(text.lines().last().unwrap_or(""), env!("CARGO_PKG_VERSION")) else {
+    let Some(version) = newer(&latest()?, env!("CARGO_PKG_VERSION")) else {
         return Ok(0);
     };
     if before["version"] == version && before["state"] == "installed" {
         return Ok(0); // the next start has it
     }
-    let state = if !install::from_repository() && install::update_from_release().is_ok() { "installed" } else { "available" };
-    note(&json!({"version": version, "state": state}))?;
+    let state = if !install::from_repository() && install::update_from_release(&version).is_ok() { "installed" } else { "available" };
+    note(&json!({"version": version, "state": state, "from": env!("CARGO_PKG_VERSION")}))?;
     Ok(0)
 }
 
-/// The version at the end of ".../releases/tag/v2.1.0", if it is newer than ours
-fn newer(url: &str, ours: &str) -> Option<String> {
+/// The version of the newest release, from the end of the link GitHub sends ".../releases/tag/v2.1.0"
+pub fn latest() -> Result<String> {
+    let mut curl = Command::new("curl");
+    curl.args(["-sSI", "--proto", "=https", "--max-time", "20", "-w", "\n%{redirect_url}", LATEST]).stdin(Stdio::null());
+    let out = curl.output().map_err(|e| format!("could not start curl: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let url = text.lines().last().unwrap_or("").trim();
+    url.rsplit_once("/tag/v").map(|(_, v)| v.to_owned()).ok_or_else(|| "GitHub didn't say which release is the newest".into())
+}
+
+/// The version, if it is newer than ours
+pub fn newer(version: &str, ours: &str) -> Option<String> {
     let numbers = |v: &str| {
         let n: Vec<u32> = v.split('.').map(str::parse).collect::<std::result::Result<_, _>>().ok()?;
         (n.len() == 3).then_some(n)
     };
-    let version = url.trim().rsplit_once("/tag/v")?.1;
+    let version = version.trim();
     (numbers(version)? > numbers(ours)?).then(|| version.to_owned())
 }
 
@@ -92,10 +98,10 @@ fn newer(url: &str, ours: &str) -> Option<String> {
 mod tests {
     #[test]
     fn only_newer_versions() {
-        let new = |v: &str| super::newer(&format!("https://github.com/nomfpv/nominal/releases/tag/{v}"), "2.0.9");
-        assert_eq!(new("v2.0.10").as_deref(), Some("2.0.10"));
-        assert_eq!(new("v3.0.0\r\n").as_deref(), Some("3.0.0"));
-        for no in ["v2.0.9", "v1.9.9", "v2.1.0-beta", "v2.1", "nightly", ""] {
+        let new = |v: &str| super::newer(v, "2.0.9");
+        assert_eq!(new("2.0.10").as_deref(), Some("2.0.10"));
+        assert_eq!(new("3.0.0\r\n").as_deref(), Some("3.0.0"));
+        for no in ["2.0.9", "1.9.9", "2.1.0-beta", "2.1", "nightly", ""] {
             assert_eq!(new(no), None, "{no}");
         }
         assert_eq!(super::newer("", "2.0.9"), None);

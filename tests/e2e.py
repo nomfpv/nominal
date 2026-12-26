@@ -1739,6 +1739,38 @@ def ran(box):
 
 
 @test
+def update_note(check):
+    """What the look for new versions found is said once, with the versions, and only if it is newer than the one that runs"""
+    ours = re.search(r'^version = "(.+)"', (Path(__file__).parent.parent / "Cargo.toml").read_text(), re.M)[1]
+    a, b, c = map(int, ours.split("."))
+    later = "%d.%d.%d" % (a, b, c + 1)
+    for name, found, said in (
+        ("installed", {"version": ours, "state": "installed", "from": "1.0.0"}, "nominal is updated from 1.0.0 to " + ours),
+        ("out", {"version": later, "state": "available"}, "nominal %s is out (you have %s)" % (later, ours)),
+        ("not newer", {"version": ours, "state": "available"}, None),
+        ("for the next start", {"version": later, "state": "installed", "from": ours}, None),
+    ):
+        box = Box({})
+        (box.home / ".nominal").mkdir(parents=True, exist_ok=True)
+        (box.home / ".nominal" / "update.json").write_text(json.dumps(found))
+        m = check.maki(box=box, keys=(), launcher=True)
+        try:
+            m.ready()
+            if name == "installed":
+                rows = m.screen().splitlines()
+                below = next((r for i, r in enumerate(rows) if "\u276f" in r and i + 1 < len(rows) and "\u2500" in rows[i + 1]), None)
+                below = rows[rows.index(below) + 1] if below else ""
+                check(re.search(r"\u2500 nominal %s \u2500\s*$" % re.escape(ours), below), "the version stands in the line below the input", m.screen())
+            if said:
+                check(m.wait(said, 6), name + ": it is said", m.screen())
+            else:
+                check(not m.wait(lambda: re.search(r"is out|is updated|is installed", m.screen()), 4), name + ": nothing is said", m.screen())
+        finally:
+            m.close()
+            box.remove()
+
+
+@test
 def board_rows(check):
     """Under the mouse every worker lights up the same, as far as its bar and what it does, also with a short name. Workers in
     the background have no line of their own above the board: the board shows them"""

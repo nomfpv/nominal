@@ -86,6 +86,7 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     }
     // Shown when maki ends: the command to come back, not maki's path inside nominal
     cmd.env("MAKI_RESUME_COMMAND", "nominal --resume");
+    cmd.env("NOMINAL_VERSION", env!("CARGO_PKG_VERSION"));
     Ok((cmd, ids))
 }
 

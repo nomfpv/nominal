@@ -1,0 +1,24 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input.rs maki/maki-ui/src/components/input.rs
+--- maki-src/maki-ui/src/components/input.rs	2026-12-26 02:46:39.556578455 +0100
++++ maki/maki-ui/src/components/input.rs	2026-12-26 14:08:59.621767496 +0100
+@@ -677,6 +677,20 @@
+         if let Some(hint) = top_right_hint {
+             block = block.title_top(hint.right_aligned());
+         }
++        // nominal: its version stands at the right of the line below the
++        // input, like the name of the chat above it
++        if let Ok(version) = std::env::var("NOMINAL_VERSION")
++            && !version.is_empty()
++            && usize::from(area.width) > version.len() + 40
++        {
++            block = block.title_bottom(
++                Line::from(vec![
++                    Span::styled(format!(" nominal {version} "), theme::current().tool_dim),
++                    Span::styled("─", border_style),
++                ])
++                .right_aligned(),
++            );
++        }
+         let paragraph = Paragraph::new(text)
+             .style(Style::new().fg(theme::current().foreground))
+             .block(block);

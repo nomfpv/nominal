@@ -636,7 +636,16 @@ pub fn update() -> Result<u8> {
         );
         return Ok(0);
     }
-    let Some(source) = repository() else { return update_from_release() };
+    let Some(source) = repository() else {
+        let ours = env!("CARGO_PKG_VERSION");
+        let Some(version) = crate::update::latest().map(|v| crate::update::newer(&v, ours))? else {
+            println!("nominal {ours} is the newest version");
+            return Ok(0);
+        };
+        update_from_release(&version)?;
+        println!("nominal is updated from {ours} to {version}");
+        return Ok(0);
+    };
     step(&format!("git pull in {}", source.display()));
     must(Command::new("git").arg("-C").arg(&source).args(["pull", "--ff-only"]), "git pull")?;
     must(Command::new("cargo").args(["xtask", "install"]).current_dir(&source), "the build")?;
@@ -645,14 +654,14 @@ pub fn update() -> Result<u8> {
 
 const LATEST: &str = "https://github.com/nomfpv/nominal/releases/latest";
 
-/// For those who installed from a release and have no repository
-pub fn update_from_release() -> Result<u8> {
-    let from = format!("{LATEST}/download");
+/// For those who installed from a release and have no repository: that release, not one that came out in the meantime
+pub fn update_from_release(version: &str) -> Result<u8> {
+    let from = format!("{}/download/v{version}", LATEST.trim_end_matches("/latest"));
     let file = RELEASE.ok_or("there is no ready-made nominal for this kind of computer: clone the repository and run its installer")?;
     let tmp = sys::bin_dir()?.join(format!("download-{}", std::process::id()));
     fs::create_dir_all(tmp.join("x")).map_err(|e| e.to_string())?;
     let result = (|| {
-        step("Downloading the newest nominal release");
+        step(&format!("Downloading nominal {version}"));
         let (archive, sums) = (tmp.join(file), tmp.join("sha256sums.txt"));
         download(&format!("{from}/{file}"), &archive, "the download of nominal")?;
         download(&format!("{from}/sha256sums.txt"), &sums, "the download of the checksums")?;

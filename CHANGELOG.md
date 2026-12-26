@@ -1,5 +1,13 @@
 # What's new
 
+## Next
+
+- `nominal update` says from which version to which it updated, and downloads nothing when the newest one is already
+  there. It takes the files of exactly the release it found
+- The note at the start after an update says from which version to which. One about a new version comes only if that
+  version is newer than the one that runs
+- nominal's version stands at the right of the line below the input
+
 ## 2.2.6
 
 - A message added while Claude works always stands on the board with its text until Claude takes it. If Claude doesn't

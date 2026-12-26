@@ -247,11 +247,31 @@ maki.async.spawn(function()
   if not new or not new.version or new.told then
     return
   end
+  -- Only what is newer than the one that runs: it may have come another way in the meantime
+  local function numbers(v)
+    local a, b, c = tostring(v or ""):match("^(%d+)%.(%d+)%.(%d+)$")
+    return a and { tonumber(a), tonumber(b), tonumber(c) }
+  end
+  local function above(x, y)
+    x, y = numbers(x), numbers(y)
+    if not x or not y then
+      return false
+    end
+    for i = 1, 3 do
+      if x[i] ~= y[i] then
+        return x[i] > y[i]
+      end
+    end
+    return false
+  end
+  local ours = maki.uv.os_getenv("NOMINAL_VERSION")
   maki.async.sleep(1500) -- after the entrance
-  if new.state == "installed" then
-    maki.ui.flash("nominal " .. new.version .. " is installed")
-  else
-    maki.ui.flash("nominal " .. new.version .. " is out. Get it with: nominal update")
+  if new.state == "installed" and new.version == ours then
+    maki.ui.flash(new.from and ("nominal is updated from " .. new.from .. " to " .. ours) or ("nominal " .. ours .. " is installed"))
+  elseif new.state ~= "installed" and above(new.version, ours) then
+    maki.ui.flash("nominal " .. new.version .. " is out (you have " .. ours .. "). Get it with: nominal update")
+  elseif new.state == "installed" and above(new.version, ours) then
+    return -- runs from the next start on: said then
   end
   new.told = true
   util.write_json(file, new)

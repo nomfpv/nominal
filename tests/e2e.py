@@ -1284,6 +1284,32 @@ def resume_claude(check):
 
 
 @test
+def resume_after_leaving(check):
+    """On leaving, nominal shows `nominal --resume <id>`, and that brings back the chat, one of Claude Code too"""
+    box = Box({})
+    folder, chat = claude_code_chat(box.work)
+    target = box.home / ".claude" / "projects" / folder
+    target.mkdir(parents=True)
+    (target / "abc.jsonl").write_text(chat)
+    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True)
+    m.ready()
+    m.send("/resume-claude")
+    check(m.wait("Calc question"), "it lists the chats of this folder", m.screen())
+    m.key(ENTER, 1.0)
+    m.send("go on")
+    check(m.wait("Going on."), "the chat goes on", m.screen())
+    m.send("/exit")
+    check(m.wait(lambda: not m.term.running(), 20), "nominal ends", m.screen())
+    out = "".join(m.term.raw)
+    found = re.search(r"Resume session:\s+(\S+) --resume (\S+)", out)
+    check(found and found[1] == "nominal", "it shows the nominal command, not maki's path", out[-400:])
+    if not found:
+        return
+    again = check.maki(answering({}), box=box, launcher=True, args=("--resume", found[2]))
+    check(again.wait("MARK-CC") and again.wait("Going on."), "nominal --resume brings back the chat of Claude Code", again.screen())
+
+
+@test
 def force_send(check):
     """Ctrl+X Ctrl+S while the model writes: nothing is stopped, the message goes along. Only agy can't do that and is stopped"""
 

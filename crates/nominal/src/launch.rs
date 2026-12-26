@@ -84,6 +84,8 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     if let Ok(me) = std::env::current_exe() {
         cmd.env("NOMINAL_BIN", me);
     }
+    // Shown when maki ends: the command to come back, not maki's path inside nominal
+    cmd.env("MAKI_RESUME_COMMAND", "nominal --resume");
     Ok((cmd, ids))
 }
 

@@ -1,0 +1,21 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/src/cmd/tui.rs maki/src/cmd/tui.rs
+--- maki-src/src/cmd/tui.rs	2026-12-26 01:13:05.663589572 +0100
++++ maki/src/cmd/tui.rs	2026-12-26 01:48:44.516907768 +0100
+@@ -536,11 +536,12 @@
+         match outcome {
+             RunOutcome::Exit { session_id, code } => {
+                 if let Some(session_id) = session_id {
+-                    let argv0 = env::args_os().next().unwrap_or_default();
+-                    eprintln!(
+-                        "Resume session:\n\n  {} -r {session_id}",
+-                        argv0.to_string_lossy()
+-                    );
++                    // nominal: the command people type, not the path of maki inside it
++                    let resume = env::var("MAKI_RESUME_COMMAND").unwrap_or_else(|_| {
++                        let argv0 = env::args_os().next().unwrap_or_default();
++                        format!("{} -r", argv0.to_string_lossy())
++                    });
++                    eprintln!("Resume session:\n\n  {resume} {session_id}");
+                 }
+                 let started = Instant::now();
+                 drop(stack);

@@ -1,5 +1,9 @@
 # What's new
 
+## Next
+
+- On leaving, the line to come back says `nominal --resume <id>`, not the path of maki inside nominal
+
 ## 2.2.2
 
 - **Installing with one command**, for your user alone and without sudo or admin rights:

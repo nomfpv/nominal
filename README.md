@@ -7,7 +7,7 @@
 
 <p align="center">
   Claude, Gemini, Mistral, DeepSeek and GLM in one chat<br>
-  <a href="#get-it-running"><b>Download</b></a> &nbsp;·&nbsp; <a href="#hands-on-the-keyboard">Keys</a> &nbsp;·&nbsp; <a href="INSTALL.md">Manual</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a>
+  <a href="#install"><b>Install</b></a> &nbsp;·&nbsp; <a href="#hands-on-the-keyboard">Keys</a> &nbsp;·&nbsp; <a href="INSTALL.md">Manual</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a>
 </p>
 
 Say what you want. Miku reads your files, changes them and runs the commands. What it says stands out, and every step hangs below
@@ -20,6 +20,20 @@ with its result and its time.
   for them step by step.
 - **Say more while it works**: your message goes into the running work, nothing is interrupted.
 - **Always informed**: folder, model, context and limits at the bottom, plan and changed files on the right.
+
+## Install
+
+```sh
+# Linux (x86_64) and macOS (Apple silicon)
+curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
+```
+
+```powershell
+# Windows 10/11
+irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
+```
+
+Packages, updating and removing: [Get it running](#get-it-running).
 
 ## Workers you can walk into
 
@@ -52,19 +66,8 @@ can be clicked too.
 > [!WARNING]
 > nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
 
-**For your user alone**, without sudo or admin rights. nominal updates itself:
-
-```sh
-# Linux (x86_64) and macOS (Apple silicon)
-curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
-```
-
-```powershell
-# Windows 10/11
-irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
-```
-
-**Or a package** from the [newest release](https://github.com/nomfpv/nominal/releases/latest):
+The commands at the top install nominal for your user alone, without sudo or admin rights, and it updates itself. Or take a
+package from the [newest release](https://github.com/nomfpv/nominal/releases/latest):
 
 | | Install | Update | Remove |
 |---|---|---|---|

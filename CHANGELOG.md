@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- A chat from `/resume-claude` shows Claude Code's tool calls with nominal's tools (`bash`, `read`, ...), the others
+  as text, and says which agents of Claude Code it had. One that was not done goes on as a worker, in Claude Code with
+  all it did (`claude_agent` of the workers, `nominal agent run --claude-agent <id>`)
+
 ## 2.2.4
 
 - `/resume-claude` loads every chat of Claude Code: also those over 64 MB, through the notes Claude Code writes between

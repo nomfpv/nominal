@@ -94,6 +94,13 @@ local function handler(input, ctx)
     local id = fresh_id()
     ids[i] = id
     a.agent = a.agent ~= "" and a.agent or nil
+    -- An agent of Claude Code goes on in Claude Code, where it worked, on its own model unless one is asked for
+    if type(a.claude_agent) == "string" and a.claude_agent ~= "" then
+      a.agent, a.cwd, a.worktree = "claude", nil, nil
+      a.model = type(a.model) == "string" and a.model:find("^claude") and a.model or ""
+    else
+      a.claude_agent = nil
+    end
     -- Without a wish they are of the model the user talks to; reading only goes to the one assigned with # in /model
     a.model = a.model ~= "" and a.model
       or not a.agent and (a.read_only == true and providers.helper() or chat.model) or nil
@@ -179,7 +186,7 @@ local function handler(input, ctx)
       -- A file, because Windows limits how long a command line may be
       maki.fs.write(file, a.task)
       local cmd = { bin, "agent", "run", "--id", id, "--task-file", file, "--name", util.short(util.trim(a.name) ~= "" and a.name or a.task, 40) }
-      for k, option in pairs({ agent = "--agent", model = "--model", effort = "--effort", cwd = "--cwd" }) do
+      for k, option in pairs({ agent = "--agent", model = "--model", effort = "--effort", cwd = "--cwd", claude_agent = "--claude-agent" }) do
         if type(a[k]) == "string" and a[k] ~= "" then
           table.move({ option, a[k] }, 1, 2, #cmd + 1, cmd)
         end
@@ -292,6 +299,8 @@ function M.setup()
               worktree = { type = "boolean", description = "In a git worktree of its own" },
               cwd = word("Folder, default: this one"),
               minutes = { type = "number", description = "Stop it after that long, default 60" },
+              claude_agent = word("Only for an agent of Claude Code from a chat that went on here, named at its start: its id. "
+                .. "It goes on in Claude Code with all it did; task says what to do now. Without agent, cwd and worktree"),
             },
             required = { "name", "task" },
           },

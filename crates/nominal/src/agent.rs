@@ -20,6 +20,7 @@ const USAGE: &str = "\
 nominal agent run [options] [task]   run an agent (task as argument or on stdin)
   --agent mistral|claude|gemini  --model <model>  --effort low|medium|high|xhigh|max
   --name <text>  --cwd <dir>  --read-only  --worktree  --fast  --timeout <min>  --resume <id>
+  --claude-agent <id>            an agent of Claude Code goes on, with all it did (id from its chat)
 nominal agent models                 the models of every agent
 nominal agent list                   agents of the last day
 nominal agent show <id>              steps so far and the report
@@ -272,6 +273,7 @@ struct Options<'a> {
     task_file: Option<&'a str>,
     cwd: Option<&'a str>,
     resume: Option<&'a str>,
+    claude_agent: Option<&'a str>,
     agent: Option<&'a str>,
     model: Option<&'a str>,
     effort: Option<&'a str>,
@@ -297,6 +299,7 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
             "--model" => o.model = Some(next()?),
             "--effort" => o.effort = Some(next()?),
             "--resume" => o.resume = Some(next()?),
+            "--claude-agent" => o.claude_agent = Some(next()?),
             "--timeout" => {
                 let m: f64 = next()?.parse().unwrap_or(0.0);
                 if !(m > 0.0 && m <= 10080.0) {
@@ -326,6 +329,14 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
         Some("nominal" | "mistral" | "deepseek") => o.agent = None,
         Some(a) => return Err(format!("unknown agent {a}. There are: mistral, claude, gemini")),
     }
+    if o.claude_agent.is_some() {
+        if o.resume.is_some() || o.agent.is_some_and(|a| a != "claude") || o.cwd.is_some() || o.worktree {
+            return Err(
+                "--claude-agent goes on in Claude Code, in the agent's own folder: no --resume, --cwd, --worktree or other --agent".into(),
+            );
+        }
+        o.agent = Some("claude");
+    }
     if o.resume.is_some() && o.agent.is_some() {
         return Err("--resume keeps the agent: no --agent".into());
     }
@@ -336,6 +347,63 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
         return Err("--resume keeps the agent's folder and mode: no --cwd, --worktree or --read-only".into());
     }
     Ok(o)
+}
+
+fn claude_projects() -> Result<PathBuf> {
+    match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        Some(d) => Ok(PathBuf::from(d).join("projects")),
+        None => Ok(sys::home()?.join(".claude").join("projects")),
+    }
+}
+
+/// An agent of Claude Code keeps its steps beside its chat, in <project>/<chat>/subagents/agent-<id>.jsonl, marked as a side
+/// chat. `claude --resume` only opens chats, so the steps become one of its own in the same project: a new session that
+/// goes on where the agent stopped. Returns that session and the folder the agent worked in.
+fn claude_agent_session(projects: &Path, agent: &str) -> Result<(String, String)> {
+    let agent = agent.trim().trim_start_matches("agent-");
+    if agent.is_empty() || !agent.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(format!("not an id of an agent of Claude Code: {agent}"));
+    }
+    let name = format!("agent-{agent}.jsonl");
+    let file = fs::read_dir(projects)
+        .map_err(|e| format!("{}: {e}", projects.display()))?
+        .flatten()
+        .flat_map(|p| fs::read_dir(p.path()).into_iter().flatten().flatten())
+        .map(|chat| chat.path().join("subagents").join(&name))
+        .find(|f| f.is_file())
+        .ok_or_else(|| format!("Claude Code has no agent {agent}"))?;
+    let project = file.ancestors().nth(3).ok_or("no project folder")?;
+    let mut seed = [0u8; 16];
+    for (i, half) in seed.chunks_mut(8).enumerate() {
+        half.copy_from_slice(&std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), (now(), i)).to_le_bytes());
+    }
+    let h: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    let session = format!("{}-{}-4{}-a{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32]);
+    let mut cwd = None;
+    let mut out = String::new();
+    for line in fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?.lines() {
+        let Ok(mut e) = serde_json::from_str::<Value>(line) else { continue };
+        if let Some(o) = e.as_object_mut() {
+            if o.contains_key("isSidechain") {
+                o.insert("isSidechain".into(), false.into());
+            }
+            if o.contains_key("sessionId") {
+                o.insert("sessionId".into(), session.clone().into());
+            }
+            o.remove("agentId");
+            if cwd.is_none() {
+                cwd = o.get("cwd").and_then(Value::as_str).map(str::to_owned);
+            }
+        }
+        out += &e.to_string();
+        out.push('\n');
+    }
+    let cwd = cwd.ok_or_else(|| format!("{} does not say where the agent worked", file.display()))?;
+    if !Path::new(&cwd).is_dir() {
+        return Err(format!("the folder of agent {agent} is gone: {cwd}"));
+    }
+    fs::write(project.join(format!("{session}.jsonl")), out).map_err(|e| e.to_string())?;
+    Ok((session, cwd))
 }
 
 /// The model with its provider in front. Without one it is the first that has it, also for names with a / of their own like
@@ -409,7 +477,13 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         // Every RandomState has its own random seed
         seed.copy_from_slice(&std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), now()).to_le_bytes());
         let id = o.id.map_or_else(|| format!("n{:02x}{:02x}{:02x}", seed[0], seed[1], seed[2]), str::to_owned);
-        json!({"id": id, "cwd": cwd.to_string_lossy(), "read_only": o.read_only, "agent": o.agent})
+        let mut a = json!({"id": id, "cwd": cwd.to_string_lossy(), "read_only": o.read_only, "agent": o.agent});
+        if let Some(agent) = o.claude_agent {
+            let (session, cwd) = claude_agent_session(&claude_projects()?, agent)?;
+            a["session"] = session.into();
+            a["cwd"] = cwd.into();
+        }
+        a
     };
     let id = a["id"].as_str().unwrap_or_default().to_owned();
     let lock = OpenOptions::new().create(true).truncate(false).write(true).open(store.file(&id, "lock")).map_err(|e| e.to_string())?;
@@ -682,6 +756,31 @@ mod tests {
         ] {
             assert_eq!(whole(m, &["api", "local", "ollama"], &servers).as_deref(), want, "{m}");
         }
+    }
+
+    #[test]
+    fn a_claude_agent_becomes_a_chat_of_its_own() {
+        let root = std::env::temp_dir().join(format!("nominal-claude-agent-{}", std::process::id()));
+        let work = root.join("work");
+        let sub = root.join("projects/-work/chat1/subagents");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        let line = |u: &str, p: Value| {
+            json!({"parentUuid": p, "isSidechain": true, "agentId": "a1b2", "sessionId": "chat1", "uuid": u, "type": "user",
+                   "cwd": work.to_string_lossy(), "message": {"role": "user", "content": "go"}})
+            .to_string()
+        };
+        fs::write(sub.join("agent-a1b2.jsonl"), format!("{}\n{}\n", line("x1", Value::Null), line("x2", json!("x1")))).unwrap();
+        let (session, cwd) = claude_agent_session(&root.join("projects"), "a1b2").unwrap();
+        assert_eq!(cwd, work.to_string_lossy());
+        let text = fs::read_to_string(root.join("projects/-work").join(format!("{session}.jsonl"))).unwrap();
+        let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(lines.len() == 2 && lines.iter().all(|l| l["isSidechain"] == false && l["sessionId"] == session && l["agentId"].is_null()));
+        assert!(claude_agent_session(&root.join("projects"), "nothere").is_err());
+        assert!(claude_agent_session(&root.join("projects"), "../x").is_err());
+        assert!(options(&["--claude-agent", "a1", "--cwd", "."]).is_err());
+        assert_eq!(options(&["--claude-agent", "a1"]).unwrap().agent, Some("claude"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

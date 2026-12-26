@@ -52,7 +52,65 @@ function M.list(cwd)
   return out
 end
 
-local function blocks(content)
+-- Claude Code's tools as nominal has them: name and fields. A call to any other one, and its result, become text, so the
+-- model doesn't learn to call tools that don't exist here
+local function path_of(i)
+  return i.file_path or i.path
+end
+local TOOLS = {
+  Bash = function(i)
+    return "bash", { command = i.command, description = i.description, timeout = tonumber(i.timeout) and math.ceil(i.timeout / 1000) or nil }
+  end,
+  Read = function(i)
+    return "read", { path = path_of(i), offset = i.offset, limit = i.limit }
+  end,
+  Write = function(i)
+    return "write", { path = path_of(i), content = i.content }
+  end,
+  Edit = function(i)
+    return "edit", { path = path_of(i), old_string = i.old_string, new_string = i.new_string, replace_all = i.replace_all }
+  end,
+  MultiEdit = function(i)
+    return "multiedit", { path = path_of(i), edits = i.edits }
+  end,
+  Grep = function(i)
+    return "grep", { pattern = i.pattern, path = i.path }
+  end,
+  Glob = function(i)
+    return "glob", { pattern = i.pattern, path = i.path }
+  end,
+  WebFetch = function(i)
+    return "webfetch", { url = i.url }
+  end,
+  WebSearch = function(i)
+    return "websearch", { query = i.query }
+  end,
+  TodoWrite = function(i)
+    local todos = {}
+    for _, t in ipairs(type(i.todos) == "table" and i.todos or {}) do
+      todos[#todos + 1] = { content = t.content, status = t.status }
+    end
+    return #todos > 0 and "todo_write" or nil, { todos = todos }
+  end,
+}
+
+local function result_text(content)
+  if type(content) ~= "table" then
+    return tostring(content or "")
+  end
+  local parts = {}
+  for _, p in ipairs(content) do
+    if p.type == "text" then
+      parts[#parts + 1] = p.text
+    elseif p.type == "image" then
+      parts[#parts + 1] = "[a picture]"
+    end
+  end
+  return table.concat(parts, "\n")
+end
+
+-- seen: per chat, which calls became text (their results follow them) and the agents of Claude Code by the call that started them
+local function blocks(content, seen)
   if type(content) == "string" then
     return content ~= "" and { { type = "text", text = content } } or {}
   end
@@ -61,28 +119,73 @@ local function blocks(content)
     if b.type == "text" and type(b.text) == "string" and b.text ~= "" then
       out[#out + 1] = { type = "text", text = b.text }
     elseif b.type == "tool_use" then
-      out[#out + 1] = { type = "tool_use", id = b.id, name = b.name, input = type(b.input) == "table" and next(b.input) and b.input or maki.json.decode("{}") }
-    elseif b.type == "tool_result" then
-      -- The result as text; pictures in it are left out
-      local text = b.content
-      if type(text) == "table" then
-        local parts = {}
-        for _, p in ipairs(text) do
-          if p.type == "text" then
-            parts[#parts + 1] = p.text
-          elseif p.type == "image" then
-            parts[#parts + 1] = "[a picture]"
-          end
-        end
-        text = table.concat(parts, "\n")
+      local input = type(b.input) == "table" and b.input or {}
+      local name, fields
+      if TOOLS[b.name] then
+        name, fields = TOOLS[b.name](input)
       end
-      out[#out + 1] = { type = "tool_result", tool_use_id = b.tool_use_id, content = tostring(text or ""), is_error = b.is_error == true or nil }
+      if name and next(fields) then
+        out[#out + 1] = { type = "tool_use", id = b.id, name = name, input = fields }
+      else
+        seen.text[b.id or ""] = b.name
+        local agent = seen.agents[b.id or ""]
+        local what = agent and ("started agent %s of Claude Code (%s): %s"):format(agent.id, agent.description, util.short(input.prompt or "", 2000))
+          or ("called %s: %s"):format(tostring(b.name), util.short(maki.json.encode(input), 2000))
+        out[#out + 1] = { type = "text", text = "[In Claude Code: " .. what .. "]" }
+      end
+    elseif b.type == "tool_result" then
+      local text = result_text(b.content)
+      local called = seen.text[b.tool_use_id or ""]
+      if called then
+        out[#out + 1] = { type = "text", text = ("[Result of %s in Claude Code]\n%s"):format(called, text) }
+      else
+        -- The result as text; pictures in it are left out
+        out[#out + 1] = { type = "tool_result", tool_use_id = b.tool_use_id, content = text, is_error = b.is_error == true or nil }
+      end
     elseif b.type == "image" and type(b.source) == "table" and b.source.type == "base64" then
       out[#out + 1] = { type = "image", source = b.source }
     end
     -- thinking is bound to Claude's own system prompt and goes
   end
   return out
+end
+
+-- The agents a chat of Claude Code started: <chat>/subagents/agent-<id>.meta.json, by the call that started each
+function M.agents(path)
+  local dir = path:gsub("%.jsonl$", "") .. "/subagents"
+  local out, list = {}, {}
+  for _, e in ipairs(maki.fs.metadata(dir) and maki.fs.dir(dir) or {}) do
+    local id = e[1]:match("^agent%-(%w+)%.meta%.json$")
+    local meta = id and decode(maki.fs.read(maki.fs.joinpath(dir, e[1])) or "")
+    if meta then
+      local a = { id = id, description = tostring(meta.description or meta.agentType or "agent"), finished = meta.finished == true }
+      list[#list + 1] = a
+      if type(meta.toolUseId) == "string" then
+        out[meta.toolUseId] = a
+      end
+    end
+  end
+  table.sort(list, function(x, y)
+    return x.id < y.id
+  end)
+  return out, list
+end
+
+-- What the model has to know at the start of a chat that comes from Claude Code
+local function note(list)
+  local lines = {
+    "[nominal: this chat was begun in Claude Code and goes on here. Its tool calls are shown with nominal's tools where there is one "
+      .. "(bash, read, write, edit, grep, ...), the others as text. Agents of Claude Code do not run any more and nothing reaches them.",
+  }
+  if #list > 0 then
+    lines[#lines + 1] = "Its agents:"
+    for _, a in ipairs(list) do
+      lines[#lines + 1] = ("- %s: %s, %s"):format(a.id, a.description, a.finished and "finished" or "not finished")
+    end
+    lines[#lines + 1] = "One of them goes on with all it did, in Claude Code, as a worker with claude_agent set to its id and a task "
+      .. "that says what to do now. Only when the user wants it or the work needs it."
+  end
+  return table.concat(lines, "\n") .. "]"
 end
 
 local CHUNK = 8 * 1024 * 1024 -- a chat of Claude Code can be hundreds of MB, more than maki reads at once
@@ -131,6 +234,8 @@ end
 -- puts in between (attachments, timings). Branches that were left (a rewind) and side chats of subagents stay out. A
 -- compaction ends it: its summary is the first message. Only the lines of that chain are decoded a second time.
 function M.messages(path)
+  local agents, list = M.agents(path)
+  local seen = { text = {}, agents = agents }
   local meta = maki.fs.metadata(path)
   if not meta then
     return nil, "can't read " .. path
@@ -187,7 +292,7 @@ function M.messages(path)
     local m = type(x.message) == "table" and x.message
     if m and (x.type == "user" or x.type == "assistant") and not x.isMeta and not x.isApiErrorMessage then
       local role = x.type == "assistant" and "assistant" or "user"
-      local content = blocks(m.content)
+      local content = blocks(m.content, seen)
       if #content > 0 then
         local prev = messages[#messages]
         -- One answer of Claude is written in several lines, one per block; and one role after another becomes one message
@@ -204,6 +309,12 @@ function M.messages(path)
   -- A tool call at the very end without its result is closed by maki itself
   if #messages == 0 then
     return nil, "this chat has no messages"
+  end
+  -- In the first message, so that user and assistant still take turns
+  if messages[1].role == "user" then
+    table.insert(messages[1].content, 1, { type = "text", text = note(list) })
+  else
+    table.insert(messages, 1, { role = "user", content = { { type = "text", text = note(list) } } })
   end
   return messages
 end

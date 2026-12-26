@@ -1258,7 +1258,11 @@ def claude_code_chat(work, big=False):
         {"uuid": "c1", "parentUuid": None, "logicalParentUuid": "o1", "type": "system", "subtype": "compact_boundary",
          "isSidechain": False, "sessionId": "abc"},
         entry("sum", "c1", "user", "SUMMARY-CC of what came before", isCompactSummary=True),
-        entry("u1", "sum", "user", "what does calc do"),
+        entry("ab", "sum", "assistant", [{"type": "tool_use", "id": "tb", "name": "Bash", "input": {"command": "ls calc", "description": "list"}}]),
+        entry("rb", "ab", "user", [{"type": "tool_result", "tool_use_id": "tb", "content": "calc.py"}]),
+        entry("ag", "rb", "assistant", [{"type": "tool_use", "id": "tg", "name": "Agent", "input": {"description": "Phase two", "prompt": "port phase two"}}]),
+        entry("rg", "ag", "user", [{"type": "tool_result", "tool_use_id": "tg", "content": [{"type": "text", "text": "AGENT-REPORT half done"}]}]),
+        entry("u1", "rg", "user", "what does calc do"),
         {"uuid": "at1", "parentUuid": "u1", "type": "attachment", "isSidechain": False, "attachment": {"type": "todo"}},
         entry("a1", "at1", "assistant", [{"type": "thinking", "thinking": "hm"}], **{"message": {"role": "assistant", "id": "m1",
               "content": [{"type": "thinking", "thinking": "hm"}]}}),
@@ -1271,18 +1275,28 @@ def claude_code_chat(work, big=False):
         {"type": "ai-title", "aiTitle": "Calc question", "sessionId": "abc"},
     ]
     folder = re.sub(r"[^A-Za-z0-9]", "-", str(work))
-    return folder, "\n".join(json.dumps(l) for l in lines) + "\n"
+    side = [{"parentUuid": None, "isSidechain": True, "agentId": "ab12cd", "sessionId": "abc", "uuid": "x1", "type": "user",
+             "cwd": str(work), "message": {"role": "user", "content": "port phase two"}}]
+    agent = {"abc/subagents/agent-ab12cd.jsonl": "".join(json.dumps(l) + "\n" for l in side),
+             "abc/subagents/agent-ab12cd.meta.json": json.dumps({"agentType": "general-purpose", "description": "Phase two",
+                                                                 "toolUseId": "tg", "finished": False})}
+    return folder, "\n".join(json.dumps(l) for l in lines) + "\n", agent
 
 
 @test
 def resume_claude(check):
-    """/resume-claude: a chat of Claude Code from this folder goes on in nominal, only the branch it ended on"""
-    box = Box({})
-    folder, chat = claude_code_chat(box.work)
+    """/resume-claude: a chat of Claude Code from this folder goes on in nominal, only the branch it ended on. Its tools have
+    nominal's names, and an agent of Claude Code that was not done goes on as a worker, in Claude Code with all it did"""
+    box = worker_box()
+    folder, chat, agent = claude_code_chat(box.work)
     target = box.home / ".claude" / "projects" / folder
     target.mkdir(parents=True)
     (target / "abc.jsonl").write_text(chat)
-    m = check.maki(answering({"go on": reply("Going on.")}), box=box)
+    for name, text in agent.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text(text)
+    on = [("workers", {"workers": [{"name": "Phase two", "task": "finish phase two", "claude_agent": "ab12cd"}]})]
+    m = check.maki(answering({"go on": reply("Going on."), "the agent": on}), box=box)
     m.ready()
     m.send("/resume-claude")
     check(m.wait("Calc question"), "it lists the chats of this folder by title", m.screen())
@@ -1294,16 +1308,33 @@ def resume_claude(check):
     check("MARK-CC" in sent and "def add(a, b)" in sent and "what does calc do" in sent, "the model gets the chat", sent[:1500])
     check("OLD BRANCH" not in sent and "SIDE CHAT" not in sent, "without the branch left behind and the side chat", sent[:1500])
     check("SUMMARY-CC" in sent and "BEFORE COMPACTION" not in sent, "from the summary of the last compaction on", sent[:1500])
+    check('"bash"' in sent and '"Bash"' not in sent and "ls calc" in sent, "Claude Code's tools have nominal's names", sent[:3000])
+    check("started agent ab12cd of Claude Code (Phase two)" in sent and "AGENT-REPORT" in sent and '"Agent"' not in sent,
+          "a tool nominal doesn't have is text, with its result", sent[:3000])
+    check("ab12cd: Phase two, not finished" in sent and "claude_agent" in sent, "the model learns which agents can go on", sent[:3000])
+    m.send("now the agent please")
+    check(m.wait(lambda: ran(box) and "end" in ran(box)[0], 30), "the agent runs again", m.screen())
+    r = ran(box)[0] if ran(box) else {"args": []}
+    args = r.get("args", [])
+    session = args[args.index("--resume") + 1] if "--resume" in args else ""
+    copy = target / (session + ".jsonl")
+    lines = [json.loads(l) for l in copy.read_text().splitlines()] if session and copy.exists() else []
+    check(lines and all(l["isSidechain"] is False and l["sessionId"] == session for l in lines) and "port phase two" in copy.read_text(),
+          "in Claude Code, in a chat made of all it did", args)
+    check(r.get("cwd") == str(box.work) and "finish phase two" in r.get("task", ""), "where it worked, with the new task", r)
 
 
 @test
 def resume_after_leaving(check):
     """On leaving, nominal shows `nominal --resume <id>`, and that brings back the chat, one of Claude Code too"""
     box = Box({})
-    folder, chat = claude_code_chat(box.work, big=True)
+    folder, chat, agent = claude_code_chat(box.work, big=True)
     target = box.home / ".claude" / "projects" / folder
     target.mkdir(parents=True)
     (target / "abc.jsonl").write_text(chat)
+    for name, text in agent.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text(text)
     m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True)
     m.ready()
     m.send("/resume-claude")
@@ -1659,7 +1690,7 @@ WORKER_CLI = r"""import json, os, re, sys, time
 def out(e): print(json.dumps(e), flush=True)
 task, here = sys.stdin.read(), os.path.dirname(os.path.abspath(__file__))
 name = os.path.join(here, "ran-%d.json" % os.getpid())
-note = {"start": time.time(), "env": sorted(os.environ), "task": task}
+note = {"start": time.time(), "env": sorted(os.environ), "task": task, "args": sys.argv[1:], "cwd": os.getcwd()}
 def save():
     with open(name, "w", encoding="utf-8") as f: json.dump(note, f)
 save()

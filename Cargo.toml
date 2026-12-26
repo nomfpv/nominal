@@ -13,8 +13,6 @@ publish = false
 nominal-keys = { path = "crates/keys" }
 
 [profile.release]
-opt-level = 3
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 panic = "abort"
 strip = true

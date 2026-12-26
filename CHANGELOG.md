@@ -2,6 +2,8 @@
 
 ## Next
 
+- On the board of workers every row lights up the same under the mouse, also one with a short name. Workers in the
+  background no longer get a line of their own above it
 - A chat from `/resume-claude` shows Claude Code's tool calls with nominal's tools (`bash`, `read`, ...), the others
   as text, and says which agents of Claude Code it had. One that was not done goes on as a worker, in Claude Code with
   all it did (`claude_agent` of the workers, `nominal agent run --claude-agent <id>`)

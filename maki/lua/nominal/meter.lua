@@ -21,7 +21,7 @@ function M.chat(session)
   local c = chats[session]
   if not c then
     local f = file(session)
-    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {}, tasks = {}, calls = {}, moved = {}, inside = {}, results = {} }
+    c = { turns = f and (util.read_json(f) or {}).turns or {}, agents = {}, tasks = {}, calls = {}, tool_of = {}, moved = {}, inside = {}, results = {} }
     chats[session] = c
   end
   return c
@@ -284,7 +284,7 @@ on("TurnStart", function(session, c, data)
   c.results.turn = nil
   for id in pairs(c.calls) do
     if c.results[id] then
-      c.calls[id] = nil
+      c.calls[id], c.tool_of[id] = nil, nil
     end
   end
   local model = maki.session.read({ session = session })
@@ -304,6 +304,7 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
   if ctx.session_id and not ctx.task_id and ctx.tool_id and type(input) == "table" then
     local c = M.chat(ctx.session_id)
     c.calls[ctx.tool_id] = util.short(argument(input), 200)
+    c.tool_of[ctx.tool_id] = c.tool_of[ctx.tool_id] or ctx.tool
     local r = c.now and c.now.running[ctx.tool_id]
     if r then
       r.what = c.calls[ctx.tool_id]
@@ -342,6 +343,7 @@ on("Streaming", function(_, c, data)
   elseif data.kind == "tool" then
     now.phase, now.doing, now.lines = "preparing", data.tool or "", 0
     now.call = { id = data.tool_id, name = data.tool or "", input = "", rest = "" }
+    c.tool_of[data.tool_id or ""] = data.tool
   elseif data.kind == "input" and now.call and now.call.id == data.tool_id then
     local call = now.call
     if not call.file and #call.input < 4000 then
@@ -392,6 +394,7 @@ on("ToolDone", function(_, c, data)
   if ms then
     local what = argument(data.input or {})
     c.calls[data.tool_id] = c.calls[data.tool_id] or util.short(what, 200)
+    c.tool_of[data.tool_id or ""] = c.tool_of[data.tool_id or ""] or data.tool
     c.begun = c.begun or {}
     c.begun[data.tool_id] = motion.clock() - ms
     c.results[data.tool_id] = { state = data.is_error and "failed" or "done", s = ms / 1000, at = motion.clock() }
@@ -431,7 +434,7 @@ on("TaskStatusChanged", function(_, c, data)
   if c.moved[data.id] or (data.plugin and c.calls[data.id] and not c.agents[data.id]) then
     local b = c.moved[data.id]
     if data.status == "working" then
-      c.moved[data.id] = b or { id = data.id, name = data.name == c.calls[data.id] and data.name or data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock() }
+      c.moved[data.id] = b or { id = data.id, name = data.name == c.calls[data.id] and data.name or data.name .. " " .. c.calls[data.id], at = c.begun and c.begun[data.id] or motion.clock(), tool = c.tool_of[data.id] }
       c.results[data.id] = nil
     elseif b then
       c.moved[data.id] = nil

@@ -135,7 +135,7 @@ local function collect(session, s, now)
     add({ key = "shortening", state = "shortening", text = "the older part of this chat, to make room", at = s.shortening })
   end
   for _, b in ipairs(meter.behind(session)) do
-    local shown = BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
+    local shown = BOARD[b.tool or ""] or BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
     _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside })
   end
   if turn and (turn.steer or 0) > 0 then

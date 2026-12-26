@@ -1718,6 +1718,37 @@ def ran(box):
 
 
 @test
+def board_rows(check):
+    """Under the mouse every worker lights up the same, as far as its bar and what it does, also with a short name. Workers in
+    the background have no line of their own above the board: the board shows them"""
+    box = worker_box()
+    try:
+        work = [("workers", {"workers": [{"name": "A long name that fills the column up", "task": "do seconds8", "agent": "claude"},
+                                         {"name": "Short", "task": "do seconds8", "agent": "claude"}], "background": True})]
+        m = check.maki(answering({"go": work}), box=box)
+        m.ready()
+        m.send("go")
+        check(m.wait("Read x.txt"), "the board is there", m.screen())
+        time.sleep(1.0)
+        board = m.screen().split("Workers  ")[-1]
+        check("In the background" not in m.screen(), "no line about workers in the background", m.screen())
+
+        def lit(text):
+            for y, line in reversed(list(enumerate(m.term.lines()))):
+                if text in line:
+                    m.key(ESC + "[<35;%d;%dM" % (line.index(text) + 2, y + 1), 0.6)
+                    row = m.term.screen.buffer[y]
+                    return "".join(row[i].data for i in range(len(line)) if row[i].bold and line[i].strip())
+            return ""
+
+        for name in ("A long name", "Short"):
+            shown = lit(name)
+            check("━━" in shown and "Readx.txt" in shown, name + ": the mouse lights up the row to what it does", (shown, board))
+    finally:
+        box.remove()
+
+
+@test
 def workers(check):
     box = worker_box()
     try:

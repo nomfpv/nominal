@@ -438,12 +438,18 @@ function M.on_icon(col)
 end
 
 -- One worker in one line of that many cells
+local BLANK = "\u{2800}" -- empty, but no whitespace
+
 function M.row(w, width, now, row)
   local state = M.STATES[w.state]
   local out = { { " " }, { M.mark(w, now) .. " ", { fg = state[2], bold = true } } }
   local name = math.clamp(width // 5, 12, 26)
   out[#out + 1] = M.icon(w)
-  out[#out + 1] = { M.fit(w.name, name) .. "  ", { fg = w.ended and C.text or C.bright, bold = not w.ended } }
+  -- Filled up with a blank that is no space: under the mouse the row lights up to its end as with a long name, not only
+  -- up to the first wide gap
+  local fitted = M.fit(w.name, name)
+  local text = fitted:gsub("%s+$", "")
+  out[#out + 1] = { text .. BLANK:rep(maki.ui.display_width(fitted) - maki.ui.display_width(text)) .. "  ", { fg = w.ended and C.text or C.bright, bold = not w.ended } }
   local used = 6 + name + 2
   if width >= 76 then
     join(out, M.lane(w, 10, now, row))

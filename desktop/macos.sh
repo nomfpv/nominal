@@ -7,17 +7,25 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # macOS has a git that only asks to install the real one
 git --version >/dev/null 2>&1 || echo '  Missing: git. Install with: xcode-select --install'
 
-# --- Commands in ~/.local/bin
-mkdir -p "$HOME/.local/bin"
-for n in nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent; do
-  ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"
-done
-if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/nominal-setup"; fi
-case ":$PATH:" in
-  *":$HOME/.local/bin:"*) ;;
-  *) echo "  ~/.local/bin is not in your PATH. Add it, then open a new terminal:
+commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup"
+if [ -f "$bin/packaged" ]; then
+  # The .pkg has the commands in /usr/local/bin: links an older one put here go
+  for n in $commands; do
+    case "$(readlink "$HOME/.local/bin/$n" 2>/dev/null)" in "$bin"/*) rm -f "$HOME/.local/bin/$n" ;; esac
+  done
+else
+  # --- Commands in ~/.local/bin
+  mkdir -p "$HOME/.local/bin"
+  for n in $commands; do
+    if [ "$n" = nominal-setup ]; then if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/$n"; fi
+    else ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"; fi
+  done
+  case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "  ~/.local/bin is not in your PATH. Add it, then open a new terminal:
     echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile" ;;
-esac
+  esac
+fi
 
 # --- Font
 if [ -z "$(find "$HOME/Library/Fonts" /Library/Fonts -iname 'JetBrainsMono*Nerd*' 2>/dev/null)" ]; then

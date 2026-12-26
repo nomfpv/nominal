@@ -51,7 +51,10 @@ cargo xtask install --destdir %{buildroot}
 
 %files
 %license LICENSE
-/usr/bin/nominal
-/usr/bin/nominal-setup
+/usr/bin/*
 /usr/lib/nominal
+/usr/share/applications/nominal.desktop
+/usr/share/icons/hicolor/256x256/apps/nominal.png
+/usr/share/konsole/Nominal.colorscheme
+/usr/share/konsole/Nominal.profile
 %doc /usr/share/doc/nominal

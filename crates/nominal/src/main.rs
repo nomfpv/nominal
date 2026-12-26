@@ -45,13 +45,14 @@ Look after it
   nominal usage             how much Mistral budget is left
   nominal doctor            check that everything works
   nominal update            get the newest version. It also comes by itself: update off, update on
+  nominal uninstall         remove nominal; it asks whether your keys, chats and settings go too
   nominal claude            Claude Code itself, with your Claude subscription
   nominal agent             agents of any provider for another agent: run, models, list, show, stop
 
 Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "fast",
     "claude",
     "claude-api",
@@ -67,6 +68,7 @@ const COMMANDS: [&str; 16] = [
     "install",
     "update",
     "doctor",
+    "uninstall",
     "help",
 ];
 
@@ -107,7 +109,7 @@ fn main() -> ExitCode {
 
 fn run(mut args: Vec<OsString>) -> Result<u8> {
     let first = args.first().and_then(|a| a.to_str()).unwrap_or("").to_owned();
-    if !first.starts_with('_') && !matches!(first.as_str(), "install" | "help" | "--help" | "-h" | "--version" | "-V") {
+    if !first.starts_with('_') && !matches!(first.as_str(), "install" | "uninstall" | "help" | "--help" | "-h" | "--version" | "-V") {
         install::first_start()?;
     }
     let mut rest = || args.split_off(1);
@@ -134,6 +136,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "install" => install::run(&sys::strings(rest())?),
         "update" => update::run(&sys::strings(rest())?),
         "doctor" => install::doctor(),
+        "uninstall" => install::uninstall(&sys::strings(rest())?),
         "help" | "--help" | "-h" => {
             print!("{}", launch::banner());
             println!("{}", if cfg!(target_os = "macos") { HELP.replace("Ctrl+", "⌃") } else { HELP.into() });

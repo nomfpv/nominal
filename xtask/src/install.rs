@@ -51,6 +51,37 @@ fn user(root: &Path, desktop: bool) -> Result {
 
 /// The layout of a package under `dest`: the programs in PREFIX/lib/nominal with the file
 /// "packaged", which tells nominal to set up each user at the first start, and PREFIX/bin/nominal.
+/// The commands, all of them nominal under another name
+const COMMANDS: &[&str] = &[
+    "nominal",
+    "ds",
+    "miku",
+    "nominal-here",
+    "nominal-fast",
+    "nominal-usage",
+    "nominal-mcp",
+    "nominal-update",
+    "nominal-claude",
+    "nominal-claude-api",
+    "nominal-agent",
+];
+
+/// The app launcher of a Linux package (desktop/linux.sh writes it with the paths of an install of its own)
+const LAUNCHER: &str = "[Desktop Entry]
+Type=Application
+Name=Nominal
+Comment=AI coding agent in the terminal
+Exec=konsole --separate --profile Nominal
+Icon=nominal
+Terminal=false
+Categories=Development;
+Actions=setup;
+
+[Desktop Action setup]
+Name=API keys
+Exec=/usr/bin/nominal-setup
+";
+
 fn package(root: &Path, dest: &Path, prefix: &str) -> Result {
     let tree = fixed_tree(root)?;
     let built = nominal(&tree)?;
@@ -74,12 +105,28 @@ fn package(root: &Path, dest: &Path, prefix: &str) -> Result {
     for dir in [".claude-plugin", "claude-plugin"] {
         copy_dir(&root.join(dir), &lib.join(dir))?;
     }
+    // Every command is nominal under another name (desktop/linux.sh makes the same ones for an install of its own)
     let bin = dest.join(prefix).join("bin");
     fs::create_dir_all(&bin).map_err(|e| err(&bin, e))?;
-    for name in ["nominal", "nominal-setup"] {
+    for name in COMMANDS.iter().chain(&["nominal-setup"]) {
         let link = bin.join(name);
         let _ = fs::remove_file(&link);
-        symlink(&Path::new("../lib/nominal").join(name), &link)?;
+        let to = if *name == "nominal-setup" { "nominal-setup" } else { "nominal" };
+        symlink(&Path::new("../lib/nominal").join(to), &link)?;
+    }
+    // The launcher, its icon and the Konsole profile: for every user, and gone with the package
+    if prefix == "usr" {
+        let share = dest.join("usr/share");
+        let put = |path: &str, text: &[u8]| -> Result {
+            let to = share.join(path);
+            fs::create_dir_all(to.parent().unwrap()).map_err(|e| err(&to, e))?;
+            fs::write(&to, text).map_err(|e| err(&to, e))
+        };
+        put("icons/hicolor/256x256/apps/nominal.png", &fs::read(root.join("desktop/nominal.png")).map_err(|e| e.to_string())?)?;
+        put("konsole/Nominal.colorscheme", &fs::read(root.join("desktop/Nominal.colorscheme")).map_err(|e| e.to_string())?)?;
+        let profile = fs::read_to_string(root.join("desktop/Nominal.profile")).map_err(|e| e.to_string())?;
+        put("konsole/Nominal.profile", profile.replace("{{BIN}}", "/usr/lib/nominal").as_bytes())?;
+        put("applications/nominal.desktop", LAUNCHER.as_bytes())?;
     }
     let doc = dest.join(prefix).join("share/doc/nominal");
     fs::create_dir_all(&doc).map_err(|e| err(&doc, e))?;

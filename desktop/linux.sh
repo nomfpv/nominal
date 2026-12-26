@@ -18,13 +18,30 @@ if [ ${#need[@]} -gt 0 ]; then
   echo "  Missing: ${need[*]}. Install with: $how"
 fi
 
+commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup"
+# A package brings the commands, the Konsole profile and the launcher itself (xtask/src/install.rs).
+# What older packages put here for this user goes, so that it doesn't stay after the package.
+packaged=""
+if [ -f "$bin/packaged" ]; then
+  packaged=1
+  for n in $commands; do
+    case "$(readlink "$HOME/.local/bin/$n" 2>/dev/null)" in "$bin"/*) rm -f "$HOME/.local/bin/$n" ;; esac
+  done
+  if grep -qs "^Exec=\"$bin/nominal-setup\"" "$data/applications/nominal.desktop"; then rm -f "$data/applications/nominal.desktop"; fi
+  if grep -qs "^Command=\"$bin/nominal\"" "$data/konsole/Nominal.profile"; then
+    rm -f "$data/konsole/Nominal.profile" "$data/konsole/Nominal.colorscheme"
+  fi
+fi
+
 # --- Commands in ~/.local/bin
-mkdir -p "$HOME/.local/bin"
-for n in nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent; do
-  ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"
-done
-if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/nominal-setup"; fi
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo '  ~/.local/bin is not in your PATH. Add it, then open a new terminal.' ;; esac
+if [ -z "$packaged" ]; then
+  mkdir -p "$HOME/.local/bin"
+  for n in $commands; do
+    if [ "$n" = nominal-setup ]; then if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/$n"; fi
+    else ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"; fi
+  done
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo '  ~/.local/bin is not in your PATH. Add it, then open a new terminal.' ;; esac
+fi
 # Older installs loaded nominal.sh from the shell's rc files
 for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
   if [ -f "$rc" ] && grep -q '/nominal\.sh' "$rc"; then
@@ -34,8 +51,9 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
 done
 
 # --- Konsole profile and launcher
-mkdir -p "$data/konsole" "$data/applications"
 rm -f "$data/konsole/NominalNight.colorscheme" # until 2.0
+if [ -z "$packaged" ]; then
+mkdir -p "$data/konsole" "$data/applications"
 cp "$dir/Nominal.colorscheme" "$dir/Nominal.profile" "$data/konsole/"
 cat >"$data/applications/nominal.desktop" <<EOF
 [Desktop Entry]
@@ -52,6 +70,7 @@ Actions=setup;
 Name=API keys
 Exec="$bin/nominal-setup"
 EOF
+fi
 
 # --- Font
 if ! fc-list 2>/dev/null | grep -i 'JetBrainsMono.*Nerd' >/dev/null; then

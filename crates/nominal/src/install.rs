@@ -207,11 +207,19 @@ pub fn run(args: &[String]) -> Result<u8> {
 
     if !has("--no-desktop") {
         step("Terminal, commands and shortcuts");
-        desktop(&bin, &sys::bin_dir()?.parent().unwrap_or(&bin).join("desktop"))?;
+        if packaged.is_some() {
+            // The package has the launcher and the profile itself: the scripts only run, nothing stays in the home folder
+            let dir = std::env::temp_dir().join(format!("nominal-desktop-{}", std::process::id()));
+            let result = desktop(&bin, &dir);
+            let _ = fs::remove_dir_all(&dir);
+            result?;
+        } else {
+            desktop(&bin, &sys::bin_dir()?.parent().unwrap_or(&bin).join("desktop"))?;
+        }
     }
     mcp::first_setup()?;
     #[cfg(unix)]
-    if has("--no-desktop") {
+    if has("--no-desktop") && packaged.is_none() {
         // The desktop script does this otherwise. A server needs the command too.
         let dir = sys::home()?.join(".local").join("bin");
         let link = dir.join("nominal");
@@ -232,28 +240,163 @@ pub fn run(args: &[String]) -> Result<u8> {
     Ok(0)
 }
 
-/// Before the package, nominal was installed for each user in ~/.local/share/nominal/bin. The package takes over: the links
-/// in ~/.local/bin point to it now (desktop part), and that copy goes, so that no old version starts.
+/// Before the package, nominal was installed for each user in ~/.local/share/nominal. The package takes over: its commands
+/// are in /usr/bin, so the links in ~/.local/bin to that copy go, and the copy too, so that no old version starts.
 fn retire_own_copy() -> Result<()> {
     let old = sys::bin_dir()?;
     if !old.join(format!("nominal{}", sys::EXE)).is_file() {
         return Ok(());
     }
     #[cfg(unix)]
+    remove_links(&old)?;
+    let all = old.parent().unwrap_or(&old);
+    fs::remove_dir_all(all).map_err(|e| format!("{}: {e}", all.display()))?;
+    println!("  the copy in {} is replaced by the package", all.display());
+    Ok(())
+}
+
+/// `nominal uninstall`: everything of nominal goes, and with --all or a yes your keys, chats and settings too.
+/// Windows: the uninstaller the installer put there. A package: its package manager, as `apt remove` would.
+pub fn uninstall(args: &[String]) -> Result<u8> {
+    let all = args.iter().any(|a| a == "--all");
+    let yes = all || args.iter().any(|a| a == "--yes" || a == "-y");
+    #[cfg(windows)]
     {
-        // Links that still lead there now lead to the package
-        let me = sys::packaged().map(|d| d.join("nominal")).ok_or("not a package")?;
-        let links = sys::home()?.join(".local").join("bin");
-        for e in fs::read_dir(&links).into_iter().flatten().flatten() {
-            if fs::read_link(e.path()).is_ok_and(|to| to.starts_with(&old)) {
-                let to = if e.file_name() == "nominal-setup" { me.with_file_name("nominal-setup") } else { me.clone() };
-                let _ = fs::remove_file(e.path());
-                let _ = std::os::unix::fs::symlink(to, e.path());
+        let _ = yes;
+        let exe = sys::bin_dir()?.parent().ok_or("no folder")?.join("nominal-uninstall.exe");
+        if !exe.is_file() {
+            return Err(format!("{} is missing: install nominal again, then uninstall it", exe.display()));
+        }
+        // In its own window: it waits until this nominal has ended
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/c", "start", "", "/wait"]).arg(&exe);
+        if all {
+            cmd.arg("--all");
+        }
+        cmd.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
+        println!("The uninstaller has opened.");
+        Ok(0)
+    }
+    #[cfg(unix)]
+    {
+        use std::io::{IsTerminal, Write};
+        let asks = std::io::stdin().is_terminal();
+        let ask = |q: &str| -> bool {
+            print!("{q} [y/N] ");
+            let _ = std::io::stdout().flush();
+            let mut line = String::new();
+            asks && std::io::stdin().read_line(&mut line).is_ok() && matches!(line.trim(), "y" | "Y" | "yes" | "j" | "ja")
+        };
+        if !yes && !ask("Remove nominal?") {
+            println!("Nothing was removed.");
+            return Ok(1);
+        }
+        let home = sys::home()?;
+        let data = all || ask("Also your keys, chats and settings?");
+
+        // The plugins lead to a folder that goes now
+        if sys::which("claude").is_some() {
+            let _ = Command::new("claude").args(["plugin", "uninstall", "nominal@nominal"]).output();
+        }
+        if sys::which("agy").is_some() {
+            let _ = Command::new("agy").args(["plugin", "uninstall", "nominal"]).output();
+        }
+        let _ = fs::remove_file(set_up()?);
+
+        if let Some(dir) = sys::packaged() {
+            remove_package(&dir)?;
+        } else {
+            let own = sys::bin_dir()?;
+            remove_links(&own)?;
+            let share = var_dir("XDG_DATA_HOME", ".local/share", &home);
+            let ours = |file: &Path, mark: &str| fs::read_to_string(file).is_ok_and(|t| t.contains(mark));
+            let mark = own.to_string_lossy().into_owned();
+            let launcher = share.join("applications/nominal.desktop");
+            if ours(&launcher, &mark) {
+                let _ = fs::remove_file(&launcher);
+            }
+            let profile = share.join("konsole/Nominal.profile");
+            if ours(&profile, &mark) {
+                let _ = fs::remove_file(&profile);
+                let _ = fs::remove_file(share.join("konsole/Nominal.colorscheme"));
+            }
+            let all = own.parent().unwrap_or(&own).to_path_buf();
+            if all.exists() {
+                fs::remove_dir_all(&all).map_err(|e| format!("{}: {e}", all.display()))?;
+            }
+            println!("  removed {}", all.display());
+        }
+        if data {
+            let config = var_dir("XDG_CONFIG_HOME", ".config", &home);
+            for dir in [
+                config.join("nominal"),
+                sys::maki_config()?,
+                var_dir("XDG_STATE_HOME", ".local/state", &home).join("maki"),
+                var_dir("XDG_DATA_HOME", ".local/share", &home).join("maki"),
+                home.join(".nominal"),
+            ] {
+                if dir.exists() {
+                    fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                    println!("  removed {}", dir.display());
+                }
+            }
+        } else {
+            println!("  your keys, chats and settings stay (nominal uninstall --all removes them too)");
+        }
+        println!("nominal is gone. Extra programs stay: uv tool uninstall mistral-vibe, npm uninstall -g --prefix ~/.local rea-agents");
+        Ok(0)
+    }
+}
+
+#[cfg(unix)]
+fn var_dir(var: &str, default: &str, home: &Path) -> PathBuf {
+    std::env::var_os(var).filter(|v| !v.is_empty()).map_or_else(|| home.join(default), PathBuf::from)
+}
+
+/// A package goes with its package manager; the .pkg of macOS has none, so its files go
+#[cfg(unix)]
+fn remove_package(dir: &Path) -> Result<()> {
+    let sudo = |args: &[&str]| -> Result<()> {
+        println!("  sudo {}", args.join(" "));
+        let ok = Command::new("sudo").args(args).status().is_ok_and(|s| s.success());
+        if ok { Ok(()) } else { Err(format!("sudo {} did not work", args.join(" "))) }
+    };
+    let me = dir.join("nominal");
+    let me = me.to_string_lossy();
+    let owns = |cmd: &str, args: &[&str]| {
+        sys::which(cmd).is_some() && Command::new(cmd).args(args).arg(&*me).output().is_ok_and(|o| o.status.success())
+    };
+    if cfg!(target_os = "macos") {
+        let prefix = dir.parent().and_then(Path::parent).ok_or("no folder")?;
+        let mut args = vec!["rm".to_string(), "-rf".into(), dir.to_string_lossy().into_owned()];
+        for e in fs::read_dir(prefix.join("bin")).into_iter().flatten().flatten() {
+            if fs::read_link(e.path()).is_ok_and(|to| to.starts_with("../lib/nominal") || to.starts_with(dir)) {
+                args.push(e.path().to_string_lossy().into_owned());
             }
         }
+        sudo(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let _ = Command::new("sudo").args(["pkgutil", "--forget", "io.github.nomfpv.nominal"]).output();
+        Ok(())
+    } else if owns("dpkg", &["-S"]) {
+        sudo(&["apt-get", "remove", "-y", "nominal"])
+    } else if owns("pacman", &["-Qo"]) {
+        sudo(&["pacman", "-R", "--noconfirm", "nominal"])
+    } else if owns("rpm", &["-qf"]) {
+        if sys::which("dnf").is_some() { sudo(&["dnf", "remove", "-y", "nominal"]) } else { sudo(&["rpm", "-e", "nominal"]) }
+    } else {
+        Err(format!("no package manager knows {me}"))
     }
-    fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
-    println!("  the copy in {} is replaced by the package", old.display());
+}
+
+/// The commands in ~/.local/bin that lead into `dir`
+#[cfg(unix)]
+fn remove_links(dir: &Path) -> Result<()> {
+    let links = sys::home()?.join(".local").join("bin");
+    for e in fs::read_dir(&links).into_iter().flatten().flatten() {
+        if fs::read_link(e.path()).is_ok_and(|to| to.starts_with(dir)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
     Ok(())
 }
 

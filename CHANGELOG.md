@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.6
 
 - A message added while Claude works always stands on the board with its text until Claude takes it. If Claude doesn't
   take it, it waits in the queue for the next answer instead of getting lost

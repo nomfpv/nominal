@@ -23,50 +23,21 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 
 ## Installing
 
-The quickest way, for your user only, without a package and without sudo or admin rights. `nominal update` then takes each new
-release by itself:
+How to install, update and remove it on each system is in the [README](README.md#get-it-running). What happens there:
 
-```sh
-# Linux (x86_64) and macOS (Apple silicon)
-curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
-```
+- **The command** (`install.sh`, `install.ps1`) downloads the newest release, checks its checksum and installs it for your user:
+  on Linux and macOS with `nominal install` into `~/.local/share/nominal`, on Windows with the installer.
+- **Windows**: the installer puts everything into `%LOCALAPPDATA%\nominal`, without admin rights: the Windows Terminal profile, the
+  commands, the shortcuts and the uninstaller under installed apps. Git, Windows Terminal and the JetBrainsMono Nerd Font come with
+  `winget` if they are missing. Running it again updates or repairs.
+- **A Linux package** puts the programs into `/usr/lib/nominal`, the commands into `/usr/bin` and the app launcher and the Konsole
+  profile into `/usr/share`. The **macOS .pkg** puts them into `/usr/local`; there choose "JetBrainsMono Nerd Font" in your terminal.
+- **The first start** of each version sets up your part: nominal's settings in maki's folder (your own `init.lua` is kept as
+  `init.lua.before-nominal`), the font, and the key window if you have no key yet. Over SSH it leaves out the desktop part.
+  It also adds [uv](https://docs.astral.sh/uv/) with Mistral Vibe, and REA if you have `npm`. These stay when nominal goes.
 
-```powershell
-# Windows
-irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
-```
-
-They download the programs of the newest release, check their checksum and run `nominal install`, which puts them in your home
-folder (Windows: `%LOCALAPPDATA%\nominal`).
-
-Or a package, which your package manager then updates. The [release](https://github.com/nomfpv/nominal/releases/latest) has one
-for each system:
-
-| System | File | Install | Remove |
-|---|---|---|---|
-| Windows 10/11 | `nominal-install-windows-x86_64.exe` | double-click it | "nominal" under Settings, Apps, Installed apps |
-| Fedora | `nominal-….rpm` | `sudo dnf install ./nominal-*.rpm` | `sudo dnf remove nominal` |
-| Debian, Ubuntu | `nominal_….deb` | `sudo apt install ./nominal_*.deb` | `sudo apt remove nominal` |
-| Arch, CachyOS | `nominal-….pkg.tar.zst` | `sudo pacman -U nominal-*.pkg.tar.zst` | `sudo pacman -R nominal` |
-| other Linux | `nominal-linux-x86_64.tar.gz` | unpack it, `./nominal install` (what install.sh does) | see [Uninstall](#uninstall) |
-| macOS (Apple silicon) | `nominal-macos-aarch64.pkg` | double-click it (right-click, "Open" the first time) | see [Uninstall](#uninstall) |
-
-Every package has nominal's own build of maki 0.8.2 in it, with the name it shows changed to "miku" (folders keep the name maki).
-
-**Windows**: the installer puts everything into `%LOCALAPPDATA%\nominal`, for your user only, without admin rights. It sets up
-the Windows Terminal profile, the commands and the shortcuts, installs Git, Windows Terminal and the JetBrainsMono Nerd Font with
-`winget` if they are missing, and opens the key window if you have no key yet. Running it again updates or repairs.
-
-**Linux packages and macOS**: the programs go to `/usr/lib/nominal` (macOS: `/usr/local/lib/nominal`), the command `nominal` to
-`/usr/bin`. The first start of each version sets up your part, as `nominal install` would: nominal's settings in maki's folder (your
-own `init.lua` is kept as `init.lua.before-nominal`), the Konsole profile, the app launcher, the commands in `~/.local/bin`, and the
-key window if you have no key yet. Over SSH it leaves out the desktop part. The packages need `git` and `curl`; `konsole` is needed for
-new windows and `libnotify` for desktop notifications, the packages recommend them. The setup also adds [uv](https://docs.astral.sh/uv/)
-with Mistral Vibe, and REA if you have `npm`.
-
-On macOS `~/.local/bin` has to be in your PATH, the setup says how. The JetBrainsMono Nerd Font is installed, but there is no
-"Nominal" profile: choose the font in the settings of your terminal. `nominal pop` opens Terminal, and macOS asks once whether that
-is allowed.
+Every kind has nominal's own build of maki 0.8.2 in it, with the name it shows changed to "miku" (folders keep the name maki).
+The packages need `git` and `curl`, and recommend `konsole` for new windows and `libnotify` for notifications.
 
 #### Building it yourself
 
@@ -232,6 +203,7 @@ of the chat.
 | `nominal usage` | Mistral budget |
 | `nominal doctor` | check the installation |
 | `nominal update` | get the newest version. `nominal update off`: don't look for it by itself, `on`: do |
+| `nominal uninstall` | remove nominal; it asks whether your keys, chats and settings go too, `--all` without asking |
 | `nominal agent` | agents of any provider in the background |
 
 The same program also answers to `nominal-here`, `nominal-fast`, `nominal-usage`, `nominal-mcp`,
@@ -490,38 +462,17 @@ nominal agent stop <id>
 
 ## Update
 
-Installed on Windows or from the tar.gz, nominal looks for a new version on GitHub once a day, in the background. It checks the
-checksum and installs it for the next start. Installed from a cloned repository, it only tells you, so nothing touches your work
-there. `nominal update off` ends this. By hand it is:
-
-```
-nominal update
-```
-
-From a cloned repository it runs `git pull` there and then `cargo xtask install`. A Linux package or the macOS package is updated
-with the new package, like your other programs; the first start after that sets up the new version.
+Installed with the command or on Windows, nominal looks for a new version once a day in the background, checks it and installs it
+for the next start; `nominal update off` ends that, `nominal update` does it now. A package is updated with the new package. From
+a cloned repository `nominal update` runs `git pull` and `cargo xtask install` there.
 
 ## Uninstall
 
-**Windows**: "nominal" under Settings, Apps, Installed apps, or `%LOCALAPPDATA%\nominal\nominal-uninstall.exe`. It removes the
-programs, shortcuts, the Windows Terminal profile and the PATH entry, and asks whether your keys, chats and settings should go too.
-
-**Linux, macOS**: a package goes with `sudo dnf remove nominal`, `sudo apt remove nominal` or `sudo pacman -R nominal`; on macOS
-`sudo rm -rf /usr/local/lib/nominal /usr/local/bin/nominal /usr/local/bin/nominal-setup`. What the setup made for you stays:
-
-```bash
-rm -rf ~/.local/share/nominal
-rm -f ~/.local/bin/{nominal,ds,miku} ~/.local/bin/nominal-{here,fast,usage,mcp,update,claude,claude-api,agent,setup}
-rm -f ~/.local/share/applications/nominal.desktop
-rm -f ~/.local/share/konsole/{Nominal.profile,Nominal.colorscheme}
-rm -rf ~/.config/nominal                  # your keys
-# Optional, this also deletes chats and settings:
-rm -rf ~/.config/maki ~/.local/state/maki ~/.local/share/maki ~/.nominal
-```
-
-Extra programs stay: `uv tool uninstall mistral-vibe`, `npm uninstall -g rea-agents` (Linux, macOS: `--prefix ~/.local`).
-
-The plugins: `claude plugin uninstall nominal@nominal` and `agy plugin uninstall nominal`.
+`nominal uninstall` removes nominal, its commands, launcher, terminal profile and plugins, and asks whether your keys, chats and
+settings go too (`--all`: without asking). With a package it runs `sudo dnf remove`, `apt remove` or `pacman -R`; on Windows it opens
+the uninstaller, which is also under installed apps. Your data is in `~/.config/nominal` (keys), `~/.config/maki`,
+`~/.local/state/maki`, `~/.local/share/maki` and `~/.nominal`. Extra programs stay: `uv tool uninstall mistral-vibe`,
+`npm uninstall -g --prefix ~/.local rea-agents`.
 
 ## Privacy
 
@@ -557,7 +508,7 @@ Start with `nominal doctor`. It says what is wrong.
 | The build fails | `rustup update`, then run the installer again |
 | "miku doesn't start" or "settings differ" | Run the installer again |
 | `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. macOS: allow your terminal to control Terminal in System Settings, Privacy & Security, Automation. |
-| macOS says a program is damaged or can't be checked | A browser downloaded it. Get it in the terminal instead, see [README.md](README.md#macos) |
+| macOS says a program is damaged or can't be checked | A browser downloaded it: install with the command in the [README](README.md#get-it-running) instead |
 | A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
 | Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile. The classic PowerShell window gets the font Cascadia Mono while nominal runs, if it is installed: Windows 11 has it. |
 | `Ctrl+B` does nothing in tmux | Press it twice |

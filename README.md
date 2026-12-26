@@ -52,27 +52,31 @@ can be clicked too.
 > [!WARNING]
 > nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
 
+**For your user alone**, without sudo or admin rights. nominal updates itself:
+
 ```sh
-# Linux and macOS
+# Linux (x86_64) and macOS (Apple silicon)
 curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
 ```
 
 ```powershell
-# Windows
+# Windows 10/11
 irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
 ```
 
-That is for your user alone, without sudo, and nominal updates itself. Or take a package from the
-[page of the newest release](https://github.com/nomfpv/nominal/releases/latest), which your package manager updates:
+**Or a package** from the [newest release](https://github.com/nomfpv/nominal/releases/latest):
 
-| | |
-|---|---|
-| **Windows 10/11** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it |
-| **Fedora** | `nominal-….x86_64.rpm`: `sudo dnf install ./nominal-*.rpm` |
-| **Debian, Ubuntu** | `nominal_…_amd64.deb`: `sudo apt install ./nominal_*.deb` |
-| **Arch, CachyOS** | `nominal-….pkg.tar.zst`: `sudo pacman -U nominal-*.pkg.tar.zst` |
-| **other Linux** | [nominal-linux-x86_64.tar.gz](https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.tar.gz): unpack it, run `./nominal install` |
-| **macOS** (Apple silicon) | <a id="macos"></a>`nominal-macos-aarch64.pkg`: double-click it. It comes a while after the others |
+| | Install | Update | Remove |
+|---|---|---|---|
+| **with the command above** | | `nominal update` (comes by itself) | `nominal uninstall` |
+| **Windows** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it | `nominal update` (comes by itself) | Installed apps, or `nominal uninstall` |
+| **Fedora** | `sudo dnf install ./nominal-*.rpm` | the new package | `sudo dnf remove nominal` |
+| **Debian, Ubuntu** | `sudo apt install ./nominal_*.deb` | the new package | `sudo apt remove nominal` |
+| **Arch, CachyOS** | `sudo pacman -U nominal-*.pkg.tar.zst` | the new package | `sudo pacman -R nominal` |
+| **macOS** (Apple silicon) | `nominal-macos-aarch64.pkg`: double-click it | the new package | `nominal uninstall` |
+
+`nominal uninstall` works with every kind, a package included, and asks whether your keys, chats and settings go too.
+Removing a package with the package manager keeps them, as with other programs.
 
 A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in, or with LM Studio or Ollama running,
 you need none. Then open a new terminal in your project:
@@ -80,10 +84,6 @@ you need none. Then open a new terminal in your project:
 ```
 nominal
 ```
-
-With a Linux package or on macOS, this first start sets nominal up for you: settings, terminal profile, app launcher.
-You have it already? `nominal update`. On Windows and from the tar.gz, new versions come by themselves (`nominal update off`
-ends that); the packages are updated with the new package.
 
 The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway". On macOS: right-click the
 .pkg, "Open". Windows is where nominal is used every day. Linux and macOS are new and not tested much yet.

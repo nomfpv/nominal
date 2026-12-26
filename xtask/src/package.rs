@@ -42,8 +42,8 @@ pub const DISTROS: [Distro; 3] = [
             sed -i "s/^pkgver=.*/pkgver=$VER/" /home/b/pkg/PKGBUILD
             chown -R b /home/b/pkg /cache
             su b -c "cd ~/pkg && makepkg -s --noconfirm"
-            cp /home/b/pkg/nominal-$VER-*.pkg.tar.zst /out/
-            pacman -U --noconfirm /home/b/pkg/nominal-$VER-*.pkg.tar.zst >/dev/null"#,
+            cp /home/b/pkg/nominal-$VER-*.pkg.tar.zst /out/nominal-linux-$(uname -m).pkg.tar.zst
+            pacman -U --noconfirm /out/nominal-linux-$(uname -m).pkg.tar.zst >/dev/null"#,
         smoke: SMOKE,
     },
     Distro {
@@ -66,14 +66,14 @@ pub const DISTROS: [Distro; 3] = [
             cp -r packaging/debian debian
             cargo xtask debian-changelog > debian/changelog
             dpkg-buildpackage -us -uc -b
-            cp ../nominal_$VER-*.deb /out/
+            cp ../nominal_$VER-*.deb /out/nominal-linux-$(uname -m).deb
             # the same programs without a package, for every Linux with a glibc this new
             mkdir -p /tmp/p/nominal
             cp /cache/target/release/nominal /cache/target/release/nominal-setup /cache/target/release/maki \
                LICENSE THIRD_PARTY.md INSTALL.md /tmp/p/nominal/
             tar -C /tmp/p -czf /out/nominal-linux-$(uname -m).tar.gz nominal
             apt-get update -qq
-            apt-get install -y -qq ../nominal_$VER-*.deb >/dev/null"#,
+            apt-get install -y -qq /out/nominal-linux-$(uname -m).deb >/dev/null"#,
         smoke: SMOKE,
     },
     Distro {
@@ -86,8 +86,8 @@ pub const DISTROS: [Distro; 3] = [
         deps: "packaging/fedora/nominal.spec",
         script: r#"
             rpmbuild -bb -D "ver $VER" -D "_sourcedir /out" -D "_rpmdir /rpms" /src/packaging/fedora/nominal.spec
-            cp /rpms/*/nominal-$VER-*.rpm /out/
-            dnf -y -q install /rpms/*/nominal-$VER-*.rpm >/dev/null"#,
+            cp /rpms/*/nominal-$VER-*.rpm /out/nominal-linux-$(uname -m).rpm
+            dnf -y -q install /out/nominal-linux-$(uname -m).rpm >/dev/null"#,
         smoke: SMOKE,
     },
 ];
@@ -373,7 +373,7 @@ fn local_rpm(root: &Path, dist: &Path, work: &Path, ver: &str) -> Result {
         .arg("-bb")
         .args(["-D", &format!("ver {ver}")])
         .args(["-D", &define("_topdir", work), "-D", &define("_sourcedir", dist), "-D", &define("_rpmdir", dist)])
-        .args(["-D", "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm"])
+        .args(["-D", "_build_name_fmt %%{NAME}-linux-%%{ARCH}.rpm"])
         .arg(&spec))
     .map_err(|e| format!("{e}\nmissing build dependencies?  sudo dnf builddep -D 'ver 0' {}", spec.display()))
 }
@@ -387,7 +387,7 @@ fn local_deb(dist: &Path, work: &Path, ver: &str) -> Result {
         .map_err(|e| format!("{e}\nmissing build dependencies?  sudo apt install dpkg-dev && sudo apt build-dep {}", src.display()))?;
     for f in fs::read_dir(work).map_err(|e| e.to_string())?.flatten().map(|e| e.path()) {
         if f.extension().is_some_and(|x| x == "deb") {
-            fs::copy(&f, dist.join(f.file_name().unwrap())).map_err(|e| e.to_string())?;
+            fs::copy(&f, dist.join(format!("nominal-linux-{}.deb", std::env::consts::ARCH))).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -400,7 +400,14 @@ fn local_arch(root: &Path, dist: &Path, work: &Path, ver: &str) -> Result {
         pkgbuild.lines().map(|l| if l.starts_with("pkgver=") { format!("pkgver={ver}") } else { l.to_string() }).collect();
     fs::write(work.join("PKGBUILD"), pkgbuild.join("\n") + "\n").map_err(|e| e.to_string())?;
     fs::copy(dist.join(&tarball), work.join(&tarball)).map_err(|e| format!("{tarball}: {e}"))?;
-    sh(Command::new("makepkg").args(["-sf"]).env("PKGDEST", dist).current_dir(work))
+    sh(Command::new("makepkg").args(["-sf"]).env("PKGDEST", work).current_dir(work))?;
+    // the same name in every release, as the other files
+    for f in fs::read_dir(work).map_err(|e| e.to_string())?.flatten().map(|e| e.path()) {
+        if f.to_string_lossy().ends_with(".pkg.tar.zst") {
+            fs::copy(&f, dist.join(format!("nominal-linux-{}.pkg.tar.zst", std::env::consts::ARCH))).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

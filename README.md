@@ -39,11 +39,11 @@ For your user alone, without sudo or admin rights, and nominal updates itself. O
 | | Install | Update | Remove |
 |---|---|---|---|
 | **the command above** | | `nominal update` (comes by itself) | `nominal uninstall` |
-| **Windows 10/11** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it | `nominal update` (comes by itself) | Installed apps, or `nominal uninstall` |
-| **Fedora** | [`nominal-….rpm`](https://github.com/nomfpv/nominal/releases/latest): `sudo dnf install ./nominal-*.rpm` | the new package | `sudo dnf remove nominal` |
-| **Debian, Ubuntu** | [`nominal_….deb`](https://github.com/nomfpv/nominal/releases/latest): `sudo apt install ./nominal_*.deb` | the new package | `sudo apt remove nominal` |
-| **Arch, CachyOS** | [`nominal-….pkg.tar.zst`](https://github.com/nomfpv/nominal/releases/latest): `sudo pacman -U nominal-*.pkg.tar.zst` | the new package | `sudo pacman -R nominal` |
-| **macOS** (Apple silicon) | [nominal-macos-aarch64.pkg](https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-aarch64.pkg): double-click it | the new package | `nominal uninstall` |
+| **Windows 10/11** | [`nominal-install-windows-x86_64.exe`](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it | `nominal update` (comes by itself) | Installed apps, or `nominal uninstall` |
+| **Fedora** | `sudo dnf install https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.rpm` | the same command again | `sudo dnf remove nominal` |
+| **Debian, Ubuntu** | `curl -LO https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.deb && sudo apt install ./nominal-linux-x86_64.deb` | the same command again | `sudo apt remove nominal` |
+| **Arch, CachyOS** | `curl -LO https://github.com/nomfpv/nominal/releases/latest/download/nominal-linux-x86_64.pkg.tar.zst && sudo pacman -U nominal-linux-x86_64.pkg.tar.zst` | the same command again | `sudo pacman -R nominal` |
+| **macOS** (Apple silicon) | [`nominal-macos-aarch64.pkg`](https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-aarch64.pkg): double-click it | the new package | `nominal uninstall` |
 
 `nominal uninstall` works with every kind, a package included, and asks whether your keys, chats and settings go too.
 Removing a package with the package manager keeps them, as with other programs.

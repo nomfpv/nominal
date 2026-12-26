@@ -1,5 +1,10 @@
 # What's new
 
+## Next
+
+- The packages have the same name in every release: `nominal-linux-x86_64.rpm`, `.deb` and `.pkg.tar.zst`, so the
+  install commands in the README work with a link
+
 ## 2.2.3
 
 - On leaving, the line to come back says `nominal --resume <id>`, not the path of maki inside nominal

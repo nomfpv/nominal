@@ -1,0 +1,10 @@
+include: package:flutter_lints/flutter.yaml
+analyzer:
+  errors:
+    # package:flutter/material.dart moves to material_ui. The Markdown package still uses the old one, and themes of one are
+    # not seen by the other: change over together with it.
+    deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - android/**
+    - ios/**

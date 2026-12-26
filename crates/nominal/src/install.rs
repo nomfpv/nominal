@@ -1,4 +1,5 @@
-//! `nominal install`: puts the programs, maki, the config and the desktop parts in place. Everything it needs except maki
+//! `nominal install`: puts the programs, maki, the config and the desktop parts in place. Not for typing: install.sh,
+//! the Windows installer and the first start of a package run it, and `nominal update` of older versions too. Everything it needs except maki
 //! itself is inside this program; maki lies next to it in every package and release. Running it again is safe: files the
 //! user may have changed are kept. Installed by a package, the programs are in place already and only each user's part is
 //! set up, by the first start after the package came or changed.
@@ -568,12 +569,12 @@ pub fn glow(args: &[String]) -> Result<u8> {
     };
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or("LOCALAPPDATA is not set")?;
     let file = local.join("Microsoft/Windows Terminal/Fragments/Nominal/nominal.json");
-    let text = std::fs::read_to_string(&file).map_err(|_| "the Nominal profile of Windows Terminal is missing, run: nominal install")?;
+    let text = std::fs::read_to_string(&file).map_err(|_| "the Nominal profile of Windows Terminal is missing: install nominal again")?;
     let mut profile: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let icon = profile["profiles"][0]["icon"].as_str().unwrap_or("").to_owned();
     let shader = Path::new(&icon).with_file_name("glow.hlsl");
     if on && !shader.is_file() {
-        return Err(format!("{} is missing, run: nominal install", shader.display()));
+        return Err(format!("{} is missing: install nominal again", shader.display()));
     }
     profile["profiles"][0]["experimental.pixelShaderPath"] = if on { shader.to_string_lossy().into() } else { "".into() };
     write(&sys::nominal_dir()?.join("glow"), if on { b"on" } else { b"off" })?;
@@ -685,7 +686,11 @@ pub fn doctor() -> Result<u8> {
     check(runs, "miku", &if version.is_empty() { "doesn't start".into() } else { version.replace("maki ", "") });
     let dir = sys::maki_config()?;
     let same = CONFIG.iter().all(|(n, t)| fs::read_to_string(dir.join(n)).is_ok_and(|x| x == *t));
-    check(same, "settings and plugins", if same { "" } else { "differ from this version, run: nominal install" });
+    check(
+        same,
+        "settings and plugins",
+        if same { "" } else { "differ from this version: install nominal again, see https://github.com/nomfpv/nominal#install" },
+    );
     let keys: Vec<&str> = nominal_keys::KEYS.iter().filter(|k| nominal_keys::get(k).is_some()).map(|k| k.id).collect();
     let servers: Vec<_> = crate::local::find().iter().map(|s| format!("{} {}", s.name, s.place())).collect();
     let note = match (keys.is_empty(), servers.is_empty()) {

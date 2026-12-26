@@ -6,6 +6,12 @@
   `curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh` on Linux and macOS,
   `irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex` on Windows. nominal then updates itself
 - macOS gets a `nominal-macos-aarch64.tar.gz` too, for that command and for `nominal update`
+- **`nominal uninstall`** removes nominal on every system and asks whether your keys, chats and settings go too (`--all`: without
+  asking). With a package it runs `dnf remove`, `apt remove` or `pacman -R`, on Windows it opens the uninstaller
+- **A package leaves nothing behind**: the commands, the app launcher and the Konsole profile are in the package now, so
+  `apt remove` and the others take them along. The first start only sets up your settings and removes what older packages put
+  into your home folder
+- On Windows the install command runs the installer, so there is an uninstaller and an entry under installed apps there too
 - Without `xz` the desktop setup on Linux skips the font instead of failing
 
 ## 2.2.1

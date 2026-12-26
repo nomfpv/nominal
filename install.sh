@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs the newest nominal release for you alone, without a package and without sudo:
 #   curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
-# It downloads the programs, checks their checksum and lets `nominal install` put them in your home
-# folder. From then on `nominal update` takes the next release by itself.
+# It downloads the programs, checks their checksum and puts them in your home folder. From then on
+# `nominal update` takes the next release by itself. Over SSH or without a screen it leaves out the desktop part.
 set -eu
 
 FROM="https://github.com/nomfpv/nominal/releases/latest/download"
@@ -34,7 +34,12 @@ main() {
     [ "${got%% *}" = "$sum" ] || fail "the download has the wrong checksum, so nothing was installed"
 
     tar -xzf "$tmp/$file" -C "$tmp"
-    "$tmp/nominal/nominal" install
+    desktop=""
+    if [ -n "${SSH_CONNECTION:-}${SSH_TTY:-}" ] || { [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }; then
+        desktop=--no-desktop
+    fi
+    # shellcheck disable=SC2086 # empty or one word
+    "$tmp/nominal/nominal" install $desktop
 }
 
 main "$@"

@@ -52,7 +52,7 @@ Look after it
 Everything else goes to miku: nominal -c continues the last chat, nominal -p \"question\" just answers.";
 
 /// What people type, for the hint after a typo
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 16] = [
     "fast",
     "claude",
     "claude-api",
@@ -65,7 +65,6 @@ const COMMANDS: [&str; 17] = [
     "usage",
     "mcp",
     "agent",
-    "install",
     "update",
     "doctor",
     "uninstall",

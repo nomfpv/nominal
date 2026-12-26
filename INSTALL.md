@@ -26,13 +26,13 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 How to install, update and remove it on each system is in the [README](README.md#get-it-running). What happens there:
 
 - **The command** (`install.sh`, `install.ps1`) downloads the newest release, checks its checksum and installs it for your user:
-  on Linux and macOS with `nominal install` into `~/.local/share/nominal`, on Windows with the installer.
+  on Linux and macOS into `~/.local/share/nominal`, on Windows with the installer.
 - **Windows**: the installer puts everything into `%LOCALAPPDATA%\nominal`, without admin rights: the Windows Terminal profile, the
   commands, the shortcuts and the uninstaller under installed apps. Git, Windows Terminal and the JetBrainsMono Nerd Font come with
   `winget` if they are missing. Running it again updates or repairs.
 - **A Linux package** puts the programs into `/usr/lib/nominal`, the commands into `/usr/bin` and the app launcher and the Konsole
   profile into `/usr/share`. The **macOS .pkg** puts them into `/usr/local`; there choose "JetBrainsMono Nerd Font" in your terminal.
-- **The first start** of each version sets up your part: nominal's settings in maki's folder (your own `init.lua` is kept as
+- **The first start** of each version of a package sets up your part (the command and the installer do it right away): nominal's settings in maki's folder (your own `init.lua` is kept as
   `init.lua.before-nominal`), the font, and the key window if you have no key yet. Over SSH it leaves out the desktop part.
   It also adds [uv](https://docs.astral.sh/uv/) with Mistral Vibe, and REA if you have `npm`. These stay when nominal goes.
 
@@ -60,9 +60,9 @@ To read PDFs and videos, nominal uses two more programs:
 | `pdftotext` (PDF) | comes with Git | `sudo dnf install poppler-utils` | `sudo pacman -S poppler` | `sudo apt install poppler-utils` | `brew install poppler` |
 | `yt-dlp` (videos) | `winget install yt-dlp.yt-dlp` | `sudo dnf install yt-dlp` | `sudo pacman -S yt-dlp` | `sudo apt install yt-dlp` | `brew install yt-dlp` |
 
-**Without a desktop** (a server, SSH): `./nominal install --no-desktop` from the tar.gz, `cargo xtask install --no-desktop` from
-the repository; a package leaves the desktop part out by itself over SSH. This skips profiles, shortcuts and the extra programs. On
-Linux and macOS you still get the `nominal` command in `~/.local/bin`.
+**Without a desktop** (a server, SSH): the install command and a package leave the desktop part out by themselves, from the
+repository it is `cargo xtask install --no-desktop`. This skips profiles, shortcuts and the extra programs. On Linux and macOS you
+still get the `nominal` command in `~/.local/bin` (a package: `/usr/bin`).
 
 ## Keys and costs
 

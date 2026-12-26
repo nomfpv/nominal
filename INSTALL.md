@@ -23,7 +23,7 @@ The short version is in [README.md](README.md). Inside nominal, **F1** shows eve
 
 ## Installing
 
-How to install, update and remove it on each system is in the [README](README.md#get-it-running). What happens there:
+How to install, update and remove it on each system is in the [README](README.md#install). What happens there:
 
 - **The command** (`install.sh`, `install.ps1`) downloads the newest release, checks its checksum and installs it for your user:
   on Linux and macOS into `~/.local/share/nominal`, on Windows with the installer.
@@ -508,7 +508,7 @@ Start with `nominal doctor`. It says what is wrong.
 | The build fails | `rustup update`, then run the installer again |
 | "miku doesn't start" or "settings differ" | Run the installer again |
 | `nominal pop` does nothing | Windows: install Windows Terminal. Linux: install Konsole. macOS: allow your terminal to control Terminal in System Settings, Privacy & Security, Automation. |
-| macOS says a program is damaged or can't be checked | A browser downloaded it: install with the command in the [README](README.md#get-it-running) instead |
+| macOS says a program is damaged or can't be checked | A browser downloaded it: install with the command in the [README](README.md#install) instead |
 | A PDF or video can't be read | The answer names the missing program, see [Installing](#installing) |
 | Boxes instead of symbols | Install JetBrainsMono Nerd Font and use the "Nominal" profile. The classic PowerShell window gets the font Cascadia Mono while nominal runs, if it is installed: Windows 11 has it. |
 | `Ctrl+B` does nothing in tmux | Press it twice |

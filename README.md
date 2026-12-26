@@ -23,7 +23,7 @@ with its result and its time.
 
 ## Install
 
-```sh
+```bash
 # Linux (x86_64) and macOS (Apple silicon)
 curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
 ```
@@ -33,7 +33,41 @@ curl -fsSL https://raw.githubusercontent.com/nomfpv/nominal/main/install.sh | sh
 irm https://raw.githubusercontent.com/nomfpv/nominal/main/install.ps1 | iex
 ```
 
-Packages, updating and removing: [Get it running](#get-it-running).
+For your user alone, without sudo or admin rights, and nominal updates itself. Or take a package from the
+**[newest release](https://github.com/nomfpv/nominal/releases/latest)**:
+
+| | Install | Update | Remove |
+|---|---|---|---|
+| **the command above** | | `nominal update` (comes by itself) | `nominal uninstall` |
+| **Windows 10/11** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it | `nominal update` (comes by itself) | Installed apps, or `nominal uninstall` |
+| **Fedora** | [`nominal-….rpm`](https://github.com/nomfpv/nominal/releases/latest): `sudo dnf install ./nominal-*.rpm` | the new package | `sudo dnf remove nominal` |
+| **Debian, Ubuntu** | [`nominal_….deb`](https://github.com/nomfpv/nominal/releases/latest): `sudo apt install ./nominal_*.deb` | the new package | `sudo apt remove nominal` |
+| **Arch, CachyOS** | [`nominal-….pkg.tar.zst`](https://github.com/nomfpv/nominal/releases/latest): `sudo pacman -U nominal-*.pkg.tar.zst` | the new package | `sudo pacman -R nominal` |
+| **macOS** (Apple silicon) | [nominal-macos-aarch64.pkg](https://github.com/nomfpv/nominal/releases/latest/download/nominal-macos-aarch64.pkg): double-click it | the new package | `nominal uninstall` |
+
+`nominal uninstall` works with every kind, a package included, and asks whether your keys, chats and settings go too.
+Removing a package with the package manager keeps them, as with other programs.
+
+<details>
+<summary><b>build it yourself</b></summary>
+<br>
+
+You need [Rust](https://rustup.rs), git, a C and C++ compiler and CMake (maki is built too):
+
+```
+# Windows:        winget install Git.Git Rustlang.Rustup Kitware.CMake
+#                 and the Visual Studio Build Tools with "Desktop development with C++"
+# Fedora:         sudo dnf install gcc-c++ git cmake konsole libnotify
+# CachyOS / Arch: sudo pacman -S --needed base-devel git cmake konsole libnotify
+git clone https://github.com/nomfpv/nominal
+cd nominal
+cargo xtask install
+```
+
+`nominal update` then pulls and builds again. `cargo xtask package --local` makes the package of your Linux instead, and on
+Windows `cargo xtask package` makes the installer.
+
+</details>
 
 ## Workers you can walk into
 
@@ -60,57 +94,6 @@ One click on the line below an answer shows all it changed. `/undo` takes it bac
 can be clicked too.
 
 <p align="center"><sub>The real program, recorded with a scripted model.</sub></p>
-
-## Get it running
-
-> [!WARNING]
-> nominal runs commands and changes files **without asking**. Use it in folders where that is fine, and keep your work in git.
-
-The commands at the top install nominal for your user alone, without sudo or admin rights, and it updates itself. Or take a
-package from the [newest release](https://github.com/nomfpv/nominal/releases/latest):
-
-| | Install | Update | Remove |
-|---|---|---|---|
-| **with the command above** | | `nominal update` (comes by itself) | `nominal uninstall` |
-| **Windows** | [nominal-install-windows-x86_64.exe](https://github.com/nomfpv/nominal/releases/latest/download/nominal-install-windows-x86_64.exe): double-click it | `nominal update` (comes by itself) | Installed apps, or `nominal uninstall` |
-| **Fedora** | `sudo dnf install ./nominal-*.rpm` | the new package | `sudo dnf remove nominal` |
-| **Debian, Ubuntu** | `sudo apt install ./nominal_*.deb` | the new package | `sudo apt remove nominal` |
-| **Arch, CachyOS** | `sudo pacman -U nominal-*.pkg.tar.zst` | the new package | `sudo pacman -R nominal` |
-| **macOS** (Apple silicon) | `nominal-macos-aarch64.pkg`: double-click it | the new package | `nominal uninstall` |
-
-`nominal uninstall` works with every kind, a package included, and asks whether your keys, chats and settings go too.
-Removing a package with the package manager keeps them, as with other programs.
-
-A window opens for your key. One is enough, and with `claude` or `agy` installed and logged in, or with LM Studio or Ollama running,
-you need none. Then open a new terminal in your project:
-
-```
-nominal
-```
-
-The programs are not signed, so Windows may warn you the first time: "More info", then "Run anyway". On macOS: right-click the
-.pkg, "Open". Windows is where nominal is used every day. Linux and macOS are new and not tested much yet.
-
-<details>
-<summary><b>build it yourself</b></summary>
-<br>
-
-You need [Rust](https://rustup.rs), git, a C and C++ compiler and CMake (maki is built too):
-
-```
-# Windows:        winget install Git.Git Rustlang.Rustup Kitware.CMake
-#                 and the Visual Studio Build Tools with "Desktop development with C++"
-# Fedora:         sudo dnf install gcc-c++ git cmake konsole libnotify
-# CachyOS / Arch: sudo pacman -S --needed base-devel git cmake konsole libnotify
-git clone https://github.com/nomfpv/nominal
-cd nominal
-cargo xtask install
-```
-
-`nominal update` then pulls and builds again. `cargo xtask package --local` makes the package of your Linux instead, and on
-Windows `cargo xtask package` makes the installer.
-
-</details>
 
 ## Hands on the keyboard
 

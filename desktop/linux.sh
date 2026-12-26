@@ -55,17 +55,21 @@ EOF
 
 # --- Font
 if ! fc-list 2>/dev/null | grep -i 'JetBrainsMono.*Nerd' >/dev/null; then
-  echo '  downloading JetBrainsMono Nerd Font'
-  tmp="$(mktemp -d)"
-  if curl -fsSL --proto =https -o "$tmp/f.tar.xz" https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.tar.xz; then
-    mkdir -p "$data/fonts/JetBrainsMonoNerdFont" "$tmp/x"
-    tar -xJf "$tmp/f.tar.xz" -C "$tmp/x"
-    cp "$tmp/x"/JetBrainsMonoNerdFont-*.ttf "$data/fonts/JetBrainsMonoNerdFont/"
-    if have fc-cache; then fc-cache -f "$data/fonts/JetBrainsMonoNerdFont"; fi
+  if ! have xz; then
+    echo '  the font comes as .tar.xz and xz is missing, skipping it'
   else
-    echo '  the font could not be downloaded, skipping it'
+    echo '  downloading JetBrainsMono Nerd Font'
+    tmp="$(mktemp -d)"
+    if curl -fsSL --proto =https -o "$tmp/f.tar.xz" https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.tar.xz &&
+      mkdir -p "$tmp/x" && tar -xJf "$tmp/f.tar.xz" -C "$tmp/x"; then
+      mkdir -p "$data/fonts/JetBrainsMonoNerdFont"
+      cp "$tmp/x"/JetBrainsMonoNerdFont-*.ttf "$data/fonts/JetBrainsMonoNerdFont/"
+      if have fc-cache; then fc-cache -f "$data/fonts/JetBrainsMonoNerdFont"; fi
+    else
+      echo '  the font could not be downloaded, skipping it'
+    fi
+    rm -rf "$tmp"
   fi
-  rm -rf "$tmp"
 fi
 
 # --- Extras for those who have the tools

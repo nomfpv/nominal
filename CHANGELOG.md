@@ -15,6 +15,8 @@
   chat, speed, git, work and the computer, move things around, or take a ready-made set. The bar changes while you choose
 - The bar fits narrow windows: long forms get shorter, meters smaller, then the least important goes
 - Meters and numbers ease into their new value, warm from 75 %, red from 90 % (`/effects` turns the movement off)
+- An agent of Claude Code that goes on as a worker is no chat of the user's: neither Claude Code's /resume nor nominal's
+  /resume-claude lists it
 
 ## 2.3.1
 

@@ -391,6 +391,10 @@ fn claude_agent_session(projects: &Path, agent: &str) -> Result<(String, String)
                 o.insert("sessionId".into(), session.clone().into());
             }
             o.remove("agentId");
+            // A worker's chat, not one of the user's: Claude Code and nominal don't list it, like what `claude -p` began
+            if o.contains_key("entrypoint") {
+                o.insert("entrypoint".into(), "sdk-cli".into());
+            }
             if cwd.is_none() {
                 cwd = o.get("cwd").and_then(Value::as_str).map(str::to_owned);
             }
@@ -767,7 +771,7 @@ mod tests {
         fs::create_dir_all(&work).unwrap();
         let line = |u: &str, p: Value| {
             json!({"parentUuid": p, "isSidechain": true, "agentId": "a1b2", "sessionId": "chat1", "uuid": u, "type": "user",
-                   "cwd": work.to_string_lossy(), "message": {"role": "user", "content": "go"}})
+                   "entrypoint": "cli", "cwd": work.to_string_lossy(), "message": {"role": "user", "content": "go"}})
             .to_string()
         };
         fs::write(sub.join("agent-a1b2.jsonl"), format!("{}\n{}\n", line("x1", Value::Null), line("x2", json!("x1")))).unwrap();
@@ -776,6 +780,8 @@ mod tests {
         let text = fs::read_to_string(root.join("projects/-work").join(format!("{session}.jsonl"))).unwrap();
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert!(lines.len() == 2 && lines.iter().all(|l| l["isSidechain"] == false && l["sessionId"] == session && l["agentId"].is_null()));
+        // Not one of the user's chats in Claude Code's /resume, nor in nominal's
+        assert!(lines.iter().all(|l| l["entrypoint"] == "sdk-cli"));
         assert!(claude_agent_session(&root.join("projects"), "nothere").is_err());
         assert!(claude_agent_session(&root.join("projects"), "../x").is_err());
         assert!(options(&["--claude-agent", "a1", "--cwd", "."]).is_err());

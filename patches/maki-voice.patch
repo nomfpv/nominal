@@ -1,0 +1,1654 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 8c6235e..2bc57a5 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3999,6 +3999,7 @@ dependencies = [
+  "maki-pack",
+  "maki-providers",
+  "maki-storage",
++ "maki-voice",
+  "mlua",
+  "nucleo-matcher",
+  "pin-project-lite",
+@@ -4215,6 +4216,21 @@ dependencies = [
+  "windows-sys 0.101.0",
+ ]
+ 
++[[package]]
++name = "maki-voice"
++version = "0.8.2"
++dependencies = [
++ "libc",
++ "rayon",
++ "reqwest",
++ "rten",
++ "rten-tensor",
++ "sha2 0.11.3",
++ "tempfile",
++ "tokio",
++ "windows-sys 0.101.0",
++]
++
+ [[package]]
+ name = "manyhow"
+ version = "0.14.1"
+@@ -4707,6 +4723,16 @@ dependencies = [
+  "libm",
+ ]
+ 
++[[package]]
++name = "num_cpus"
++version = "1.17.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
++dependencies = [
++ "hermit-abi",
++ "libc",
++]
++
+ [[package]]
+ name = "num_threads"
+ version = "0.1.8"
+@@ -5500,6 +5526,15 @@ version = "0.1.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
+ 
++[[package]]
++name = "primal-check"
++version = "0.3.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "dc0d895b311e3af9902528fbb8f928688abbd95872819320517cc24ca6b2bd08"
++dependencies = [
++ "num-integer",
++]
++
+ [[package]]
+ name = "primefield"
+ version = "0.14.0"
+@@ -6309,6 +6344,103 @@ dependencies = [
+  "url",
+ ]
+ 
++[[package]]
++name = "rten"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "68a8eceaf794b6a9cc37c59ea921031a51f527edce05293f72e795641556ca2c"
++dependencies = [
++ "num_cpus",
++ "rayon",
++ "rten-base",
++ "rten-gemm",
++ "rten-onnx",
++ "rten-parallel",
++ "rten-shape-inference",
++ "rten-simd",
++ "rten-tensor",
++ "rten-vecmath",
++ "rustc-hash",
++ "rustfft",
++ "smallvec",
++ "typeid",
++ "wasm-bindgen",
++]
++
++[[package]]
++name = "rten-base"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "718b3ecab8cc677a15a978e7a232a35c48a108f09c1c02214c6980a5f2b3e851"
++
++[[package]]
++name = "rten-gemm"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9a5644634733c7e2568e3796085e69da9774fc461c0d6c06535bc5c10341dfb0"
++dependencies = [
++ "rayon",
++ "rten-base",
++ "rten-parallel",
++ "rten-simd",
++ "rten-tensor",
++]
++
++[[package]]
++name = "rten-onnx"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2603fd142215bc58c099f02950cb836d463282a3b51ef9b83ce3d8ba86e0b801"
++
++[[package]]
++name = "rten-parallel"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fa535561ed1dc9e878aed0ff50280d588a4f91996873978c9f64532450386e08"
++dependencies = [
++ "rayon",
++ "rten-base",
++]
++
++[[package]]
++name = "rten-shape-inference"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "47c5835450abda8a2d5a5c056ea323d8a49ee8cb069a500247ebf6ac467db84a"
++dependencies = [
++ "rten-tensor",
++ "smallvec",
++]
++
++[[package]]
++name = "rten-simd"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f844a9756ca67c6a2a808642caafd781d4ad2c4eb5d4b78e5c300b3cbb29167f"
++
++[[package]]
++name = "rten-tensor"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2fcfdd96084216840a4be918add09f09b6a5c9532dbb8ce4ce70d99c783ab10d"
++dependencies = [
++ "rayon",
++ "rten-base",
++ "rten-parallel",
++ "smallvec",
++ "typeid",
++]
++
++[[package]]
++name = "rten-vecmath"
++version = "0.28.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "37594106d3db45458fabb6f62c2b23b8591b2d3dc733cf7b3aded16c1626d802"
++dependencies = [
++ "rten-base",
++ "rten-simd",
++]
++
+ [[package]]
+ name = "ruff_python_ast"
+ version = "0.0.21"
+@@ -6466,6 +6598,20 @@ dependencies = [
+  "semver",
+ ]
+ 
++[[package]]
++name = "rustfft"
++version = "6.4.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "21db5f9893e91f41798c88680037dba611ca6674703c1a18601b01a72c8adb89"
++dependencies = [
++ "num-complex",
++ "num-integer",
++ "num-traits",
++ "primal-check",
++ "strength_reduce",
++ "transpose",
++]
++
+ [[package]]
+ name = "rusticata-macros"
+ version = "4.1.0"
+@@ -7157,6 +7303,12 @@ version = "0.1.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2b2231b7c3057d5e4ad0156fb3dc807d900806020c5ffa3ee6ff2c8c76fb8520"
+ 
++[[package]]
++name = "strength_reduce"
++version = "0.2.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fe895eb47f22e2ddd4dabc02bce419d2e643c8e3b585c78158b349195bc24d82"
++
+ [[package]]
+ name = "string_cache"
+ version = "0.11.0"
+@@ -7904,6 +8056,16 @@ dependencies = [
+  "tracing-serde",
+ ]
+ 
++[[package]]
++name = "transpose"
++version = "0.2.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1ad61aed86bc3faea4300c7aee358b4c6d0c8d6ccc36524c96e4c92ccf26e77e"
++dependencies = [
++ "num-integer",
++ "strength_reduce",
++]
++
+ [[package]]
+ name = "tree-sitter"
+ version = "0.27.2"
+diff --git a/maki-lua/Cargo.toml b/maki-lua/Cargo.toml
+index 980c156..0e624cf 100644
+--- a/maki-lua/Cargo.toml
++++ b/maki-lua/Cargo.toml
+@@ -20,6 +20,7 @@ maki-lua-macro = { workspace = true }
+ maki-markdown = { workspace = true }
+ maki-pack = { workspace = true }
+ maki-providers = { workspace = true }
++maki-voice = { path = "../maki-voice" }
+ mlua = { workspace = true }
+ nucleo-matcher = { workspace = true }
+ serde = { workspace = true }
+diff --git a/maki-lua/src/api/mod.rs b/maki-lua/src/api/mod.rs
+index 94816c0..fdc0507 100644
+--- a/maki-lua/src/api/mod.rs
++++ b/maki-lua/src/api/mod.rs
+@@ -31,6 +31,7 @@ pub(crate) mod ui;
+ pub(crate) mod util;
+ pub(crate) mod uv;
+ pub(crate) mod version;
++pub(crate) mod voice;
+ pub(crate) mod yaml;
+ 
+ use std::sync::Arc;
+@@ -98,6 +99,7 @@ pub(crate) fn create_maki_global(
+         treesitter::create_treesitter_table(lua, permissions)?,
+     )?;
+     maki.set("uv", uv::create_uv_table(lua, permissions)?)?;
++    maki.set("voice", voice::create_voice_table(lua, permissions)?)?;
+     maki.set("base64", base64::create_base64_table(lua)?)?;
+     maki.set("image", image::create_image_table(lua)?)?;
+     maki.set("json", json::create_json_table(lua)?)?;
+diff --git a/maki-lua/src/api/voice.rs b/maki-lua/src/api/voice.rs
+new file mode 100644
+index 0000000..58df33b
+--- /dev/null
++++ b/maki-lua/src/api/voice.rs
+@@ -0,0 +1,103 @@
++//! `maki.voice`: dictation on this computer, for a plugin to put into the chat input.
++
++use std::path::PathBuf;
++
++use maki_lua_macro::{lua_fn, lua_table};
++use maki_voice::Status;
++use mlua::{Lua, Result as LuaResult, Table};
++
++use crate::api::util::pair::{Pair, err_pair};
++use crate::plugin_permissions::PluginPermissions;
++
++/// How many bytes of the speech model still have to be downloaded into {dir}.
++///
++/// @param dir string Folder of the model.
++/// @return (integer) 0 when the model is ready.
++#[lua_fn(guard = Run)]
++fn missing(_lua: &Lua, dir: String) -> LuaResult<u64> {
++    Ok(maki_voice::missing(&PathBuf::from(dir)))
++}
++
++/// Download the speech model into {dir}, going on where an earlier try stopped. Ask the user
++/// first: it is large. Follow it with `poll`.
++///
++/// @param dir string Folder of the model.
++/// @return (boolean?, string?) true, or nil and why not.
++#[lua_fn(guard = Run)]
++fn download(_lua: &Lua, dir: String) -> LuaResult<Pair<bool>> {
++    Ok(answer(maki_voice::download(dir.into())))
++}
++
++/// Start recording the default microphone and load the model in {dir} at the same time.
++///
++/// @param dir string Folder of the model.
++/// @return (boolean?, string?) true, or nil and why not.
++#[lua_fn(guard = Run)]
++fn start(_lua: &Lua, dir: String) -> LuaResult<Pair<bool>> {
++    Ok(answer(maki_voice::start(dir.into())))
++}
++
++/// End the recording and write it down. The words arrive with `poll`.
++#[lua_fn(guard = Run)]
++fn stop(_lua: &Lua) -> LuaResult<()> {
++    maki_voice::stop();
++    Ok(())
++}
++
++/// Throw the recording away, or stop the download.
++#[lua_fn(guard = Run)]
++fn cancel(_lua: &Lua) -> LuaResult<()> {
++    maki_voice::cancel();
++    Ok(())
++}
++
++/// Where things stand. `state` is "idle", "downloading" (with `done` and `total` bytes),
++/// "recording" (with `level` 0 to 100 and `seconds`), "writing", "done" (with `text` and maybe a
++/// `note`), "downloaded" or "failed" (with `error`). The last three are given once.
++///
++/// @return (table) The state.
++#[lua_fn(guard = Run)]
++fn poll(lua: &Lua) -> LuaResult<Table> {
++    let t = lua.create_table()?;
++    let state = match maki_voice::poll() {
++        Status::Idle => "idle",
++        Status::Downloading { done, total } => {
++            t.set("done", done)?;
++            t.set("total", total)?;
++            "downloading"
++        }
++        Status::Recording { level, millis } => {
++            t.set("level", level)?;
++            t.set("seconds", millis / 1000)?;
++            "recording"
++        }
++        Status::Writing => "writing",
++        Status::Done(out) => {
++            t.set("text", out.text)?;
++            t.set("note", out.note)?;
++            "done"
++        }
++        Status::Downloaded => "downloaded",
++        Status::Failed(e) => {
++            t.set("error", e)?;
++            "failed"
++        }
++    };
++    t.set("state", state)?;
++    Ok(t)
++}
++
++fn answer(result: Result<(), String>) -> Pair<bool> {
++    match result {
++        Ok(()) => (Some(true), None),
++        Err(e) => err_pair(e),
++    }
++}
++
++lua_table! {
++    /// Dictation: the default microphone turned into text on this computer (Windows and Linux).
++    /// Nothing runs and nothing is loaded while it is not used.
++    "maki.voice" => pub(crate) fn create_voice_table(perms: &PluginPermissions), DOCS [
++        missing(perms), download(perms), start(perms), stop(perms), cancel(perms), poll(perms),
++    ]
++}
+diff --git a/maki-lua/src/docs.rs b/maki-lua/src/docs.rs
+index ad5311e..79956ae 100644
+--- a/maki-lua/src/docs.rs
++++ b/maki-lua/src/docs.rs
+@@ -106,6 +106,7 @@ pub fn api_docs() -> Vec<&'static ModuleDoc> {
+         &api::ui::buf::DOCS,
+         &api::uv::DOCS,
+         &api::version::DOCS,
++        &api::voice::DOCS,
+         &api::yaml::DOCS,
+     ]
+ }
+diff --git a/maki-lua/src/lib.rs b/maki-lua/src/lib.rs
+index a0dad4a..62191f8 100644
+--- a/maki-lua/src/lib.rs
++++ b/maki-lua/src/lib.rs
+@@ -19,6 +19,8 @@ mod runtime;
+ pub mod session_snapshot;
+ 
+ pub use api::action::ActionInfo;
++// nominal: dictation is going on, Esc belongs to it
++pub use maki_voice::active as voice_active;
+ pub use api::agent::{MCP_HINT, UNDECLARED_REACH, UNPAID_REACH_ERR};
+ pub use api::keymap::{
+     CursorShape, CursorStyle, InputMode, InputSnapshot, KeybindTicket, KeymapEntry, KeymapReader,
+diff --git a/maki-ui/src/app/mod.rs b/maki-ui/src/app/mod.rs
+index 452a420..5d1240c 100644
+--- a/maki-ui/src/app/mod.rs
++++ b/maki-ui/src/app/mod.rs
+@@ -2086,7 +2086,7 @@ impl App {
+     /// above, so the popup takes the first `Esc` and the next one, with the
+     /// popup gone, arms the cancel.
+     fn reserved_by_host(&self, key: KeyEvent) -> bool {
+-        is_reserved(key) || (self.status == Status::Streaming && key.code == KeyCode::Esc)
++        is_reserved(key) || (self.status == Status::Streaming && key.code == KeyCode::Esc && !maki_lua::voice_active())
+     }
+ 
+     /// Whether a plugin binding in {buffer}'s scope, or a global one when it is
+diff --git a/maki-voice/Cargo.toml b/maki-voice/Cargo.toml
+new file mode 100644
+index 0000000..4ed0bc6
+--- /dev/null
++++ b/maki-voice/Cargo.toml
+@@ -0,0 +1,31 @@
++[package]
++name = "maki-voice"
++version.workspace = true
++edition.workspace = true
++authors.workspace = true
++license.workspace = true
++repository.workspace = true
++rust-version.workspace = true
++
++[dependencies]
++reqwest = { workspace = true }
++sha2 = { workspace = true }
++tokio = { workspace = true }
++
++# Recording and recognition: Windows and Linux only, so far
++[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
++rayon = "1"
++rten = { version = "0.28", features = ["fft"] }
++rten-tensor = "0.28"
++
++[target.'cfg(windows)'.dependencies]
++windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Media", "Win32_Media_Audio", "Win32_System_Registry", "Win32_System_Threading"] }
++
++[target.'cfg(target_os = "linux")'.dependencies]
++libc = { workspace = true }
++
++[dev-dependencies]
++tempfile = { workspace = true }
++
++[lints]
++workspace = true
+diff --git a/maki-voice/src/alsa.rs b/maki-voice/src/alsa.rs
+new file mode 100644
+index 0000000..b44444e
+--- /dev/null
++++ b/maki-voice/src/alsa.rs
+@@ -0,0 +1,98 @@
++//! ALSA's "default" device, which PipeWire and PulseAudio stand behind.  libasound is loaded at
++//! the first recording, so building needs no headers and maki starts without it.
++
++use std::ffi::{CStr, c_char, c_int, c_long, c_uint, c_ulong, c_void};
++
++use crate::engine::RATE;
++
++const CAPTURE: c_int = 1;
++const S16_LE: c_int = 2;
++const INTERLEAVED: c_int = 3;
++const CHUNK: usize = RATE / 20;
++const LATENCY_US: c_uint = 200_000;
++const NO_LIBRARY: &str = "No sound system found (libasound.so.2 is missing)";
++const NONE: &str = "No microphone found, or it is in use";
++
++type Open = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c_int) -> c_int;
++type SetParams =
++    unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
++type Read = unsafe extern "C" fn(*mut c_void, *mut c_void, c_ulong) -> c_long;
++type Recover = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
++type Close = unsafe extern "C" fn(*mut c_void) -> c_int;
++
++pub struct Device {
++    pcm: *mut c_void,
++    read: Read,
++    recover: Recover,
++    close: Close,
++}
++
++/// # Safety
++/// `T` must be the type of the function `name` in the library.
++unsafe fn symbol<T: Copy>(library: *mut c_void, name: &CStr) -> Result<T, String> {
++    // SAFETY: an open library and a string ending in 0
++    let found = unsafe { libc::dlsym(library, name.as_ptr()) };
++    if found.is_null() {
++        return Err(NO_LIBRARY.into());
++    }
++    // SAFETY: the caller says what it is; a function pointer has the size of a data pointer
++    Ok(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&found) })
++}
++
++impl Device {
++    pub fn open() -> Result<Self, String> {
++        // SAFETY: a string ending in 0.  The library stays loaded, so the functions stay valid.
++        let library = unsafe { libc::dlopen(c"libasound.so.2".as_ptr(), libc::RTLD_NOW) };
++        if library.is_null() {
++            return Err(NO_LIBRARY.into());
++        }
++        // SAFETY: the types are those of alsa-lib's headers
++        let (open, set_params, read, recover, close) = unsafe {
++            (
++                symbol::<Open>(library, c"snd_pcm_open")?,
++                symbol::<SetParams>(library, c"snd_pcm_set_params")?,
++                symbol::<Read>(library, c"snd_pcm_readi")?,
++                symbol::<Recover>(library, c"snd_pcm_recover")?,
++                symbol::<Close>(library, c"snd_pcm_close")?,
++            )
++        };
++        let mut pcm = std::ptr::null_mut();
++        // SAFETY: pcm receives the handle
++        if unsafe { open(&raw mut pcm, c"default".as_ptr(), CAPTURE, 0) } < 0 {
++            return Err(NONE.into());
++        }
++        let device = Device { pcm, read, recover, close };
++        // SAFETY: an open device; 16 kHz mono, resampled by ALSA if need be
++        if unsafe { set_params(pcm, S16_LE, INTERLEAVED, 1, RATE as c_uint, 1, LATENCY_US) } < 0 {
++            return Err(NONE.into());
++        }
++        Ok(device)
++    }
++}
++
++impl super::Source for Device {
++    fn take(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
++        let mut chunk = [0i16; CHUNK];
++        // SAFETY: room for CHUNK frames of one channel
++        let got = unsafe { (self.read)(self.pcm, chunk.as_mut_ptr().cast(), CHUNK as c_ulong) };
++        match usize::try_from(got) {
++            Ok(n) => out.extend(chunk.iter().take(n).map(|&s| super::sample(s))),
++            // SAFETY: an open device; recovers from an overrun, fails when the device is gone
++            Err(_) => {
++                if unsafe { (self.recover)(self.pcm, got as c_int, 1) } < 0 {
++                    return Err("The microphone is gone".into());
++                }
++            }
++        }
++        Ok(())
++    }
++}
++
++impl Drop for Device {
++    fn drop(&mut self) {
++        // SAFETY: open since `open`
++        unsafe {
++            (self.close)(self.pcm);
++        }
++    }
++}
+diff --git a/maki-voice/src/capture.rs b/maki-voice/src/capture.rs
+new file mode 100644
+index 0000000..178aadd
+--- /dev/null
++++ b/maki-voice/src/capture.rs
+@@ -0,0 +1,140 @@
++//! The default microphone as 16 kHz mono: waveIn on Windows, ALSA on Linux (loaded only when
++//! needed, so nothing new is needed to build or start maki).
++
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
++use std::time::{Duration, Instant};
++
++use crate::engine::RATE;
++
++#[cfg(target_os = "linux")]
++#[path = "alsa.rs"]
++mod device;
++#[cfg(windows)]
++#[path = "wavein.rs"]
++mod device;
++
++const LIMIT: usize = 5 * 60 * RATE;
++/// Without any sound for this long the device is gone
++const STALL: Duration = Duration::from_secs(3);
++const LOST: &str = "The microphone stopped; this is what was heard until then";
++const LIMIT_NOTE: &str = "A recording ends after 5 minutes";
++const NO_SOUND: &str =
++    "Only silence from the microphone: is it muted, or blocked in the privacy settings?";
++
++trait Source {
++    /// Adds what arrived, waiting at most a moment for it
++    fn take(&mut self, out: &mut Vec<f32>) -> Result<(), String>;
++}
++
++/// A WAV file played as the microphone, in real time, then silence
++struct File {
++    sound: Vec<f32>,
++    started: Instant,
++    given: usize,
++}
++
++impl Source for File {
++    fn take(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
++        std::thread::sleep(Duration::from_millis(20));
++        let now = (self.started.elapsed().as_secs_f64() * RATE as f64) as usize;
++        out.extend((self.given..now).map(|i| self.sound.get(i).copied().unwrap_or(0.0)));
++        self.given = now;
++        Ok(())
++    }
++}
++
++/// A 16 kHz mono 16 bit WAV file
++pub fn read_wav(path: &Path) -> Result<Vec<f32>, String> {
++    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
++    let at = bytes.windows(4).position(|w| w == b"data").ok_or("not a WAV file")?;
++    let data = bytes.get(at + 8..).unwrap_or_default();
++    Ok(data.as_chunks::<2>().0.iter().map(|c| sample(i16::from_le_bytes(*c))).collect())
++}
++
++fn sample(s: i16) -> f32 {
++    f32::from(s) / 32768.0
++}
++
++/// 0 to 100 from the loudness of the newest sound, -50 dB and below is 0
++fn level(new: &[f32]) -> u32 {
++    let rms = (new.iter().map(|s| s * s).sum::<f32>() / new.len().max(1) as f32).sqrt();
++    ((20.0 * rms.max(1e-6).log10() + 50.0) * 2.5).clamp(0.0, 100.0) as u32
++}
++
++/// Records until `stop`, `cancel` or the limit.  The device is closed on return.
++pub fn record(
++    file: Option<&Path>,
++    stop: &AtomicBool,
++    cancel: &AtomicBool,
++    loud: &AtomicU32,
++    millis: &AtomicU64,
++) -> Result<(Vec<f32>, Option<String>), String> {
++    let mut source: Box<dyn Source> = match file {
++        Some(f) => Box::new(File { sound: read_wav(f)?, started: Instant::now(), given: 0 }),
++        None => Box::new(device::Device::open()?),
++    };
++    let mut samples = Vec::new();
++    let mut note = None;
++    let mut heard = Instant::now();
++    let mut metered = 0;
++    while !stop.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
++        let before = samples.len();
++        let read = source.take(&mut samples);
++        if samples.len() > before {
++            heard = Instant::now();
++        }
++        if read.is_err() || heard.elapsed() > STALL {
++            if samples.is_empty() {
++                return Err(read.err().unwrap_or_else(|| "The microphone gives no sound".into()));
++            }
++            note = Some(LOST.into());
++            break;
++        }
++        if samples.len() - metered >= RATE / 10 {
++            loud.store(level(&samples[metered..]), Ordering::Relaxed);
++            millis.store((samples.len() * 1000 / RATE) as u64, Ordering::Relaxed);
++            metered = samples.len();
++        }
++        if samples.len() >= LIMIT {
++            samples.truncate(LIMIT);
++            note = Some(LIMIT_NOTE.into());
++            break;
++        }
++    }
++    // A blocked or muted microphone gives exact zeros
++    if file.is_none()
++        && !cancel.load(Ordering::Relaxed)
++        && samples.len() > RATE
++        && samples.iter().all(|&s| s == 0.0)
++    {
++        return Err(NO_SOUND.into());
++    }
++    Ok((samples, note))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_file_is_played_in_real_time_until_stopped() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("a.wav");
++        let mut bytes = b"RIFF....WAVEfmt data....".to_vec();
++        bytes.extend(std::iter::repeat_n(8000i16.to_le_bytes(), RATE).flatten());
++        std::fs::write(&path, bytes).unwrap();
++        let (stop, cancel) = (AtomicBool::new(false), AtomicBool::new(false));
++        let (loud, millis) = (AtomicU32::new(0), AtomicU64::new(0));
++        let samples = std::thread::scope(|s| {
++            s.spawn(|| {
++                std::thread::sleep(Duration::from_millis(500));
++                stop.store(true, Ordering::Relaxed);
++            });
++            record(Some(&path), &stop, &cancel, &loud, &millis).unwrap().0
++        });
++        assert!((RATE / 3..RATE).contains(&samples.len()), "{}", samples.len());
++        assert!(loud.load(Ordering::Relaxed) > 50);
++        assert!(millis.load(Ordering::Relaxed) >= 300);
++    }
++}
+diff --git a/maki-voice/src/download.rs b/maki-voice/src/download.rs
+new file mode 100644
+index 0000000..d51d7c3
+--- /dev/null
++++ b/maki-voice/src/download.rs
+@@ -0,0 +1,245 @@
++//! The model, from a fixed revision, checked by SHA-256.  A started download goes on where it
++//! stopped.
++
++use std::io::Write;
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::time::Duration;
++
++use sha2::{Digest, Sha256};
++
++/// https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx (CC-BY-4.0)
++pub const URL: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/14bad591109f9512ad41f964d38c55b3c5d4a67e";
++
++pub struct File {
++    pub name: &'static str,
++    pub size: u64,
++    pub sha256: &'static str,
++}
++
++pub const ENCODER: &str = "encoder-model.int8.onnx";
++pub const DECODER: &str = "decoder_joint-model.int8.onnx";
++pub const MEL: &str = "nemo128.onnx";
++pub const VOCAB: &str = "vocab.txt";
++
++pub const FILES: [File; 4] = [
++    File {
++        name: ENCODER,
++        size: 636_386_400,
++        sha256: "9aae7296cc0207f48dab8f983a8a359ec21cf7bdc224d0e70af1a817681cc441",
++    },
++    File {
++        name: DECODER,
++        size: 23_543_873,
++        sha256: "4a4a463225c6fb65618ce2d26b4a38e825a372a170b7dcbc1cd23a3e6d6dc5b0",
++    },
++    File {
++        name: MEL,
++        size: 138_778,
++        sha256: "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07",
++    },
++    File {
++        name: VOCAB,
++        size: 93_939,
++        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
++    },
++];
++
++fn have(path: &Path) -> u64 {
++    std::fs::metadata(path).map_or(0, |m| m.len())
++}
++
++pub fn missing(dir: &Path, files: &[File]) -> u64 {
++    files
++        .iter()
++        .filter(|f| have(&dir.join(f.name)) != f.size)
++        .map(|f| f.size - have(&part(dir, f)).min(f.size))
++        .sum()
++}
++
++fn part(dir: &Path, file: &File) -> std::path::PathBuf {
++    dir.join(format!("{}.part", file.name))
++}
++
++pub fn fetch(
++    dir: &Path,
++    url: &str,
++    files: &[File],
++    cancel: &AtomicBool,
++    done: &AtomicU64,
++    total: &AtomicU64,
++) -> Result<(), String> {
++    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
++    total.store(files.iter().map(|f| f.size).sum(), Ordering::Relaxed);
++    let runtime = tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .map_err(|e| e.to_string())?;
++    runtime.block_on(async {
++        let client = reqwest::Client::builder()
++            .connect_timeout(Duration::from_secs(20))
++            .read_timeout(Duration::from_secs(60))
++            .build()
++            .map_err(|e| e.to_string())?;
++        let mut before = 0;
++        for file in files {
++            if have(&dir.join(file.name)) != file.size {
++                one(&client, dir, url, file, cancel, done, before).await?;
++            }
++            before += file.size;
++            done.store(before, Ordering::Relaxed);
++        }
++        Ok(())
++    })
++}
++
++async fn one(
++    client: &reqwest::Client,
++    dir: &Path,
++    url: &str,
++    file: &File,
++    cancel: &AtomicBool,
++    done: &AtomicU64,
++    before: u64,
++) -> Result<(), String> {
++    let failed = |e: &dyn std::fmt::Display| {
++        format!("Download of the speech model failed: {e}. Try again to go on.")
++    };
++    let part = part(dir, file);
++    let mut at = have(&part);
++    if at > file.size {
++        at = 0;
++    }
++    if at < file.size {
++        let mut request = client.get(format!("{url}/{}", file.name));
++        if at > 0 {
++            request = request.header(reqwest::header::RANGE, format!("bytes={at}-"));
++        }
++        let mut response = request
++            .send()
++            .await
++            .and_then(reqwest::Response::error_for_status)
++            .map_err(|e| failed(&e))?;
++        // A server that ignores the range sends everything again
++        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
++            at = 0;
++        }
++        let mut out = std::fs::OpenOptions::new()
++            .create(true)
++            .write(true)
++            .append(at > 0)
++            .truncate(at == 0)
++            .open(&part)
++            .map_err(|e| failed(&e))?;
++        while let Some(chunk) = response.chunk().await.map_err(|e| failed(&e))? {
++            if cancel.load(Ordering::Relaxed) {
++                return Err("Download stopped".into());
++            }
++            out.write_all(&chunk).map_err(|e| failed(&e))?;
++            at += chunk.len() as u64;
++            done.store(before + at, Ordering::Relaxed);
++        }
++    }
++    let mut hash = Sha256::new();
++    let mut read = std::fs::File::open(&part).map_err(|e| failed(&e))?;
++    let mut buffer = vec![0; 1 << 20];
++    loop {
++        let n = std::io::Read::read(&mut read, &mut buffer).map_err(|e| failed(&e))?;
++        if n == 0 {
++            break;
++        }
++        hash.update(&buffer[..n]);
++    }
++    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
++    if hex != file.sha256 {
++        // Cut off: kept, to go on from there. Anything else starts again.
++        if at >= file.size {
++            let _ = std::fs::remove_file(&part);
++        }
++        return Err(failed(&format!("{} is not the expected file", file.name)));
++    }
++    std::fs::rename(&part, dir.join(file.name)).map_err(|e| failed(&e))
++}
++
++#[cfg(test)]
++mod tests {
++    use std::io::{BufRead, BufReader};
++    use std::net::TcpListener;
++
++    use super::*;
++
++    /// Not the sum of BODY
++    const SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
++    const BODY: &[u8] = b"hello model";
++
++    /// Serves BODY once, from the asked range on, and tells what range that was
++    fn server(status_ok_only: bool) -> (String, std::thread::JoinHandle<Option<usize>>) {
++        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++        let url = format!("http://{}", listener.local_addr().unwrap());
++        let thread = std::thread::spawn(move || {
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
++            let mut from = None;
++            while let Some(Ok(line)) = lines.next() {
++                if line.is_empty() {
++                    break;
++                }
++                if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
++                    from = v.trim_end_matches('-').parse().ok();
++                }
++            }
++            let at = from.filter(|_| !status_ok_only).unwrap_or(0);
++            let status = if at > 0 { "206 Partial Content" } else { "200 OK" };
++            let body = &BODY[at..];
++            write!(
++                stream,
++                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
++                body.len()
++            )
++            .unwrap();
++            stream.write_all(body).unwrap();
++            from
++        });
++        (url, thread)
++    }
++
++    fn sha_of(bytes: &[u8]) -> &'static str {
++        let hex: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
++        hex.leak()
++    }
++
++    fn run(dir: &Path, url: &str, sha256: &'static str, cancel: bool) -> Result<(), String> {
++        let files = [File { name: "m", size: BODY.len() as u64, sha256 }];
++        fetch(dir, url, &files, &AtomicBool::new(cancel), &AtomicU64::new(0), &AtomicU64::new(0))
++    }
++
++    #[test]
++    fn a_started_download_goes_on_where_it_stopped() {
++        for ignores_range in [false, true] {
++            let dir = tempfile::tempdir().unwrap();
++            std::fs::write(dir.path().join("m.part"), &BODY[..4]).unwrap();
++            let (url, asked) = server(ignores_range);
++            run(dir.path(), &url, sha_of(BODY), false).unwrap();
++            assert_eq!(asked.join().unwrap(), Some(4));
++            assert_eq!(std::fs::read(dir.path().join("m")).unwrap(), BODY);
++            assert!(!dir.path().join("m.part").exists());
++        }
++    }
++
++    #[test]
++    fn a_wrong_file_is_thrown_away() {
++        let dir = tempfile::tempdir().unwrap();
++        let (url, _) = server(false);
++        let err = run(dir.path(), &url, SHA, false).unwrap_err();
++        assert!(err.contains("not the expected file"), "{err}");
++        assert!(!dir.path().join("m").exists() && !dir.path().join("m.part").exists());
++    }
++
++    #[test]
++    fn a_cancelled_download_stops() {
++        let dir = tempfile::tempdir().unwrap();
++        let (url, _) = server(false);
++        assert_eq!(run(dir.path(), &url, sha_of(BODY), true).unwrap_err(), "Download stopped");
++        assert!(!dir.path().join("m").exists());
++    }
++}
+diff --git a/maki-voice/src/engine.rs b/maki-voice/src/engine.rs
+new file mode 100644
+index 0000000..5e7f464
+--- /dev/null
++++ b/maki-voice/src/engine.rs
+@@ -0,0 +1,350 @@
++//! NVIDIA Parakeet TDT 0.6b v3 (int8 ONNX) run by rten: mel features, encoder, then a greedy
++//! transducer decoder.  At most four threads, all below normal priority.
++
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex, Once};
++use std::time::Duration;
++
++use rten::{Model, NodeId, RunOptions, ThreadPool, Value, ValueOrView};
++use rten_tensor::prelude::*;
++use rten_tensor::{NdTensor, Tensor};
++
++use crate::{download, lock};
++
++pub const RATE: usize = 16_000;
++const THREADS: usize = 4;
++/// The model stays this long for the next recording, then its memory is freed
++const KEEP: Duration = Duration::from_secs(30);
++/// Longer recordings go to the model in pieces, cut where it is quiet
++const PIECE: usize = 30 * RATE;
++const WINDOW: usize = RATE / 10;
++/// A window quieter than this (-50 dB) is silence
++const QUIET: f32 = 0.003;
++const FRAME: usize = 1024;
++const STATE: [usize; 3] = [2, 1, 640];
++/// Most tokens for one frame of sound
++const PER_FRAME: usize = 10;
++const WORD: char = '\u{2581}';
++
++pub struct Engine {
++    pool: Arc<ThreadPool>,
++    mel: Model,
++    encoder: Model,
++    decoder: Model,
++    vocab: Vec<String>,
++}
++
++static LOADED: Mutex<Option<Arc<Engine>>> = Mutex::new(None);
++/// Counts the uses, so that only the last one frees the model
++static USES: AtomicU64 = AtomicU64::new(0);
++
++/// A recording starts: a model that is loaded stays.  Called before [`get`] and [`release_later`].
++pub fn claim() {
++    USES.fetch_add(1, Ordering::SeqCst);
++}
++
++/// The loaded model, loading it first if need be
++pub fn get(dir: &Path) -> Result<Arc<Engine>, String> {
++    let mut loaded = lock(&LOADED);
++    if let Some(e) = loaded.as_ref() {
++        return Ok(Arc::clone(e));
++    }
++    lower_priority();
++    small_global_pool();
++    let engine = Arc::new(Engine::load(dir)?);
++    *loaded = Some(Arc::clone(&engine));
++    Ok(engine)
++}
++
++pub fn release_later() {
++    let mine = USES.fetch_add(1, Ordering::SeqCst) + 1;
++    std::thread::spawn(move || {
++        std::thread::sleep(KEEP);
++        let mut loaded = lock(&LOADED);
++        if USES.load(Ordering::SeqCst) == mine {
++            *loaded = None;
++            trim_heap();
++        }
++    });
++}
++
++#[cfg(windows)]
++pub fn lower_priority() {
++    use windows_sys::Win32::System::Threading::{
++        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
++    };
++    // SAFETY: the pseudo handle of the calling thread is always valid
++    unsafe {
++        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++    }
++}
++
++#[cfg(target_os = "linux")]
++pub fn lower_priority() {
++    // SAFETY: no memory is involved.  On Linux the nice value belongs to the thread.
++    unsafe {
++        libc::setpriority(libc::PRIO_PROCESS, 0, 5);
++    }
++}
++
++/// rten prepares a model in a pool of its own with a thread per core, whatever pool it is run in
++/// later.  One thread there is as fast, and below normal priority like all others.
++fn small_global_pool() {
++    static ONCE: Once = Once::new();
++    ONCE.call_once(|| {
++        // The only setting is this variable, read when the pool is made.  Changing the environment
++        // while other threads run is only sound on Windows; elsewhere the pool stays as it is.
++        #[cfg(windows)]
++        {
++            const THREADS: &str = "RTEN_NUM_THREADS";
++            if std::env::var_os(THREADS).is_none() {
++                // SAFETY: always sound on Windows
++                unsafe { std::env::set_var(THREADS, "1") };
++                rten::thread_pool();
++                // SAFETY: as above.  Programs that maki starts don't get it.
++                unsafe { std::env::remove_var(THREADS) };
++            }
++        }
++        rten::thread_pool().run(|| rayon::broadcast(|_| lower_priority()));
++    });
++}
++
++/// glibc keeps freed memory to itself unless asked
++fn trim_heap() {
++    #[cfg(all(target_os = "linux", target_env = "gnu"))]
++    // SAFETY: may be called at any time
++    unsafe {
++        libc::malloc_trim(0);
++    }
++}
++
++fn loudness(window: &[f32]) -> f32 {
++    (window.iter().map(|s| s * s).sum::<f32>() / window.len().max(1) as f32).sqrt()
++}
++
++/// Nothing in it that could be speech
++pub fn silent(samples: &[f32]) -> bool {
++    samples.chunks(WINDOW).all(|w| loudness(w) < QUIET)
++}
++
++/// Pieces of at most 30 s, each cut at the quietest moment of its last 10 s
++fn pieces(mut samples: &[f32]) -> Vec<&[f32]> {
++    let mut out = Vec::new();
++    while samples.len() > PIECE {
++        let from = PIECE * 2 / 3;
++        let quietest = samples[from..PIECE]
++            .as_chunks::<WINDOW>()
++            .0
++            .iter()
++            .enumerate()
++            .min_by(|a, b| loudness(a.1).total_cmp(&loudness(b.1)))
++            .map_or(PIECE, |(i, _)| from + i * WINDOW + WINDOW / 2);
++        out.push(&samples[..quietest]);
++        samples = &samples[quietest..];
++    }
++    out.push(samples);
++    out
++}
++
++fn node(model: &Model, name: &str) -> Result<NodeId, String> {
++    model.node_id(name).map_err(err)
++}
++
++fn err(e: impl std::fmt::Display) -> String {
++    format!("Speech recognition failed: {e}")
++}
++
++fn best(scores: &[f32]) -> usize {
++    (0..scores.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b])).unwrap_or(0)
++}
++
++impl Engine {
++    fn load(dir: &Path) -> Result<Engine, String> {
++        if download::missing(dir, &download::FILES) > 0 {
++            return Err("The speech model is not complete".into());
++        }
++        let pool = Arc::new(ThreadPool::with_num_threads(
++            THREADS.min(std::thread::available_parallelism().map_or(1, Into::into)),
++        ));
++        pool.run(|| rayon::broadcast(|_| lower_priority()));
++        let model = |name: &str| {
++            pool.run(|| Model::load_file(dir.join(name)))
++                .map_err(|e| format!("Loading the speech model: {e}"))
++        };
++        let (mel, encoder, decoder) =
++            (model(download::MEL)?, model(download::ENCODER)?, model(download::DECODER)?);
++        let vocab = std::fs::read_to_string(dir.join(download::VOCAB)).map_err(err)?;
++        let vocab = vocab
++            .lines()
++            .map(|l| l.rsplit_once(' ').map_or(l, |(word, _)| word).to_owned())
++            .collect();
++        Ok(Engine { pool, mel, encoder, decoder, vocab })
++    }
++
++    fn options(&self) -> Option<RunOptions> {
++        Some(RunOptions::default().with_thread_pool(Some(Arc::clone(&self.pool))))
++    }
++
++    /// The words in 16 kHz mono sound, empty for silence.  Stops early when cancelled.
++    pub fn transcribe(&self, samples: &[f32], cancel: &AtomicBool) -> Result<String, String> {
++        let mut texts = Vec::new();
++        for piece in pieces(samples) {
++            if cancel.load(Ordering::Relaxed) {
++                break;
++            }
++            if !silent(piece) {
++                let text = self.piece(piece, cancel)?;
++                if !text.is_empty() {
++                    texts.push(text);
++                }
++            }
++        }
++        Ok(texts.join(" "))
++    }
++
++    fn piece(&self, samples: &[f32], cancel: &AtomicBool) -> Result<String, String> {
++        let wave = Tensor::from_data(&[1, samples.len()], samples.to_vec());
++        let count = NdTensor::from_data([1], vec![i32::try_from(samples.len()).map_err(err)?]);
++        let [features, frames] = self
++            .mel
++            .run_n(
++                vec![
++                    (node(&self.mel, "waveforms")?, wave.view().into()),
++                    (node(&self.mel, "waveforms_lens")?, count.view().into()),
++                ],
++                [node(&self.mel, "features")?, node(&self.mel, "features_lens")?],
++                self.options(),
++            )
++            .map_err(err)?;
++        let [encoded, frames] = self
++            .encoder
++            .run_n(
++                vec![
++                    (node(&self.encoder, "audio_signal")?, ValueOrView::from(features)),
++                    (node(&self.encoder, "length")?, ValueOrView::from(frames)),
++                ],
++                [node(&self.encoder, "outputs")?, node(&self.encoder, "encoded_lengths")?],
++                self.options(),
++            )
++            .map_err(err)?;
++        let encoded: Tensor<f32> = encoded.try_into().map_err(err)?;
++        let frames = match frames {
++            Value::Int32Tensor(t) => t.iter().next().copied().unwrap_or(0).try_into().unwrap_or(0),
++            _ => encoded.size(2),
++        };
++        self.decode(&encoded, frames.min(encoded.size(2)), cancel)
++    }
++
++    fn decode(
++        &self,
++        encoded: &Tensor<f32>,
++        frames: usize,
++        cancel: &AtomicBool,
++    ) -> Result<String, String> {
++        let d = &self.decoder;
++        let inputs =
++            ["encoder_outputs", "targets", "target_length", "input_states_1", "input_states_2"];
++        let inputs = inputs.iter().map(|n| node(d, n)).collect::<Result<Vec<_>, _>>()?;
++        let outputs =
++            [node(d, "outputs")?, node(d, "output_states_1")?, node(d, "output_states_2")?];
++        // The last word of the vocabulary stands for "nothing"
++        let blank = self.vocab.len().saturating_sub(1);
++        let mut states = [Tensor::<f32>::zeros(&STATE), Tensor::<f32>::zeros(&STATE)];
++        let one = NdTensor::<i32, 1>::from_data([1], vec![1i32]);
++        let (mut last, mut at, mut emitted, mut text) = (blank, 0, 0, String::new());
++        while at < frames && !cancel.load(Ordering::Relaxed) {
++            let frame = Tensor::from_data(
++                &[1, FRAME, 1],
++                (0..FRAME).map(|i| encoded[[0, i, at]]).collect::<Vec<_>>(),
++            );
++            let target =
++                NdTensor::<i32, 2>::from_data([1, 1], vec![i32::try_from(last).map_err(err)?]);
++            let values: [ValueOrView; 5] = [
++                frame.view().into(),
++                target.view().into(),
++                one.view().into(),
++                states[0].view().into(),
++                states[1].view().into(),
++            ];
++            let [scores, first, second] = d
++                .run_n(inputs.iter().copied().zip(values).collect(), outputs, self.options())
++                .map_err(err)?;
++            let scores: Tensor<f32> = scores.try_into().map_err(err)?;
++            let scores = scores.to_vec();
++            if scores.len() <= self.vocab.len() {
++                return Err(err("unexpected model"));
++            }
++            // First a score per token, then one per number of frames to move on
++            let token = best(&scores[..self.vocab.len()]);
++            let step = best(&scores[self.vocab.len()..]);
++            if token != blank {
++                states = [first.try_into().map_err(err)?, second.try_into().map_err(err)?];
++                last = token;
++                let word = &self.vocab[token];
++                if !word.starts_with("<|") && word != "<unk>" && word != "<pad>" {
++                    text.push_str(word);
++                }
++                emitted += 1;
++            }
++            if step > 0 {
++                (at, emitted) = (at + step, 0);
++            } else if token == blank || emitted == PER_FRAME {
++                (at, emitted) = (at + 1, 0);
++            }
++        }
++        Ok(text.replace(WORD, " ").trim().to_owned())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn silence_is_noticed() {
++        assert!(silent(&vec![0.0; RATE]));
++        assert!(silent(&vec![0.001; RATE]));
++        let mut samples = vec![0.0; RATE];
++        samples[RATE / 2..].fill(0.1);
++        assert!(!silent(&samples));
++    }
++
++    #[test]
++    fn long_recordings_are_cut_where_it_is_quiet() {
++        let mut samples = vec![0.5; 70 * RATE];
++        samples[25 * RATE..25 * RATE + WINDOW].fill(0.0);
++        let cut = pieces(&samples);
++        assert_eq!(cut[0].len(), 25 * RATE + WINDOW / 2);
++        assert!(cut.iter().all(|p| p.len() <= PIECE));
++        assert_eq!(cut.iter().map(|p| p.len()).sum::<usize>(), samples.len());
++        assert_eq!(pieces(&samples[..RATE]).len(), 1);
++    }
++
++    /// With the real model: MAKI_VOICE_MODEL=<folder> MAKI_VOICE_SAMPLES=<folder of 16 kHz WAV files>
++    /// cargo test --release -p maki-voice -- --ignored --nocapture
++    #[test]
++    #[ignore = "needs the 660 MB model"]
++    fn real_model() {
++        let dir = std::env::var("MAKI_VOICE_MODEL").expect("MAKI_VOICE_MODEL");
++        let samples = std::env::var("MAKI_VOICE_SAMPLES").expect("MAKI_VOICE_SAMPLES");
++        let started = std::time::Instant::now();
++        let engine = get(Path::new(&dir)).unwrap();
++        println!("load {:.2} s", started.elapsed().as_secs_f32());
++        let mut files: Vec<_> =
++            std::fs::read_dir(samples).unwrap().flatten().map(|e| e.path()).collect();
++        files.retain(|p| p.extension().is_some_and(|x| x == "wav"));
++        files.sort();
++        for file in files {
++            let sound = crate::capture::read_wav(&file).unwrap();
++            let started = std::time::Instant::now();
++            let text = engine.transcribe(&sound, &AtomicBool::new(false)).unwrap();
++            let name = file.file_name().unwrap().to_string_lossy().into_owned();
++            println!(
++                "{name}: {:.1} s of sound in {:.2} s: {text:?}",
++                sound.len() as f32 / RATE as f32,
++                started.elapsed().as_secs_f32()
++            );
++        }
++    }
++}
+diff --git a/maki-voice/src/lib.rs b/maki-voice/src/lib.rs
+new file mode 100644
+index 0000000..e9eb927
+--- /dev/null
++++ b/maki-voice/src/lib.rs
+@@ -0,0 +1,208 @@
++//! Dictation: record the default microphone, turn it into text on this computer.
++//!
++//! Nothing exists until the first recording: no thread, no open device, no model.  The device is
++//! closed as soon as the recording ends, the model is freed a while after the last text.
++//! Recordings live in memory only and are never written or logged.
++
++#[cfg(any(windows, target_os = "linux"))]
++mod capture;
++mod download;
++#[cfg(any(windows, target_os = "linux"))]
++mod engine;
++
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
++
++/// Test only: this WAV file is the microphone.  With a file `<name>.wav.txt` beside it, that text
++/// is what was "recognized", and no model is needed.
++const TEST_WAV: &str = "MAKI_VOICE_WAV";
++const BUSY_ERR: &str = "Already recording or downloading";
++#[cfg(not(any(windows, target_os = "linux")))]
++const PLATFORM_ERR: &str = "Dictation is not available on this system yet";
++
++/// One recording or one download, shared with the thread that does it
++#[derive(Default)]
++struct Job {
++    download: bool,
++    stop: AtomicBool,
++    cancel: AtomicBool,
++    /// Loudness of the last moment, 0 to 100
++    level: AtomicU32,
++    millis: AtomicU64,
++    done: AtomicU64,
++    total: AtomicU64,
++    out: Mutex<Option<Result<Outcome, String>>>,
++}
++
++/// What a finished job gives
++#[derive(Debug, Default, PartialEq, Eq)]
++pub struct Outcome {
++    /// Empty when nothing was said
++    pub text: String,
++    /// Something the user should know, such as a microphone that stopped early
++    pub note: Option<String>,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum Status {
++    Idle,
++    Downloading { done: u64, total: u64 },
++    Recording { level: u32, millis: u64 },
++    Writing,
++    Done(Outcome),
++    Downloaded,
++    Failed(String),
++}
++
++static CURRENT: Mutex<Option<Arc<Job>>> = Mutex::new(None);
++
++fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
++    m.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++fn test_wav() -> Option<PathBuf> {
++    std::env::var_os(TEST_WAV).filter(|v| !v.is_empty()).map(PathBuf::from)
++}
++
++fn test_text() -> Option<String> {
++    let mut name = test_wav()?.into_os_string();
++    name.push(".txt");
++    std::fs::read_to_string(name).ok()
++}
++
++/// Bytes of the model that still have to be downloaded into `dir`, 0 when it is ready
++pub fn missing(dir: &Path) -> u64 {
++    if test_text().is_some() || cfg!(not(any(windows, target_os = "linux"))) {
++        return 0;
++    }
++    download::missing(dir, &download::FILES)
++}
++
++/// A recording or its writing is going on
++pub fn active() -> bool {
++    lock(&CURRENT).as_ref().is_some_and(|j| !j.download && !j.cancel.load(Ordering::Relaxed))
++}
++
++fn begin(download: bool) -> Result<Arc<Job>, String> {
++    let mut current = lock(&CURRENT);
++    // A finished job that nobody asked about is over
++    if current.as_ref().is_some_and(|j| lock(&j.out).is_none()) {
++        return Err(BUSY_ERR.into());
++    }
++    let job = Arc::new(Job { download, ..Job::default() });
++    *current = Some(Arc::clone(&job));
++    Ok(job)
++}
++
++fn spawn(
++    job: Arc<Job>,
++    run: impl FnOnce(&Job) -> Result<Outcome, String> + Send + 'static,
++) -> Result<(), String> {
++    let spawned = std::thread::Builder::new().name("voice".into()).spawn(move || {
++        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&job)));
++        *lock(&job.out) = Some(out.unwrap_or_else(|_| Err("Dictation failed".into())));
++    });
++    spawned.map(drop).map_err(|e| {
++        *lock(&CURRENT) = None;
++        e.to_string()
++    })
++}
++
++/// Fetch the model into `dir`.  Only ever called after the user said yes.
++pub fn download(dir: PathBuf) -> Result<(), String> {
++    let job = begin(true)?;
++    spawn(job, move |job| {
++        download::fetch(&dir, download::URL, &download::FILES, &job.cancel, &job.done, &job.total)?;
++        Ok(Outcome::default())
++    })
++}
++
++/// Start recording; the model loads at the same time.
++pub fn start(dir: PathBuf) -> Result<(), String> {
++    record(dir)
++}
++
++#[cfg(any(windows, target_os = "linux"))]
++fn record(dir: PathBuf) -> Result<(), String> {
++    let job = begin(false)?;
++    spawn(job, move |job| {
++        let test = test_text();
++        engine::claim();
++        let loader = test.is_none().then(|| std::thread::spawn(move || engine::get(&dir)));
++        let out = dictate(job, loader, test);
++        engine::release_later();
++        out
++    })
++}
++
++#[cfg(any(windows, target_os = "linux"))]
++fn dictate(
++    job: &Job,
++    loader: Option<std::thread::JoinHandle<Result<Arc<engine::Engine>, String>>>,
++    test: Option<String>,
++) -> Result<Outcome, String> {
++    let (samples, note) =
++        capture::record(test_wav().as_deref(), &job.stop, &job.cancel, &job.level, &job.millis)?;
++    job.stop.store(true, Ordering::Relaxed);
++    let engine = match loader {
++        Some(l) if !job.cancel.load(Ordering::Relaxed) => {
++            Some(l.join().map_err(|_| "Loading the speech model failed")??)
++        }
++        _ => None,
++    };
++    if job.cancel.load(Ordering::Relaxed) {
++        return Ok(Outcome::default());
++    }
++    let text = match engine {
++        Some(e) => e.transcribe(&samples, &job.cancel)?,
++        None if engine::silent(&samples) => String::new(),
++        None => test.unwrap_or_default().trim().to_owned(),
++    };
++    Ok(Outcome { text, note })
++}
++
++#[cfg(not(any(windows, target_os = "linux")))]
++fn record(_dir: PathBuf) -> Result<(), String> {
++    Err(PLATFORM_ERR.into())
++}
++
++/// The recording is over, write it down.
++pub fn stop() {
++    if let Some(job) = lock(&CURRENT).as_ref() {
++        job.stop.store(true, Ordering::Relaxed);
++    }
++}
++
++/// Throw the recording away, or stop the download (what is there stays for the next time).
++pub fn cancel() {
++    if let Some(job) = lock(&CURRENT).take() {
++        job.cancel.store(true, Ordering::Relaxed);
++    }
++}
++
++/// Where things stand.  A result is given once.
++pub fn poll() -> Status {
++    let mut current = lock(&CURRENT);
++    let Some(job) = current.as_ref() else {
++        return Status::Idle;
++    };
++    let out = lock(&job.out).take();
++    if let Some(out) = out {
++        let download = job.download;
++        *current = None;
++        return match out {
++            Err(e) => Status::Failed(e),
++            Ok(_) if download => Status::Downloaded,
++            Ok(o) => Status::Done(o),
++        };
++    }
++    let get = |v: &AtomicU64| v.load(Ordering::Relaxed);
++    if job.download {
++        Status::Downloading { done: get(&job.done), total: get(&job.total) }
++    } else if job.stop.load(Ordering::Relaxed) {
++        Status::Writing
++    } else {
++        Status::Recording { level: job.level.load(Ordering::Relaxed), millis: get(&job.millis) }
++    }
++}
+diff --git a/maki-voice/src/wavein.rs b/maki-voice/src/wavein.rs
+new file mode 100644
+index 0000000..310194a
+--- /dev/null
++++ b/maki-voice/src/wavein.rs
+@@ -0,0 +1,139 @@
++//! waveIn: Windows converts whatever the default microphone delivers to 16 kHz mono.
++
++use std::time::Duration;
++
++use windows_sys::Win32::Media::Audio::{
++    CALLBACK_NULL, HWAVEIN, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR, WHDR_DONE,
++    waveInAddBuffer, waveInClose, waveInGetNumDevs, waveInOpen, waveInPrepareHeader, waveInReset,
++    waveInStart, waveInUnprepareHeader,
++};
++use windows_sys::Win32::System::Registry::{
++    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
++};
++
++use crate::engine::RATE;
++
++const BUFFERS: usize = 16;
++const SIZE: usize = RATE / 20;
++const NONE: &str = "No microphone found";
++const BLOCKED: &str =
++    "Windows blocks the microphone: Settings > Privacy & security > Microphone, allow desktop apps";
++
++pub struct Device {
++    handle: HWAVEIN,
++    // Boxed: Windows keeps pointers to both until the device is closed
++    headers: Box<[WAVEHDR]>,
++    data: Vec<Box<[i16]>>,
++    next: usize,
++}
++
++/// The privacy switches "Microphone access" and "Let desktop apps access your microphone"
++fn blocked() -> bool {
++    let store = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
++    let denied = |root, key: &str| {
++        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
++        let (key, name) = (wide(key), wide("Value"));
++        let mut value = [0u16; 16];
++        let mut size = size_of_val(&value) as u32;
++        // SAFETY: the strings end in 0, and size is that of the buffer
++        let status = unsafe {
++            RegGetValueW(
++                root,
++                key.as_ptr(),
++                name.as_ptr(),
++                RRF_RT_REG_SZ,
++                std::ptr::null_mut(),
++                value.as_mut_ptr().cast(),
++                &raw mut size,
++            )
++        };
++        status == 0 && value.starts_with(&wide("Deny"))
++    };
++    denied(HKEY_LOCAL_MACHINE, store)
++        || denied(HKEY_CURRENT_USER, store)
++        || denied(HKEY_CURRENT_USER, &format!(r"{store}\NonPackaged"))
++}
++
++fn check(code: u32) -> Result<(), String> {
++    match code {
++        0 => Ok(()),
++        _ => Err(format!("The microphone could not be used (waveIn error {code})")),
++    }
++}
++
++impl Device {
++    pub fn open() -> Result<Self, String> {
++        // SAFETY: no arguments
++        if unsafe { waveInGetNumDevs() } == 0 {
++            return Err(NONE.into());
++        }
++        if blocked() {
++            return Err(BLOCKED.into());
++        }
++        let format = WAVEFORMATEX {
++            wFormatTag: WAVE_FORMAT_PCM as u16,
++            nChannels: 1,
++            nSamplesPerSec: RATE as u32,
++            nAvgBytesPerSec: RATE as u32 * 2,
++            nBlockAlign: 2,
++            wBitsPerSample: 16,
++            cbSize: 0,
++        };
++        let mut handle: HWAVEIN = std::ptr::null_mut();
++        // SAFETY: handle and format live through the call; no callback
++        check(unsafe {
++            waveInOpen(&raw mut handle, WAVE_MAPPER, &raw const format, 0, 0, CALLBACK_NULL)
++        })?;
++        let mut device = Device {
++            handle,
++            // SAFETY: a WAVEHDR of zeros is its empty state
++            headers: (0..BUFFERS).map(|_| unsafe { std::mem::zeroed() }).collect(),
++            data: (0..BUFFERS).map(|_| vec![0; SIZE].into_boxed_slice()).collect(),
++            next: 0,
++        };
++        for i in 0..BUFFERS {
++            let header = &mut device.headers[i];
++            header.lpData = device.data[i].as_mut_ptr().cast();
++            header.dwBufferLength = (SIZE * 2) as u32;
++            // SAFETY: header and data stay where they are until drop unprepares them
++            check(unsafe { waveInPrepareHeader(handle, header, size_of::<WAVEHDR>() as u32) })?;
++            // SAFETY: as above
++            check(unsafe { waveInAddBuffer(handle, header, size_of::<WAVEHDR>() as u32) })?;
++        }
++        // SAFETY: an open device
++        check(unsafe { waveInStart(handle) })?;
++        Ok(device)
++    }
++}
++
++impl super::Source for Device {
++    fn take(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
++        std::thread::sleep(Duration::from_millis(20));
++        loop {
++            let header = &raw mut self.headers[self.next];
++            // SAFETY: the driver sets this flag from its own thread, so it is read anew each time
++            if unsafe { (&raw const (*header).dwFlags).read_volatile() } & WHDR_DONE == 0 {
++                return Ok(());
++            }
++            // SAFETY: a done buffer is ours again until it is added back
++            let got = unsafe { (*header).dwBytesRecorded } as usize / 2;
++            out.extend(self.data[self.next].iter().take(got).map(|&s| super::sample(s)));
++            // SAFETY: a prepared header of this device
++            check(unsafe { waveInAddBuffer(self.handle, header, size_of::<WAVEHDR>() as u32) })?;
++            self.next = (self.next + 1) % BUFFERS;
++        }
++    }
++}
++
++impl Drop for Device {
++    fn drop(&mut self) {
++        // SAFETY: reset hands all buffers back, then they can be unprepared and the device closed
++        unsafe {
++            waveInReset(self.handle);
++            for header in &mut self.headers {
++                waveInUnprepareHeader(self.handle, header, size_of::<WAVEHDR>() as u32);
++            }
++            waveInClose(self.handle);
++        }
++    }
++}

@@ -68,6 +68,7 @@ local MENU = {
     { "Look at files of this chat", "Alt+V", "/view" },
     { "Browse this folder", "/view .", "/view ." },
     { "Insert a file into the message", "Ctrl+S", action("file_picker") },
+    { "Dictate: press, speak, press again", "Alt+M", "/voice" },
     { "Live output: fold or unfold", "Alt+L", "/logs" },
     { "Live output: read all of it", "Alt+R", "/logs read" },
     { "Live output: show a log file …", "/logs", "/logs " },

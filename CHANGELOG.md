@@ -1,5 +1,13 @@
 # What's new
 
+## Unreleased
+
+- **Dictation**: `Alt+M` or `/voice`, speak German or English, press again, and the words are in the input, not sent.
+  `Enter` while recording finishes and sends, `Esc` throws it away. Windows and Linux
+- It all runs on your computer, inside maki (`patches/maki-voice.patch`): NVIDIA's Parakeet TDT 0.6b v3 with the Rust
+  engine rten. The first time it asks before it downloads the model (660 MB). Nothing runs and no model is in memory
+  while you don't dictate
+
 ## 2.3.2
 
 - `nominal remote`: every running nominal can be watched and steered from the leaf app on the phone, over your own SSH,

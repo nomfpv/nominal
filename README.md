@@ -106,6 +106,9 @@ can be clicked too.
 | <kbd>Alt</kbd>+<kbd>B</kbd> | right side: calm, everything, hidden | `/speed` | your models by measured speed |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | running command to the background | `/effects` | light and movement, on or off |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | earlier chats | `/resume-claude` | go on with a chat of Claude Code |
+| <kbd>Alt</kbd>+<kbd>M</kbd> | dictate, German or English: press, speak, press again | `/voice off` | throw the recording away |
+
+Dictation runs on your computer (Windows and Linux). The first time it asks before it downloads its speech model (660 MB).
 
 On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <kbd>⌥</kbd>+<kbd>D</kbd>. [All keys](INSTALL.md#inside-nominal)
 

@@ -224,9 +224,18 @@ maki.api.create_autocmd("SessionStatusChanged", {
   end,
 })
 
+-- What Enter does, for text that a plugin put there
+local function submit()
+  local st = maki.ui.input()
+  if st and not steer(st) and maki.ui.input_submit({ version = st.version, session_id = st.session_id }) then
+    sent(st, 1500)
+  end
+end
+
 maki.keymap.set("i", "<CR>", function(ev)
   local st = ev.input
-  if steer(st) then
+  -- While recording, Enter finishes it and then sends
+  if require("nominal.voice").enter(submit) or steer(st) then
     return
   end
   ev.fallback()

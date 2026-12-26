@@ -12,6 +12,7 @@ import re
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -4227,6 +4228,128 @@ def menu(check, part):
         for maki in check.makis:
             maki.term.kill()
         box.remove()
+
+
+
+# ---- dictation: a WAV file is the microphone, and the text beside it is what was "recognized" (no model)
+
+SPOKEN = "schau dir bitte den Test an"
+RECORDING = r"● 0:\d\d"
+
+
+def wav(amplitude):
+    data = struct.pack("<h", amplitude) * 32000
+    head = b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+    return b"RIFF" + struct.pack("<I", 36 + len(data)) + head + b"data" + struct.pack("<I", len(data)) + data
+
+
+def dictating(check, amplitude=6000, script=None):
+    m = check.maki(script, files={"work/say.wav": wav(amplitude), "work/say.wav.txt": SPOKEN},
+                   env={"MAKI_VOICE_WAV": "say.wav"})
+    m.ready()
+
+    def record():
+        m.key(alt("m"), 0.3)
+        return m.wait(lambda: re.search(RECORDING, m.screen()), 8)
+
+    def over():
+        return m.wait(lambda: not re.search(RECORDING, m.screen()) and "writing" not in m.screen(), 8)
+
+    return m, record, over
+
+
+@test
+def voice_key(check):
+    if MAC:
+        return check(True, "no dictation on macOS yet")
+    m, record, over = dictating(check)
+    m.type("bitte:")
+    check(record(), "Alt+M records, with a sign in the bar", m.screen())
+    m.key(alt("m"), 0.3)
+    check(over() and m.wait("bitte: " + SPOKEN), "Alt+M again puts the words at the cursor", m.screen())
+    time.sleep(0.5)
+    check(not m.main_chats(), "and they are not sent")
+    m.clear_input()
+    m.send("/voice")
+    check(m.wait(lambda: re.search(RECORDING, m.screen()), 8), "/voice records too", m.screen())
+    m.send("/voice")
+    check(over() and m.wait(SPOKEN), "/voice again writes it", m.screen())
+    m.clear_input()
+    check(record(), "once more", m.screen())
+    m.send("/voice off")
+    check(over() and m.wait("Recording thrown away") and m.input_line() != SPOKEN, "/voice off throws it away", m.screen())
+    m.key(F1, 0.3)
+    m.type("Dictate")
+    check(m.wait(lambda: re.search(r"Dictate: press.*(Alt\+M|⌥M)", m.screen()), 5), "it is in the menu with its key", m.screen())
+    m.key(ESC, 0.3)
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def voice_esc(check):
+    if MAC:
+        return check(True, "no dictation on macOS yet")
+    m, record, over = dictating(check, script=answering({"slow": stream(8.0)}))
+    m.send("slow one")
+    check(m.wait("partial1 "), "an answer is running", m.screen())
+    m.type("draft")
+    check(record(), "records while it answers", m.screen())
+    m.key(ESC, 0.5)
+    check(over() and m.wait("Recording thrown away"), "Esc throws the recording away", m.screen())
+    check(m.input_line() == "draft" and SPOKEN not in m.screen(), "nothing is put in", m.screen())
+    m.key(ESC, 0.3)
+    check(m.wait("partial30 ", 12), "and does nothing else: one more Esc doesn't stop the answer either", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def voice_enter(check):
+    if MAC:
+        return check(True, "no dictation on macOS yet")
+    m, record, over = dictating(check)
+    m.type("bitte:")
+    check(record(), "records", m.screen())
+    time.sleep(0.3)
+    m.key(ENTER, 0.3)
+    check(over() and m.wait_chats(1), "Enter finishes and sends", m.screen())
+    time.sleep(1.0)
+    check(len(m.main_chats()) == 1, "once", len(m.main_chats()))
+    check(last_user(m.main_chats()[0]["body"]).endswith("bitte: " + SPOKEN), "with what was typed and said",
+          m.main_chats() and last_user(m.main_chats()[0]["body"]))
+    check(m.input_line() == "", "the input is empty again", m.input_line())
+    m.send("typed by hand")
+    check(m.wait_chats(2), "Enter sends as before", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def voice_silence(check):
+    if MAC:
+        return check(True, "no dictation on macOS yet")
+    m, record, over = dictating(check, amplitude=0)
+    check(record(), "records", m.screen())
+    time.sleep(0.3)
+    m.key(ENTER, 0.3)
+    check(over() and m.wait("Nothing heard"), "silence is said to be nothing", m.screen())
+    time.sleep(0.5)
+    check(SPOKEN not in m.screen() and not m.main_chats(), "no words, nothing sent", m.screen())
+
+
+@test
+def voice_first_use(check):
+    if MAC:
+        return check(True, "no dictation on macOS yet")
+    m = check.maki()
+    m.ready()
+    folder = m.box.home / ".nominal" / "voice"
+    m.key(alt("m"), 0.3)
+    check(m.wait("needs a speech model") and m.wait("Download 660 MB from huggingface.co"), "says size and source and asks", m.screen())
+    m.key(ENTER, 0.5)
+    check(m.gone("needs a speech model") and not folder.exists(), "Enter alone downloads nothing", m.screen())
+    ssh = check.maki(env={"SSH_CONNECTION": "1.2.3.4 5 6.7.8.9 22"})
+    ssh.ready()
+    ssh.send("/voice")
+    check(ssh.wait("No dictation over SSH") and "speech model" not in ssh.screen(), "not over SSH", ssh.screen())
 
 
 if __name__ == "__main__":

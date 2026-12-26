@@ -8,6 +8,17 @@ nominal uses its own build: the official source with the changes in [`patches/`]
 texts is "miku". The Mistral code in
 `maki/lua/nominal/providers.lua` takes its handling of reasoning from maki's own Mistral plugin.
 
+## Dictation
+
+Built into nominal's maki ([`patches/maki-voice.patch`](patches)).
+
+- **[rten](https://github.com/robertknight/rten)** (MIT or Apache-2.0, Copyright (c) Robert Knight) runs the model, with
+  [rayon](https://github.com/rayon-rs/rayon) and [RustFFT](https://github.com/ejmahler/RustFFT) (both MIT or Apache-2.0).
+- **The speech model** is not part of nominal. It is downloaded the first time you dictate, after asking:
+  [Parakeet TDT 0.6b v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, in the
+  [int8 ONNX form](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) by istupakov, both under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Looks
 
 - **Font:** [JetBrainsMono Nerd Font](https://github.com/ryanoasis/nerd-fonts) (SIL Open Font License).

@@ -1,7 +1,9 @@
 # What's new
 
-## Next
+## 2.2.4
 
+- `/resume-claude` loads every chat of Claude Code: also those over 64 MB, through the notes Claude Code writes between
+  the messages, and with the results of tools that ran at the same time
 - The packages have the same name in every release: `nominal-linux-x86_64.rpm`, `.deb` and `.pkg.tar.zst`, so the
   install commands in the README work with a link
 

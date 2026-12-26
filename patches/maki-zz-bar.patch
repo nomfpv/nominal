@@ -1,0 +1,952 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mod.rs maki/maki-ui/src/app/mod.rs
+--- maki-src/maki-ui/src/app/mod.rs	2026-12-26 15:15:58.528153600 +0100
++++ maki/maki-ui/src/app/mod.rs	2026-12-26 15:26:59.000000000 +0100
+@@ -605,6 +605,8 @@
+     pub(super) repaint_all: bool,
+     /// nominal: where the mouse is, for what lights up under it.
+     pub(super) mouse_at: Option<Position>,
++    /// nominal: the row of the bar, when /bar put it together
++    pub(super) bar_row: Option<u16>,
+     /// nominal: Ctrl was held on the last click.
+     pub(super) click_ctrl: bool,
+     /// nominal: the pointer is a hand, over what a click does something with.
+@@ -771,6 +773,7 @@
+             covered: false,
+             repaint_all: false,
+             mouse_at: None,
++            bar_row: None,
+             click_ctrl: false,
+             pointer: false,
+             clipboard: ClipboardState::new(),
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mouse.rs maki/maki-ui/src/app/mouse.rs
+--- maki-src/maki-ui/src/app/mouse.rs	2026-12-26 15:15:58.500572800 +0100
++++ maki/maki-ui/src/app/mouse.rs	2026-12-26 15:50:11.834645400 +0100
+@@ -1,6 +1,7 @@
+ use std::time::{Duration, Instant};
+ 
+ use crate::clipboard::{self, CopyResult};
++use crate::components::command::ParsedCommand;
+ use crate::components::messages::ClickOutcome;
+ use crate::components::scrollbar::Thumbs;
+ use crate::selection::{
+@@ -93,11 +94,15 @@
+                     } else {
+                         let zone = sel.zone;
+                         self.selection_state = None;
+-                        if zone == SelectionZone::Messages {
++                        if self.bar_row == Some(event.row) && !self.has_modal_overlay() {
++                            self.open_bar_picker();
++                        } else if zone == SelectionZone::Messages {
+                             self.click_messages(event.row, event.column);
+                         } else if zone == SelectionZone::Overlay {
+-                            self.float_mgr
+-                                .click_with(Position::new(event.column, event.row), self.click_ctrl);
++                            self.float_mgr.click_with(
++                                Position::new(event.column, event.row),
++                                self.click_ctrl,
++                            );
+                         }
+                     }
+                 }
+@@ -106,6 +111,20 @@
+         }
+     }
+ 
++    /// nominal: /bar, if the plugin has it
++    fn open_bar_picker(&mut self) {
++        if self.command_palette.find_lua_command("/bar").is_some() {
++            self.execute_command(
++                ParsedCommand {
++                    name: "/bar".into(),
++                    args: String::new(),
++                    bang: false,
++                },
++                0,
++            );
++        }
++    }
++
+     /// A moved row whose task tab was deleted, or never restored, has no task
+     /// to open, so it takes the click any row would.
+     fn click_messages(&mut self, row: u16, col: u16) {
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/view.rs maki/maki-ui/src/app/view.rs
+--- maki-src/maki-ui/src/app/view.rs	2026-12-26 15:15:58.501575500 +0100
++++ maki/maki-ui/src/app/view.rs	2026-12-26 15:50:11.916214100 +0100
+@@ -1,6 +1,7 @@
+ use crate::components::Overlay;
+ use crate::components::input::BORDER_ROWS;
+ use crate::components::messages::{mark_col, right_margin};
++use crate::components::nominal_bar;
+ use crate::components::queue_panel;
+ use crate::components::scrollbar::Thumbs;
+ use crate::components::split_layout::{MIN_CHAT_ROWS, SplitLayout, carve};
+@@ -8,11 +9,11 @@
+ use crate::components::usage_modal::UsageModalContext;
+ use crate::selection::{self, SelectableZone, SelectionZone, ZoneRegistry};
+ use crate::theme;
+-use ratatui::style::Modifier;
+ use maki_lua::{CursorStyle, Split};
+ use maki_providers::RequestOptions;
+ use ratatui::Frame;
+ use ratatui::layout::{Constraint, Layout, Position, Rect};
++use ratatui::style::Modifier;
+ use ratatui::text::{Line, Span};
+ use ratatui::widgets::{Block, Borders, Widget};
+ 
+@@ -112,6 +113,14 @@
+         let layout = self.compute_layout(frame.area());
+         let render_chat = self.active_chat;
+         let owner = self.keyboard_owner();
++        // nominal: a click on the bar opens what puts it together
++        let bar = self.hints.get().is_some_and(|snap| {
++            nominal_bar::note(
++                snap.visible_segments(self.state.session.id)
++                    .map(|s| s.text.as_str()),
++            )
++        });
++        self.bar_row = bar.then_some(layout.status_area.y);
+ 
+         let ((overlay_rect, caret, prompt_caret, picker_caret), thumbs) = Thumbs::record(|| {
+             self.render_background(frame);
+@@ -231,8 +240,10 @@
+ 
+         // nominal: the panels first, then the queue right above the input, so
+         // what waits to be sent stands below what goes on
+-        let mut constraints: Vec<Constraint> =
+-            panel_reqs.iter().map(|&(_, h)| Constraint::Length(h)).collect();
++        let mut constraints: Vec<Constraint> = panel_reqs
++            .iter()
++            .map(|&(_, h)| Constraint::Length(h))
++            .collect();
+         // The last row of a panel is the line above the input, unless the
+         // queue stands between them
+         let overlap = !panel_reqs.is_empty();
+@@ -421,7 +432,11 @@
+                 }
+             }
+             if layout.queue_area.height > 0 {
+-                let row = Rect { x: layout.bottom_area.x, width: layout.bottom_area.width, ..layout.queue_area };
++                let row = Rect {
++                    x: layout.bottom_area.x,
++                    width: layout.bottom_area.width,
++                    ..layout.queue_area
++                };
+                 frame.render_widget(ratatui::widgets::Clear, row);
+             }
+             queue_panel::view(frame, layout.queue_area, &queue_entries, focus);
+@@ -611,6 +626,7 @@
+                     .map(|segment| (segment.text.clone(), segment.style.clone()))
+                     .collect()
+             }),
++            main_chat: render_chat == 0,
+         };
+         self.status_bar.view(frame, status_area, &ctx);
+     }
+@@ -710,7 +726,8 @@
+         if title.is_empty() || title == "New session" {
+             return hint;
+         }
+-        let room = usize::from(width).saturating_sub(4 + hint.as_ref().map_or(0, |h| h.width() + 3));
++        let room =
++            usize::from(width).saturating_sub(4 + hint.as_ref().map_or(0, |h| h.width() + 3));
+         if room < 8 {
+             return hint;
+         }
+@@ -728,9 +745,11 @@
+         };
+         let mut line = hint.unwrap_or_default();
+         if !line.spans.is_empty() {
+-            line.spans.push(Span::styled(" · ", theme::current().tool_dim));
++            line.spans
++                .push(Span::styled(" · ", theme::current().tool_dim));
+         }
+-        line.spans.push(Span::styled(format!(" {name} "), theme::current().tool_dim));
++        line.spans
++            .push(Span::styled(format!(" {name} "), theme::current().tool_dim));
+         line.spans.push(Span::styled("─", self.separator_style()));
+         Some(line)
+     }
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input.rs maki/maki-ui/src/components/input.rs
+--- maki-src/maki-ui/src/components/input.rs	2026-12-26 15:15:58.564268600 +0100
++++ maki/maki-ui/src/components/input.rs	2026-12-26 15:26:59.000000000 +0100
+@@ -681,6 +681,7 @@
+         // input, like the name of the chat above it
+         if let Ok(version) = std::env::var("NOMINAL_VERSION")
+             && !version.is_empty()
++            && crate::components::nominal_bar::VERSION_LINE.load(std::sync::atomic::Ordering::Relaxed)
+             && usize::from(area.width) > version.len() + 40
+         {
+             block = block.title_bottom(
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/mod.rs maki/maki-ui/src/components/mod.rs
+--- maki-src/maki-ui/src/components/mod.rs	2026-12-26 15:15:58.473486100 +0100
++++ maki/maki-ui/src/components/mod.rs	2026-12-26 15:26:48.000000000 +0100
+@@ -23,6 +23,7 @@
+ pub(crate) mod rewind_picker;
+ pub(crate) mod scrollbar;
+ pub(crate) mod search_modal;
++pub(crate) mod nominal_bar;
+ pub(crate) mod split_layout;
+ pub mod status_bar;
+ pub(crate) mod streaming_content;
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/nominal_bar.rs maki/maki-ui/src/components/nominal_bar.rs
+--- maki-src/maki-ui/src/components/nominal_bar.rs	1970-01-01 01:00:00.000000000 +0100
++++ maki/maki-ui/src/components/nominal_bar.rs	2026-12-26 16:29:22.073665300 +0100
+@@ -0,0 +1,482 @@
++//! nominal: the bottom bar the user puts together with /bar. The plugin says what stands on it, in which
++//! order and in which forms (nominal/bar.lua); this fits it into the line and draws it.
++//!
++//! One status segment carries all of it: records split by \x1e, the first one the settings, then one per
++//! item with its fields split by \x1f: what maki fills in (or nothing), rank, how much of it shows
++//! (0..100, while it comes or goes), where the light runs (0..100, or -1), its group, its kind, how
++//! far it has slid past a neighbour (`1:40` or `-1:40`, else nothing), and then its forms, longest
++//! first. Items of one kind always take the same form. A form is spans split by \x1d, each
++//! `style \x1c text`.
++
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use ratatui::style::{Color, Style};
++use ratatui::text::Span;
++use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
++
++use crate::theme;
++
++const MARK: &str = "\u{1}bar\u{1e}";
++/// Items of this rank only get shorter, they never go
++pub(super) const KEEP: u8 = 99;
++/// Cells the light is wide on each side
++const GLOW: f32 = 4.0;
++
++/// Whether nominal's version stands in the line below the input
++pub(crate) static VERSION_LINE: AtomicBool = AtomicBool::new(true);
++
++pub(super) type Form = Vec<Span<'static>>;
++
++pub(super) struct Item {
++    pub builtin: String,
++    pub rank: u8,
++    pub show: f32,
++    pub light: Option<f32>,
++    pub group: String,
++    pub kind: String,
++    /// The side of the neighbour it swaps with (1: behind it, -1: before it) and how far it is (0..1)
++    pub slide: Option<(i8, f32)>,
++    pub forms: Vec<Form>,
++}
++
++impl Item {
++    pub fn keep(spans: Form) -> Self {
++        Self {
++            builtin: String::new(),
++            rank: KEEP,
++            show: 1.0,
++            light: None,
++            group: String::new(),
++            kind: String::new(),
++            slide: None,
++            forms: vec![spans],
++        }
++    }
++
++    fn width(&self, form: usize) -> usize {
++        let full: usize = self.forms[form].iter().map(Span::width).sum();
++        (full as f32 * self.show).ceil() as usize
++    }
++}
++
++pub(super) struct Bar {
++    pub sep: &'static str,
++    pub items: Vec<Item>,
++}
++
++pub(crate) fn is_layout(text: &str) -> bool {
++    text.starts_with(MARK)
++}
++
++/// The version line is drawn before the bar, so the view tells this first. Returns whether the
++/// plugin's bar is there.
++pub(crate) fn note<'a>(mut segments: impl Iterator<Item = &'a str>) -> bool {
++    let head = segments
++        .find_map(|t| t.strip_prefix(MARK))
++        .and_then(|t| t.split('\u{1e}').next());
++    let off = head.is_some_and(|h| h.split(' ').any(|w| w == "version=0"));
++    VERSION_LINE.store(!off, Ordering::Relaxed);
++    head.is_some()
++}
++
++/// A theme style by name, or a colour the plugin mixed from the theme's own.
++fn style(name: &str) -> Style {
++    let hex = name.strip_prefix('#').filter(|h| h.len() == 6);
++    match hex.and_then(|h| u32::from_str_radix(h, 16).ok()) {
++        Some(v) => Style::new().fg(Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)),
++        None => theme::style_by_name(name),
++    }
++}
++
++pub(super) fn parse(text: &str) -> Option<Bar> {
++    let mut records = text.strip_prefix(MARK)?.split('\u{1e}');
++    let head = records.next()?;
++    let sep = match head.split(' ').find_map(|w| w.strip_prefix("sep=")) {
++        Some("dot") => "  \u{b7}  ",
++        Some("space") => "    ",
++        _ => "  \u{2502}  ",
++    };
++    let items = records
++        .filter_map(|record| {
++            let mut f = record.split('\u{1f}');
++            let builtin = f.next()?.to_owned();
++            let rank = f.next()?.parse().ok()?;
++            let show = f.next()?.parse::<f32>().ok()?.clamp(0.0, 100.0) / 100.0;
++            let light = f.next()?.parse::<f32>().ok().filter(|l| *l >= 0.0);
++            let group = f.next()?.to_owned();
++            let kind = f.next()?.to_owned();
++            let slide = f.next()?.split_once(':').and_then(|(side, at)| {
++                let at = at.parse::<f32>().ok()?.clamp(0.0, 100.0) / 100.0;
++                Some((side.parse::<i8>().ok()?, at))
++            });
++            let forms = f
++                .map(|form| {
++                    form.split('\u{1d}')
++                        .filter_map(|span| span.split_once('\u{1c}'))
++                        .map(|(s, words)| Span::styled(words.to_owned(), style(s)))
++                        .collect()
++                })
++                .collect();
++            Some(Item {
++                builtin,
++                rank,
++                show,
++                light: light.map(|l| l / 100.0),
++                group,
++                kind,
++                slide,
++                forms,
++            })
++        })
++        .collect();
++    Some(Bar { sep, items })
++}
++
++/// The items that take room: index, form and the cells before it. A gap grows with the item it belongs
++/// to, so one that comes or goes never pulls its neighbours together.
++fn placed(items: &[Item], forms: &[Option<usize>], sep: &str) -> Vec<(usize, usize, usize)> {
++    let mut out: Vec<(usize, usize, usize)> = Vec::new();
++    let mut most = 0.0_f32;
++    for (i, form) in forms.iter().enumerate() {
++        let Some(form) = *form else { continue };
++        if items[i].width(form) == 0 {
++            continue;
++        }
++        let gap = out.last().map_or(0, |&(b, _, _)| {
++            let full = if glued(&items[b], &items[i]) {
++                2
++            } else {
++                sep.width()
++            };
++            (full as f32 * items[i].show.min(most)).ceil() as usize
++        });
++        most = most.max(items[i].show);
++        out.push((i, form, gap));
++    }
++    out
++}
++
++fn glued(before: &Item, item: &Item) -> bool {
++    !item.group.is_empty() && item.group == before.group
++}
++
++fn total(items: &[Item], forms: &[Option<usize>], sep: &str) -> usize {
++    placed(items, forms, sep)
++        .iter()
++        .map(|&(i, form, gap)| items[i].width(form) + gap)
++        .sum()
++}
++
++/// Those that change their form together with `i`: its kind, or it alone.
++fn unit(items: &[Item], i: usize) -> Vec<usize> {
++    let kind = &items[i].kind;
++    (0..items.len())
++        .filter(|&j| j == i || !kind.is_empty() && items[j].kind == *kind)
++        .collect()
++}
++
++/// Which form each item takes in `room` cells, `None` for one that had to go. First all long forms
++/// get shorter, one step at a time and the least important first, then the least important go. Items
++/// of one kind step together, as important as the most important of them.
++pub(super) fn fit(items: &[Item], room: usize, sep: &str) -> Vec<Option<usize>> {
++    let mut forms: Vec<Option<usize>> = items
++        .iter()
++        .map(|i| (!i.forms.is_empty()).then_some(0))
++        .collect();
++    let units: Vec<Vec<usize>> = (0..items.len()).map(|i| unit(items, i)).collect();
++    let rank = |i: usize| units[i].iter().map(|&j| items[j].rank).max().unwrap_or(0);
++    let step = |forms: &mut Vec<Option<usize>>, i: usize, to: usize| {
++        for &j in &units[i] {
++            if forms[j].is_some() {
++                forms[j] = Some(to.min(items[j].forms.len() - 1));
++            }
++        }
++    };
++    // How far each unit has stepped, also where a member has no further form
++    let mut level = vec![0; items.len()];
++    while total(items, &forms, sep) > room {
++        let shorten = (0..items.len())
++            .filter(|&i| forms[i].is_some())
++            .filter(|&i| {
++                units[i]
++                    .iter()
++                    .any(|&j| level[i] + 1 < items[j].forms.len())
++            })
++            .min_by_key(|&i| (level[i], rank(i), usize::MAX - i));
++        if let Some(i) = shorten {
++            let to = level[i] + 1;
++            for &j in &units[i] {
++                level[j] = to;
++            }
++            step(&mut forms, i, to);
++            continue;
++        }
++        let drop = (0..items.len())
++            .filter(|&i| forms[i].is_some() && items[i].rank < KEEP)
++            .min_by_key(|&i| (items[i].rank, usize::MAX - i));
++        let Some(i) = drop else { break };
++        forms[i] = None;
++    }
++    // What went may have left room for longer forms again, the most important first
++    let mut order: Vec<usize> = (0..items.len()).collect();
++    order.sort_by_key(|&i| (u8::MAX - rank(i), i));
++    for i in order {
++        while forms[i].is_some() && level[i] > 0 {
++            let before = forms.clone();
++            let to = level[i] - 1;
++            step(&mut forms, i, to);
++            if total(items, &forms, sep) > room {
++                forms = before;
++                break;
++            }
++            for &j in &units[i] {
++                level[j] = to;
++            }
++        }
++    }
++    forms
++}
++
++fn toward(style: Style, to: Option<Color>, t: f32) -> Style {
++    match (style.fg, to) {
++        (Some(Color::Rgb(a, b, c)), Some(Color::Rgb(x, y, z))) => {
++            let mix =
++                |from: u8, to: u8| (f32::from(from) + (f32::from(to) - f32::from(from)) * t) as u8;
++            style.fg(Color::Rgb(mix(a, x), mix(b, y), mix(c, z)))
++        }
++        _ => style,
++    }
++}
++
++/// The spans of one item: cut to what shows of it, faded as far as it isn't there yet, and with the
++/// light where it runs.
++fn draw(item: &Item, form: usize) -> Form {
++    let spans = &item.forms[form];
++    if item.show >= 1.0 && item.light.is_none() {
++        return spans.clone();
++    }
++    let full: usize = spans.iter().map(Span::width).sum();
++    let mut left = item.width(form);
++    let edge = item
++        .light
++        .map(|l| l * (full as f32 + 4.0 * GLOW) - 2.0 * GLOW);
++    let mut out: Form = Vec::new();
++    let mut x = 0;
++    for span in spans {
++        for c in span.content.chars() {
++            let w = c.width().unwrap_or(0);
++            if w > left {
++                return out;
++            }
++            left -= w;
++            let mut s = span.style;
++            if let Some(edge) = edge {
++                let k = 1.0 - (edge - x as f32).abs() / GLOW;
++                if k > 0.0 {
++                    s = toward(s, theme::current().accent.fg, k);
++                }
++            }
++            if item.show < 1.0 {
++                s = theme::dim_style(s, 1.0 - item.show);
++            }
++            x += w;
++            match out.last_mut() {
++                Some(last) if last.style == s => last.content.to_mut().push(c),
++                _ => out.push(Span::styled(c.to_string(), s)),
++            }
++        }
++    }
++    out
++}
++
++/// The whole line in `room` cells. The F1 hint stands at the right end when it is the last one.
++pub(super) fn line(bar: &Bar, room: usize) -> Form {
++    let forms = fit(&bar.items, room, bar.sep);
++    let shown = placed(&bar.items, &forms, bar.sep);
++    // Where each one starts, and what stands before it
++    let mut at = Vec::with_capacity(shown.len());
++    let mut used = 0;
++    for (n, &(i, form, gap)) in shown.iter().enumerate() {
++        let item = &bar.items[i];
++        let w = item.width(form);
++        let hint_right = item.builtin == "hint" && n + 1 == shown.len() && used + gap + w <= room;
++        let x = if hint_right { room - w } else { used + gap };
++        let between = if hint_right || n == 0 || glued(&bar.items[shown[n - 1].0], item) {
++            String::new()
++        } else {
++            bar.sep.chars().take(gap).collect()
++        };
++        at.push((x, w, between));
++        used = x + w;
++    }
++    // Two that swap: the mover, its neighbour, and where both are between the old and the new place
++    let swap = shown.iter().enumerate().find_map(|(n, &(i, ..))| {
++        let (side, k) = bar.items[i].slide?;
++        let other = n
++            .checked_add_signed(isize::from(side))
++            .filter(|&o| o < shown.len() && o != n)?;
++        let (first, second) = (n.min(other), n.max(other));
++        let gap = at[second].0 - at[first].0 - at[first].1;
++        let start = at[first].0;
++        let old = |p: usize| {
++            if p == first {
++                start + at[second].1 + gap
++            } else {
++                start
++            }
++        };
++        let now =
++            |p: usize| (old(p) as f32 + (at[p].0 as f32 - old(p) as f32) * k).round() as usize;
++        (k < 1.0).then(|| [(other, now(other)), (n, now(n))])
++    });
++    let line_style = theme::dim_style(theme::current().timestamp, 0.5);
++    let mut cells = Cells::default();
++    for (n, &(i, form, _)) in shown.iter().enumerate() {
++        let (x, _, between) = &at[n];
++        let inside_swap = swap.is_some_and(|[a, b]| n == a.0.max(b.0));
++        if !inside_swap {
++            let gap = between.chars().count();
++            cells.put(x - gap, &[Span::styled(between.clone(), line_style)]);
++        }
++        if !swap.is_some_and(|s| s.iter().any(|&(p, _)| p == n)) {
++            cells.put(*x, &draw(&bar.items[i], form));
++        }
++    }
++    // The mover last: it passes over the other one, with a little air around it
++    for (turn, (n, x)) in swap.into_iter().flatten().enumerate() {
++        let (i, form, _) = shown[n];
++        if turn == 1 {
++            cells.blank(x.saturating_sub(1), x + at[n].1 + 1);
++        }
++        cells.put(x, &draw(&bar.items[i], form));
++    }
++    cells.spans()
++}
++
++/// A line cell by cell. A wide character takes two, the second one empty.
++#[derive(Default)]
++struct Cells(Vec<(String, Style)>);
++
++impl Cells {
++    fn put(&mut self, mut x: usize, spans: &[Span]) {
++        for span in spans {
++            for c in span.content.chars() {
++                let w = c.width().unwrap_or(0);
++                if w == 0 {
++                    continue;
++                }
++                if self.0.len() < x + w {
++                    self.0.resize(x + w, (" ".into(), Style::new()));
++                }
++                self.0[x] = (c.to_string(), span.style);
++                for cell in &mut self.0[x + 1..x + w] {
++                    *cell = (String::new(), span.style);
++                }
++                x += w;
++            }
++        }
++    }
++
++    /// Clears what is there from `from` to `to`, without making the line longer.
++    fn blank(&mut self, from: usize, to: usize) {
++        for cell in self.0.iter_mut().take(to).skip(from) {
++            *cell = (" ".into(), Style::new());
++        }
++    }
++
++    fn spans(self) -> Form {
++        let mut out: Form = Vec::new();
++        for (text, style) in self.0 {
++            match out.last_mut() {
++                Some(last) if last.style == style => last.content.to_mut().push_str(&text),
++                _ => out.push(Span::styled(text, style)),
++            }
++        }
++        out
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use test_case::test_case;
++
++    fn layout(items: &[(u8, &str, &[&str])]) -> Bar {
++        let mut text = format!("{MARK}sep=line");
++        for (rank, group, forms) in items {
++            let (group, kind) = group.split_once('/').unwrap_or((group, ""));
++            text += &format!("\u{1e}\u{1f}{rank}\u{1f}100\u{1f}-1\u{1f}{group}\u{1f}{kind}\u{1f}");
++            for f in *forms {
++                text += &format!("\u{1f}dim\u{1c}{f}");
++            }
++        }
++        parse(&text).unwrap()
++    }
++
++    fn text(bar: &Bar, room: usize) -> String {
++        line(bar, room).iter().map(|s| s.content.as_ref()).collect()
++    }
++
++    const ITEMS: &[(u8, &str, &[&str])] = &[
++        (99, "", &["Build"]),
++        (50, "", &["limit 5 hours 34%", "5h 34%"]),
++        (20, "", &["time 12:00", "12:00"]),
++    ];
++
++    #[test_case(60, "Build  │  limit 5 hours 34%  │  time 12:00" ; "all long")]
++    #[test_case(40, "Build  │  limit 5 hours 34%  │  12:00" ; "least important short first")]
++    #[test_case(27, "Build  │  5h 34%  │  12:00" ; "then all short")]
++    #[test_case(20, "Build  │  5h 34%" ; "then the least important goes")]
++    #[test_case(3, "Build" ; "kept ones stay")]
++    fn fits_the_room(room: usize, want: &str) {
++        assert_eq!(text(&layout(ITEMS), room), want);
++    }
++
++    #[test]
++    fn a_group_is_joined_without_a_line_and_unknown_things_are_ignored() {
++        let bar = layout(&[(5, "git", &["main"]), (4, "git", &["+2"])]);
++        assert_eq!(text(&bar, 40), "main  +2");
++        assert!(parse("something else").is_none());
++        assert!(
++            parse(&format!("{MARK}sep=dot\u{1e}rubbish"))
++                .unwrap()
++                .items
++                .is_empty()
++        );
++    }
++
++    #[test]
++    fn one_that_is_coming_is_cut_to_what_shows() {
++        let mut bar = layout(&[(5, "", &["abcdefgh"]), (4, "", &["ij"])]);
++        bar.items[0].show = 0.5;
++        assert_eq!(text(&bar, 40), "abcd  \u{2502}ij");
++        bar.items[0].show = 0.0;
++        assert_eq!(text(&bar, 40), "ij", "one that is gone leaves no gap");
++    }
++
++    #[test]
++    fn items_of_one_kind_get_shorter_together() {
++        let bar = layout(&[
++            (80, "/meter", &["ctx long ====", "ctx ====", "ctx 1%"]),
++            (20, "/meter", &["7d long ====", "7d ====", "7d 2%"]),
++        ]);
++        assert_eq!(text(&bar, 40), "ctx long ====  \u{2502}  7d long ====");
++        assert_eq!(text(&bar, 25), "ctx ====  \u{2502}  7d ====");
++        assert_eq!(text(&bar, 18), "ctx 1%  \u{2502}  7d 2%");
++    }
++
++    #[test]
++    fn two_neighbours_slide_past_each_other() {
++        let mut bar = layout(&[(5, "", &["BB"]), (4, "", &["aaaa"])]);
++        bar.items[0].slide = Some((1, 0.0));
++        assert_eq!(text(&bar, 40), "aaaa     BB", "as they were before");
++        bar.items[0].slide = Some((1, 0.5));
++        assert_eq!(
++            text(&bar, 40).trim_end(),
++            "     BB",
++            "the mover passes over"
++        );
++        bar.items[0].slide = Some((1, 1.0));
++        assert_eq!(text(&bar, 40), "BB  \u{2502}  aaaa");
++    }
++}
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/status_bar.rs maki/maki-ui/src/components/status_bar.rs
+--- maki-src/maki-ui/src/components/status_bar.rs	2026-12-26 15:15:58.473486100 +0100
++++ maki/maki-ui/src/components/status_bar.rs	2026-12-26 16:54:38.064127000 +0100
+@@ -9,6 +9,7 @@
+ use super::{RetryInfo, Status};
+ 
+ use super::messages::{mark_col, right_margin};
++use super::nominal_bar::{self, Bar, Item};
+ use crate::animation::spinner_frame;
+ use crate::markdown::result_spans;
+ use crate::theme;
+@@ -39,7 +40,11 @@
+ ];
+ const WRITTEN_SO: [(&str, &str); 2] = [("deepseek", "DeepSeek"), ("glm", "GLM")];
+ // nominal: on a Mac F1 alone changes the brightness
+-const MENU_KEY: &str = if cfg!(target_os = "macos") { "fn F1" } else { "F1" };
++const MENU_KEY: &str = if cfg!(target_os = "macos") {
++    "fn F1"
++} else {
++    "F1"
++};
+ const MENU_LABEL: &str = " menu";
+ const DIVIDER: &str = "  │  ";
+ const YOLO_DIM_FACTOR: f32 = 0.15;
+@@ -85,6 +90,8 @@
+     pub restricted: bool,
+     pub yolo: bool,
+     pub plugin_segments: Vec<(String, String)>,
++    /// nominal: whether the main chat is shown, not one of a subagent
++    pub main_chat: bool,
+ }
+ 
+ pub struct StatusBar {
+@@ -243,6 +250,19 @@
+             left.push(Part::keep(vec![Span::styled(msg.clone(), t.status_notice)]));
+         }
+ 
++        // nominal: the plugin says what stands on the bar (/bar)
++        let custom = (!matches!(ctx.status, Status::Error { .. }))
++            .then(|| {
++                ctx.plugin_segments
++                    .iter()
++                    .find_map(|(t, _)| nominal_bar::parse(t))
++            })
++            .flatten();
++        if let Some(bar) = custom {
++            left.extend(yolo);
++            return self.custom(frame, area, ctx, bar, left);
++        }
++
+         if let Status::Error { message, .. } = ctx.status {
+             left.push(Part::keep(vec![Span::styled(message.clone(), t.error)]));
+             left.extend(yolo);
+@@ -278,33 +298,9 @@
+                 left.push(Part::shrinks(8, vec![Span::styled(RESTRICTED_LABEL, dim)]));
+             }
+ 
+-            let window = format_tokens(ctx.stats.context_window).replace(".0", "");
+-            // Before the first answer nobody knows how much is in it
+-            let context = if ctx.stats.context_size == 0 || ctx.stats.context_window == 0 {
+-                vec![Span::styled(format!("{window} context"), dim)]
+-            } else {
+-                let pct =
+-                    f64::from(ctx.stats.context_size) / f64::from(ctx.stats.context_window) * 100.0;
+-                let mut spans = vec![Span::styled("Context  ", dim)];
+-                spans.extend(meter(pct as u32));
+-                spans.push(Span::styled(format!("  {}%", pct as u32), bright));
+-                spans.push(Span::styled(format!(" of {window}"), dim));
+-                spans
+-            };
+-            left.push(Part::shrinks(7, context));
++            left.push(Part::shrinks(7, context_spans(&ctx.stats)));
+ 
+-            let mut cost = String::new();
+-            if let Some(chat) = ctx.stats.cost {
+-                cost = format!("${chat:.3}");
+-                if let (Some(list), Some(source)) = (ctx.stats.list_cost, &ctx.stats.subsidy_source)
+-                    && list > 0.0
+-                {
+-                    cost += &format!(" (~${list:.3} {source})");
+-                }
+-            }
+-            if let Some(global) = ctx.stats.global_cost.filter(|_| ctx.stats.show_global) {
+-                cost = format!("{cost}  \u{03a3}${global:.3}").trim().to_owned();
+-            }
++            let cost = cost_text(&ctx.stats);
+             if !cost.is_empty() {
+                 left.push(Part::shrinks(4, vec![Span::styled(cost, bright)]));
+             }
+@@ -345,6 +341,165 @@
+         }
+         frame.render_widget(Paragraph::new(Line::from(spans)).style(t.user_bg), area);
+     }
++
++    /// nominal: the bar as /bar put it together. What only maki knows is filled in here; messages
++    /// (flash, retry) stay as they are, behind the mode.
++    fn custom(
++        &self,
++        frame: &mut Frame,
++        area: Rect,
++        ctx: &StatusBarContext,
++        mut bar: Bar,
++        fixed: Vec<Part>,
++    ) {
++        let t = theme::current();
++        let bright = Style::new().fg(t.foreground);
++        let dim = t.status_dim;
++        let mut fixed = fixed.into_iter().map(|p| p.spans);
++        let mode = fixed.next().unwrap_or_default();
++        let mut extra: Vec<Item> = fixed.map(Item::keep).collect();
++        // Other plugins' segments always show
++        for (text, style) in &ctx.plugin_segments {
++            if !nominal_bar::is_layout(text) && !is_changes(text) {
++                let spans = plugin_spans(text, theme::style_by_name(style));
++                extra.push(Item::keep(spans));
++            }
++        }
++        if ctx.restricted {
++            extra.push(Item::keep(vec![Span::styled(RESTRICTED_LABEL, dim)]));
++        }
++        let (folder, branch) = &self.cwd_branch;
++        let window = format!("context:{}", ctx.stats.context_window);
++        for item in &mut bar.items {
++            if item.builtin == window {
++                item.builtin = "context".into();
++            } else if item.builtin.starts_with("context:") {
++                item.builtin = "context".into();
++                item.forms.clear();
++            }
++            item.forms = match item.builtin.as_str() {
++                "mode" => vec![mode.clone()],
++                "model" => {
++                    let name = Span::styled(model_names(ctx.model_id), bright);
++                    let mut long = vec![name.clone()];
++                    let how = [
++                        ctx.thinking_label.as_deref(),
++                        ctx.fast.then_some(FAST_LABEL),
++                        ctx.workflow.then_some(WORKFLOW_LABEL),
++                    ];
++                    for label in how.into_iter().flatten() {
++                        long.push(Span::styled(format!("  {label}"), dim));
++                    }
++                    vec![long, vec![name]]
++                }
++                "model-name" => vec![vec![Span::styled(model_names(ctx.model_id), bright)]],
++                "folder" => vec![vec![Span::styled(folder.clone(), bright)]],
++                "branch" => branch
++                    .iter()
++                    .map(|b| vec![Span::styled(b.clone(), dim)])
++                    .collect(),
++                "cost" => Some(cost_text(&ctx.stats))
++                    .filter(|c| !c.is_empty())
++                    .map(|c| vec![Span::styled(c, bright)])
++                    .into_iter()
++                    .collect(),
++                "hint" => vec![
++                    vec![
++                        Span::styled(MENU_KEY, bright),
++                        Span::styled(MENU_LABEL, dim),
++                    ],
++                    vec![Span::styled(MENU_KEY, bright)],
++                ],
++                // A subagent's chat has its own context, which the plugin doesn't see
++                "context" if !ctx.main_chat || item.forms.is_empty() => context_forms(&ctx.stats),
++                _ => std::mem::take(&mut item.forms),
++            };
++        }
++        // The mode label survives the bar it was left out of only as long as it says something
++        let at = bar
++            .items
++            .iter()
++            .position(|i| i.builtin == "mode")
++            .map_or(0, |i| i + 1);
++        if at == 0 && ctx.motion.restoring {
++            extra.insert(0, Item::keep(mode));
++        }
++        bar.items.splice(at..at, extra);
++        let from = usize::from(mark_col(area.width));
++        let room =
++            usize::from(area.width).saturating_sub(from + usize::from(right_margin(area.width)));
++        let mut spans = vec![Span::raw(" ".repeat(from))];
++        spans.extend(nominal_bar::line(&bar, room));
++        frame.render_widget(Paragraph::new(Line::from(spans)).style(t.user_bg), area);
++    }
++}
++
++fn context_spans(stats: &UsageStats) -> Vec<Span<'static>> {
++    let t = theme::current();
++    let bright = Style::new().fg(t.foreground);
++    let dim = t.status_dim;
++    let window = format_tokens(stats.context_window).replace(".0", "");
++    // Before the first answer nobody knows how much is in it
++    if stats.context_size == 0 || stats.context_window == 0 {
++        return vec![Span::styled(format!("{window} context"), dim)];
++    }
++    let pct = f64::from(stats.context_size) / f64::from(stats.context_window) * 100.0;
++    let mut spans = vec![Span::styled("Context  ", dim)];
++    spans.extend(meter(pct as u32));
++    spans.push(Span::styled(format!("  {}%", pct as u32), bright));
++    spans.push(Span::styled(format!(" of {window}"), dim));
++    spans
++}
++
++/// nominal: the context in the steps the other meters of the bar have
++fn context_forms(stats: &UsageStats) -> Vec<nominal_bar::Form> {
++    let long = context_spans(stats);
++    if long.len() == 1 {
++        return vec![long];
++    }
++    let t = theme::current();
++    let pct = (f64::from(stats.context_size) / f64::from(stats.context_window) * 100.0) as u32;
++    let size = long.last().cloned();
++    let short = |cells: u32| {
++        let gap = if cells > 0 { "  " } else { " " };
++        let mut spans = vec![Span::styled(format!("ctx{gap}"), t.status_dim)];
++        if cells > 0 {
++            let lit = (pct.min(100) * cells).div_ceil(100) as usize;
++            let [on, off] = meter(pct);
++            spans.push(Span::styled("\u{2501}".repeat(lit), on.style));
++            spans.push(Span::styled(
++                "\u{2501}".repeat(cells as usize - lit),
++                off.style,
++            ));
++            spans.push(Span::raw(" "));
++        }
++        spans.push(Span::styled(
++            format!("{pct:>3}%"),
++            Style::new().fg(t.foreground),
++        ));
++        // The size stays as long as the meter does
++        if cells > 0 {
++            spans.extend(size.clone());
++        }
++        spans
++    };
++    vec![long, short(METER_CELLS), short(5), short(0)]
++}
++
++fn cost_text(stats: &UsageStats) -> String {
++    let mut cost = String::new();
++    if let Some(chat) = stats.cost {
++        cost = format!("${chat:.3}");
++        if let (Some(list), Some(source)) = (stats.list_cost, &stats.subsidy_source)
++            && list > 0.0
++        {
++            cost += &format!(" (~${list:.3} {source})");
++        }
++    }
++    if let Some(global) = stats.global_cost.filter(|_| stats.show_global) {
++        cost = format!("{cost}  \u{03a3}${global:.3}").trim().to_owned();
++    }
++    cost
+ }
+ 
+ /// One fact on the bar. Where there is no room, the least important go first.
+@@ -670,6 +825,7 @@
+             restricted: false,
+             yolo,
+             plugin_segments: Vec::new(),
++            main_chat: true,
+         }
+     }
+ 
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/theme.rs maki/maki-ui/src/theme.rs
+--- maki-src/maki-ui/src/theme.rs	2026-12-26 15:15:58.072235900 +0100
++++ maki/maki-ui/src/theme.rs	2026-12-26 15:26:48.000000000 +0100
+@@ -432,6 +432,9 @@
+     "foreground" => Style::new().fg(t.foreground),
+     "accent" => t.accent,
+     "shell_prefix" => t.shell_prefix,
++    // nominal: the meters of the bar
++    "warm" => Style::new().fg(t.mode_bash),
++    "track" => t.panel_border,
+     "active" => t.active,
+     "keybind_key" => t.keybind_key,
+     "keybind_desc" => t.keybind_desc,

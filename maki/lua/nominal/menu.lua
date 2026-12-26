@@ -86,6 +86,7 @@ local MENU = {
     { "Instructions for all other models", "OTHER.md", instructions("OTHER.md") },
     { "MCP servers", "/mcp", "/mcp" },
     { "What it remembers", "/memory", "/memory" },
+    { "Customize the bottom bar", "/bar", "/bar" },
     { "Side column: show or hide", "Alt+B", "/side" },
     { "Light and movement: on or off", "/effects", "/effects" },
     { "Pictures by the graphics card: on or off", "/effects glow", "/effects glow" },

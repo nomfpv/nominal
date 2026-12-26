@@ -76,6 +76,7 @@ maki.setup({
 providers.setup(keys)
 require("nominal.budget")
 require("nominal.bar")
+require("nominal.barpick")
 require("nominal.commands").setup(keys)
 require("nominal.goal")
 require("nominal.agents").setup()

@@ -10,6 +10,11 @@
 - A new window of Windows Terminal opens large enough for the start screen (140x40; Windows Terminal 1.17 or newer)
 - A small window shows a small start screen of nominal (the name and the keys that fit), no longer maki's own
 - A message that Claude did not take is no longer lost when another tab is in front by then
+- The weekly limit stands in the bottom bar beside the 5 hour limit
+- `/bar` (also in the F1 menu, or click the bar): choose what the bottom bar shows from limits, model, context, this
+  chat, speed, git, work and the computer, move things around, or take a ready-made set. The bar changes while you choose
+- The bar fits narrow windows: long forms get shorter, meters smaller, then the least important goes
+- Meters and numbers ease into their new value, warm from 75 %, red from 90 % (`/effects` turns the movement off)
 
 ## 2.3.1
 

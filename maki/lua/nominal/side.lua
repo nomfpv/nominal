@@ -679,6 +679,7 @@ maki.async.spawn(function()
     local now = (size and size.cols .. "x" .. size.rows or "") .. tostring(session) .. tostring(live.open(session))
       .. (session and #workers.recent(workers.list(session), motion.clock()) or 0) -- one that ended a while ago goes away
     require("nominal.stage").wake() -- plan mode comes without an event
+    require("nominal.bar").tick()
     if now ~= last then
       last = now
       wake()

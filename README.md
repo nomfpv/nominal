@@ -19,7 +19,7 @@ with its result and its time.
 - **It knows your project from the first message**: a map and the places your question is about go along, so the model doesn't search
   for them step by step.
 - **Say more while it works**: your message goes into the running work, nothing is interrupted.
-- **Always informed**: folder, model, context and limits at the bottom, plan and changed files on the right.
+- **Always informed**: folder, model, context and both limits at the bottom (`/bar` picks what stands there), plan and changed files on the right.
 
 ## Install
 

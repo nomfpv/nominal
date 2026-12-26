@@ -51,6 +51,49 @@ function M.mix(from, to, t)
   )
 end
 
+-- Whether things may ease into their new state: effects are on and the terminal has all the colours
+function M.smooth()
+  local colors = util.env("COLORTERM") or ""
+  local all = colors:find("truecolor") or colors:find("24bit") or util.env("WT_SESSION") or util.env("OS") == "Windows_NT"
+  return all and require("nominal.shader").on() or false
+end
+
+-- Values on their way to a new one, for who draws frames. get() says where one is now; busy tells whether
+-- any was still moving since the last start(). Ease-out only, and what was never seen is simply there.
+function M.tweens()
+  local all, set = {}, { busy = false, from = {} } -- from: where each one set out
+  function set.start()
+    set.busy = false
+  end
+  -- from: where one starts that was never seen
+  function set.get(key, target, ms, delay, from)
+    local t, now = all[key], clock()
+    if not t then
+      t = { from = from or target, to = from or target, at = now, ms = 0 }
+      all[key] = t
+    end
+    if t.to ~= target then
+      t.from, t.to, t.at, t.ms = t.cur or t.to, target, now + (delay or 0), M.smooth() and ms or 0
+      set.from[key] = t.from
+    end
+    local k = t.ms > 0 and math.clamp((now - t.at) / t.ms, 0, 1) or 1
+    t.cur = k < 1 and t.from + (t.to - t.from) * M.out(k) or t.to
+    set.busy = set.busy or k < 1
+    return t.cur, k
+  end
+  function set.drop(key)
+    all[key] = nil
+  end
+  -- Everything at its end at once: a key is not held up
+  function set.finish()
+    for _, t in pairs(all) do
+      t.ms, t.cur = 0, t.to
+    end
+    set.busy = false
+  end
+  return set
+end
+
 -- The theme's colours, for what is between two of them
 M.COLORS = { ground = "#0e0e10", line = "#3a3a43", faint = "#8e8e9a", dim = "#b9b9c4", text = "#e9e9ee", bright = "#ffffff", accent = "#a4bcff", teal = "#7be0cf", green = "#86d6a5", red = "#f0909a" }
 

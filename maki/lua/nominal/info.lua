@@ -73,6 +73,10 @@ function M.ask_git(done)
       local head = (status[1] or ""):gsub("^## ", ""):gsub("^No commits yet on ", "")
       local g = { branch = head:match("^(.-)%.%.%.") or head:match("^(%S+)"), files = 0, plus = 0, minus = 0 }
       g.ahead = tonumber(head:match("ahead (%d+)"))
+      g.behind = tonumber(head:match("behind (%d+)"))
+      if M.want_age then -- only the bar asks, and only while it shows it
+        g.committed = tonumber((run("log", "-1", "--format=%ct") or {})[1])
+      end
       for i = 2, #status do
         g.files += status[i] ~= "" and 1 or 0
       end
@@ -84,7 +88,10 @@ function M.ask_git(done)
     end)
     new = ok and new or {}
     new.at = os.clock()
-    local changed = new.branch ~= git.branch or new.files ~= git.files or new.plus ~= git.plus or new.minus ~= git.minus
+    local changed = false
+    for _, k in ipairs({ "branch", "files", "plus", "minus", "ahead", "behind", "committed" }) do
+      changed = changed or new[k] ~= git[k]
+    end
     git, asking = new, false
     for _, tell in ipairs(changed and waiting or {}) do
       tell()

@@ -94,7 +94,7 @@ class Terminal:
                     pass
         self.alive = False
 
-    def resize(self, cols, rows):
+    def resize(self, cols, rows=ROWS):
         with self.lock:
             self.screen.resize(rows, cols)
         if WINDOWS:
@@ -456,6 +456,7 @@ def main():
 
 LOGO = "everything nominal can do"  # the logo itself is a picture made of colors
 BACK, DOWN, UP, F1 = BACKSPACE, ESC + "[B", ESC + "[A", ESC + "OP"
+LEFT, RIGHT = ESC + "[D", ESC + "[C"
 
 
 def answering(rules):
@@ -3801,6 +3802,296 @@ def diff(check, *kinds):
             for maki in check.makis:
                 maki.term.kill()
             box.remove()
+
+
+# ---------------------------------------------------------------- the bottom bar (/bar)
+
+BAR_LUA = r"""
+local bar = require("nominal.bar")
+local items = require("nominal.baritems")
+local out = {}
+local function check(name, ok)
+  out[#out + 1] = (ok and "ok " or "FAIL ") .. name
+end
+local default = bar.default()
+check("the week is there by default", table.find(default.items, "seven_day") == table.find(default.items, "five_hour") + 1)
+for _, broken in ipairs({ false, "x", { items = 3 } }) do
+  check("a broken file is the default", #bar.parse(broken or nil).items == #default.items)
+end
+local c = bar.parse({ items = { "time", "later_thing", "mode", "time", 5 }, sep = "zigzag", meters = "percent", short = { mode = true, time = 1 } })
+check("order is kept, twice is once, unknown ids stay", table.concat(c.items, " ") == "time later_thing mode")
+check("unknown settings are the default", c.sep == "line" and c.meters == "percent" and c.short.mode and not c.short.time)
+check("thresholds", bar.level(0.749) == 0 and bar.level(0.75) == 1 and bar.level(0.899) == 1 and bar.level(0.9) == 2)
+local function pace(used, left)
+  return items.by_id.pace.value({ limits = function()
+    return { { "7 days", used, left = left } }
+  end })
+end
+check("on track", pace(0.52, 3.5 * 86400).text == "on track")
+check("ahead", pace(0.62, 3.5 * 86400).text == "ahead by 12%" and not pace(0.62, 3.5 * 86400).warm)
+check("far ahead is warm", pace(0.9, 3.5 * 86400).warm)
+check("no reset time, no pace", pace(0.5, nil) == nil)
+local function text(v, opts)
+  local all = {}
+  for _, form in ipairs(bar.forms(v, opts or {})) do
+    local line = ""
+    for _, s in ipairs(form) do
+      line ..= s[1]
+    end
+    all[#all + 1] = line
+  end
+  return all
+end
+local v = { label = "5h limit", tag = "5h", meter = 0.09, n = 9, fmt = function(n)
+  return ("%3d%%"):format(n)
+end, more = "new in 1h" }
+local long = text(v)
+check("four forms, shortest last", #long == 4 and long[1]:find("new in 1h") and long[4] == "5h   9%")
+local short = text(v, { short = true })
+check("short starts short, and keeps the steps of the other meters", #short == 4 and short[1] == short[2] and not short[1]:find("new in"))
+check("the same gap before every meter", long[1]:find("^5h limit  \226") and long[2]:find("^5h  \226") and long[3]:find("^5h  \226"))
+check("percent only", not table.concat(text(v, { meters = "percent" })):find("\226\148\129"))
+-- A file of an older nominal gets what was added to the default, once
+local newer = { table.unpack(require("nominal.baritems").DEFAULT) }
+table.insert(newer, table.find(newer, "seven_day") + 1, "brand_new")
+local old = bar.parse({ items = { "mode", "seven_day", "hint" } }, newer)
+check("a new default item comes once", table.concat(old.items, " ") == "mode seven_day brand_new hint")
+local gone = bar.parse({ items = { "mode" }, seen = old.seen }, newer)
+check("and stays away once switched off", table.concat(gone.items, " ") == "mode")
+check("what was switched off before stays off", table.concat(bar.parse({ items = { "mode" } }).items, " ") == "mode")
+local nine = text(v)[4]
+v.n = 10
+check("nothing shifts from 9 to 10", #text(v)[4] == #nine)
+for _, set in ipairs(items.SETS) do
+  for _, id in ipairs(set[3]) do
+    check("set " .. set[1] .. " knows " .. id, items.by_id[id] ~= nil)
+  end
+end
+local every = 0
+for _ in pairs(items.by_id) do
+  every += 1
+end
+check("Everything is everything", #items.SETS[#items.SETS][3] == every)
+maki.fs.write(maki.fs.joinpath(maki.uv.os_homedir(), "bar-logic.txt"), table.concat(out, "\n"))
+"""
+
+
+@test
+def bar_logic(check):
+    """The plain Lua of the bar, run inside maki (fitting into the width is tested in maki itself)"""
+    config = ("home/AppData/Roaming/maki" if WINDOWS else "home/.config/maki")
+    m = check.maki(files={config + "/lua/user.lua": BAR_LUA})
+    m.ready()
+    result = m.box.home / "bar-logic.txt"
+    check(m.wait(result.exists), "the checks ran", m.screen() + m.box.logs()[-2000:])
+    lines = result.read_text("utf-8").split("\n")
+    check(len(lines) > 20 and all(l.startswith("ok ") for l in lines), "all of them hold", [l for l in lines if not l.startswith("ok ")])
+
+
+def bar_line(m):
+    return m.term.lines()[-1].strip()
+
+
+def bar_box():
+    """A home folder with claude's subscription and a project with changes"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    git = lambda *a: subprocess.run(["git", "-C", str(box.work), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    (box.work / "shop.py").write_text("price = 100\n")
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "start")
+    (box.work / "shop.py").write_text("price = 250\nb = 2\n")
+    return box
+
+
+def bar_limits(box, five, seven):
+    now = int(time.time())
+    path = box.home / ".nominal/bridge/limits.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"five_hour": {"utilization": five, "resetsAt": now + 7800},
+                                "seven_day": {"utilization": seven, "resetsAt": now + 3 * 86400}}), "utf-8")
+
+
+def bar_color(m, text):
+    with m.term.lock:
+        y = m.term.screen.lines - 1
+        at = m.term.screen.display[y].find(text)
+        return m.term.screen.buffer[y][at].fg if at >= 0 else None
+
+
+@test
+def bar_choose(check):
+    box = bar_box()
+    check.boxes.append((Mock(), box))
+    bar_limits(box, 0.34, 0.61)
+    config = box.home / ".nominal/bar.json"
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    check(m.wait(lambda: re.search(r"5h.*34%.*7d.*61%", bar_line(m))), "the week stands beside the 5 hours", m.screen())
+    check(m.wait(lambda: re.search(r"work  main  \+2 -1", bar_line(m))), "folder, branch and changes", m.screen())
+    check("week" not in bar_line(m), "no pace yet", bar_line(m))
+
+    m.send("/bar")
+    check(m.wait("type to search"), "/bar opens the list", m.screen())
+    check(m.screen().count("7 day limit") == 1, "what is on the bar is not listed a second time", m.screen())
+    m.type("pace")
+    m.key(" ", 0.6)
+    check(m.wait(lambda: re.search(r"week (ahead by +\d+%|on track)", bar_line(m))), "switched on, the real bar has it at once", m.screen())
+    m.key("\x15", 0.6)  # Ctrl+U
+    check(m.wait(lambda: "week" not in bar_line(m)), "undo takes it back", bar_line(m))
+    m.key(" ", 0.6)
+    m.key(ESC, 0.7)
+    check(m.gone("type to search") and "week" in bar_line(m), "Esc keeps it", m.screen())
+    check("pace" in json.loads(config.read_text("utf-8"))["items"], "it is saved")
+    m.close()
+
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    check(m.wait(lambda: "week" in bar_line(m)), "still there after a restart", m.screen())
+    check(m.click("Build", dx=1, pause=0.8) and m.wait("type to search", 5), "a click on the bar opens the list", m.screen())
+    m.type("pace")
+    m.key(" ", 0.6)
+    check(m.wait(lambda: "week" not in bar_line(m)), "and switches it off", bar_line(m))
+    m.key(ESC, 0.7)
+    check("pace" not in json.loads(config.read_text("utf-8"))["items"], "saved as off")
+
+    # Moved to the left in the list it moves on the bar
+    m.send("/bar")
+    m.wait("type to search")
+    m.type("7")
+    m.key(ESC + "[D", 0.8)
+    check(m.wait(lambda: re.search(r"7d .*5h ", bar_line(m))), "Left moves it", bar_line(m))
+    m.key("\x12", 0.8)  # Ctrl+R
+    check(m.wait(lambda: re.search(r"5h .*7d ", bar_line(m))), "Ctrl+R is the default again", bar_line(m))
+    m.key(ESC, 0.7)
+
+    # What another window saved is taken over
+    config.write_text(json.dumps({"items": ["mode", "time", "unknown", "seven_day"], "sep": "dot"}), "utf-8")
+    check(m.wait(lambda: re.match(r"Build  \u00b7  \d\d:\d\d  \u00b7  7d", bar_line(m)), 8), "a change from outside arrives", bar_line(m))
+    check("nominal " in m.term.lines()[-3], "the version is below the input", m.screen())
+
+    # From 75 % a warm colour, from 90 % red
+    for five, color, what in ((0.8, "e8cfa0", "warm"), (0.95, "f0909a", "red")):
+        bar_limits(box, five, 0.1)
+        config.write_text(json.dumps({"items": ["mode", "five_hour"], "pad": "x" * int(five * 100)}), "utf-8")
+        percent = "%d%%" % round(five * 100)
+        check(m.wait(lambda: percent in bar_line(m) and bar_color(m, percent) == color, 8), "%s is %s" % (percent, what), (bar_line(m), bar_color(m, percent)))
+
+    # At rest it draws no more than without /bar (about 5 a second); a movement would be 20 to 30
+    m.send("hello")  # the start screen with its moving picture goes
+    m.wait("Done in", 30)
+    time.sleep(8)
+    before = len(m.term.raw)
+    time.sleep(4)
+    check(len(m.term.raw) - before < 40, "no frames while nothing moves", len(m.term.raw) - before)
+
+    config.write_text("{ broken", "utf-8")
+    check(m.wait(lambda: re.search(r"work  main.*5h .*7d ", bar_line(m)), 8), "a broken file is the default", bar_line(m))
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def bar_sets_and_widths(check):
+    box = bar_box()
+    check.boxes.append((Mock(), box))
+    bar_limits(box, 0.34, 0.61)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+
+    saved = lambda: json.loads((box.home / ".nominal/bar.json").read_text("utf-8"))["items"]
+    # The row of sets: Up from the list, Left and Right try one out, leaving puts the old bar back
+    m.send("/bar")
+    m.wait("type to search")
+    m.key(UP, 0.6)
+    check(m.wait(lambda: "\u25cf Standard" in m.screen()), "the set in use is marked", m.screen())
+    m.key(LEFT, 0.8)
+    check(m.wait(lambda: "7d" not in bar_line(m)), "a chosen set shows on the bar", bar_line(m))
+    m.key(DOWN, 0.8)
+    check(m.wait(lambda: "7d" in bar_line(m)), "leaving the row puts the old bar back", bar_line(m))
+    m.key(UP, 0.6)
+    m.key(LEFT, 0.8)
+    m.key(ESC, 0.8)
+    check(m.wait(lambda: "7d" in bar_line(m)) and not (box.home / ".nominal/bar.json").exists(), "also with Esc, and nothing is saved", bar_line(m))
+    m.send("/bar")
+    m.wait("type to search")
+    m.key(UP, 0.6)
+    m.key(LEFT, 0.8)
+    m.key(ENTER, 0.6)
+    m.key(ESC, 0.8)
+    check(m.wait(lambda: "7d" not in bar_line(m) and "Build" in bar_line(m)) and "seven_day" not in saved(), "Enter takes Minimal", bar_line(m))
+
+    m.send("/bar")
+    m.wait("type to search")
+    m.key(UP, 0.6)
+    m.key(LEFT, 0.8)  # round from Minimal to the last one
+    m.key(ENTER, 0.6)
+    m.key(ESC, 0.8)
+    check(m.wait(lambda: "week" in bar_line(m)) and "spark" in saved(), "Everything", bar_line(m))
+    for cols in (60, 80, 100, 140, 200):
+        m.term.resize(cols)
+        time.sleep(1.2)
+        line = bar_line(m)
+        parts = [p.strip() for p in line.split("\u2502")]
+        meters = {p.split()[0]: p.count("\u2501") for p in parts if p.startswith(("5h", "7d", "ctx", "Context"))}
+        check(len(meters) >= 2 and len(set(meters.values())) == 1, "%d columns: the meters are alike" % cols, line)
+        check(re.search(r"Build .*5h .*34%.*7d .*61%", line), "%d columns: mode and both limits stay" % cols, line)
+        check(all(parts) and len(m.term.lines()[-1].rstrip()) <= cols and not line.endswith("\u2502"), "%d columns: whole parts" % cols, line)
+        check(all(re.search(r"(%|\d|k|track|high|Flash|main|Build|menu|F1|\u2193|/s|file|ago|\.\d|[a-z])$", p) for p in parts), "%d columns: no word is cut" % cols, parts)
+    check(not m.problems(), "no warnings", m.problems())
+
+
+def bar_at_once(check, files, env, what):
+    """Without movement: the bar goes from one state to the next in one picture, and still warns in colour"""
+    box = bar_box()
+    check.boxes.append((Mock(), box))
+    bar_limits(box, 0.95, 0.61)
+    for path, text in files.items():
+        (box.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (box.root / path).write_text(text, "utf-8")
+    m = check.maki(box=box, keys=(), launcher=True, env=env)
+    m.ready()
+    check(m.wait(lambda: "95%" in bar_line(m) and "7d" in bar_line(m)), what + ": the bar is there", m.screen())
+    time.sleep(1)
+    m.send("/bar")
+    m.wait("type to search")
+    m.type("7")
+    seen = [bar_line(m)]
+    m.term.write(" ")
+    end = time.time() + 1.5
+    while time.time() < end:
+        line = bar_line(m)
+        if line != seen[-1]:
+            seen.append(line)
+        time.sleep(0.005)
+    check(len(seen) == 2 and "7d" not in seen[-1], what + ": switched off in one step", seen)
+    m.key(ESC, 0.8)
+    check(m.gone("type to search"), what + ": Esc closes", m.screen())
+    check(not m.problems(), what + ": no warnings", m.problems())
+    return m
+
+
+@test
+def bar_effects_off(check):
+    m = bar_at_once(check, {"home/.nominal/effects": "off"}, {}, "effects off")
+    check(bar_color(m, "95%") == "f0909a", "effects off: red from 90 %", bar_color(m, "95%"))
+
+
+@test
+def bar_no_truecolor(check):
+    # "OS" tells nominal it is on Windows, where every console has all colours
+    m = bar_at_once(check, {}, {"COLORTERM": "", "OS": "other"}, "no true colour")
+    check(bar_color(m, "95%") is not None, "no true colour: the number is there")
+
+
+@test
+def bar_without_limits(check):
+    m = check.maki(keys=("google",))
+    m.ready()
+    check(m.wait(lambda: "context" in bar_line(m)), "the bar is there", m.screen())
+    time.sleep(1)
+    check(not re.search(r"5h|7d|Budget|week", bar_line(m)), "a provider without limits shows none", bar_line(m))
+    check(not m.problems(), "no warnings", m.problems())
 
 
 FAKE_NOMINAL = r"""import os, sys

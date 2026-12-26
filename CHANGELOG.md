@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.9
 
 - `/resume-claude` lists only the chats of Claude Code itself, like Claude Code's own `/resume`: not those that
   `claude -p` made, such as nominal's own Claude chats and its workers

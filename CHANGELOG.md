@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.3.0
 
 - Claude's own agents in the background are only on the board of workers, no longer also as "In the background"
 - A click on a command of Claude's in the background shows its output live, from the file Claude Code writes it into

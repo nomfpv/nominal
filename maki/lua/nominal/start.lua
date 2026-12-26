@@ -1,6 +1,6 @@
 -- The start screen of an empty chat: the logo in its own light (nominal.shader), the few keys to know, and what you start with.
 -- It never takes keys: you can type from the first frame, and every key sends a ring through the light. It goes once the chat
--- begins, and rests after a while without keys.
+-- begins, and rests after a while without keys. A small window gets a small one without the light.
 local util = require("nominal.util")
 local motion = require("nominal.motion")
 local shader = require("nominal.shader")
@@ -24,6 +24,7 @@ local HINTS = {
   { "Esc Esc", "stop", "interrupt the answer" },
 }
 local BELOW = #HINTS + 2 -- rows for them
+local COLS, ROWS = 64, 22 -- below this the window is small
 local ENTRANCE = 900 -- ms. Only the light takes that long: keys work before it
 local AWAKE = 60 -- seconds without a key until the light stands still
 
@@ -89,13 +90,51 @@ function M.hide()
   end
 end
 
+-- Row {n} of the logo in plain letters, the dot of its i in colour
+local function letters(n, left)
+  local l = LOGO[n]
+  return n == 1 and { { left .. l:sub(1, DOT) }, { "██", "accent" }, { (l:sub(DOT + 7):gsub("%s+$", "")), "bold" } } or { { left .. l, "bold" } }
+end
+
 -- The logo without any light
 local function plain(cols, rows)
   local lines = {}
   local top, left = math.max(math.floor(rows * 0.55) - #LOGO, 0), (" "):rep((cols - WIDTH) // 2)
   for i = 1, rows do
-    local l = LOGO[i - top]
-    lines[i] = not l and "" or i == top + 1 and { { left .. l:sub(1, DOT) }, { "██", "accent" }, { (l:sub(DOT + 7):gsub("%s+$", "")), "bold" } } or { { left .. l, "bold" } }
+    lines[i] = LOGO[i - top] and letters(i - top, left) or ""
+  end
+  return lines
+end
+
+-- A small window: the name, as large as fits, and as many of the keys as fit
+local function small(cols, rows)
+  local lines = {}
+  local function centre(width)
+    return (" "):rep(math.max((cols - width) // 2, 0))
+  end
+  if cols >= WIDTH and rows >= #LOGO + 1 + #HINTS then
+    for n = 1, #LOGO do
+      lines[n] = letters(n, centre(WIDTH))
+    end
+  else
+    lines[1] = { { centre(7) .. "nominal", "bold" } }
+  end
+  local n = cols >= 24 and math.min(#HINTS, rows - #lines - 1) or 0
+  if n > 0 then
+    lines[#lines + 1] = ""
+    local room = math.min(cols - 19, 46) -- for what a key does, beside it and its name
+    local left = centre(room >= 20 and 17 + room or 17)
+    for i = 1, n do
+      local key, name, what = util.keys(HINTS[i][1]), HINTS[i][2], HINTS[i][3]
+      lines[#lines + 1] = {
+        { left .. key .. (" "):rep(9 - maki.ui.display_width(key)), "keybind_key" },
+        { ("%-8s"):format(name), "bold" },
+        { room >= 20 and util.short(what, room) or "", "dim" },
+      }
+    end
+  end
+  for _ = 1, (rows - #lines) // 2 do
+    table.insert(lines, 1, "")
   end
   return lines
 end
@@ -104,11 +143,58 @@ local function empty()
   return #(maki.session.messages({ last = 1 }) or {}) == 0
 end
 
-local function show()
+local show
+
+-- While the start screen {mine} is up: it goes once the chat begins, comes anew with another size and makes room for a long input
+local function watch(mine, height, cols, every)
+  local shrunk, looked = 0, 0
+  maki.async.spawn(function()
+    -- A command, a "!" line or a background job can fill the chat without a turn
+    while win == mine and mine:is_open() do
+      maki.async.sleep(100)
+      local now = maki.ui.terminal_size()
+      if win ~= mine then
+        return
+      elseif not empty() then
+        return M.hide()
+      elseif now and now.cols .. "x" .. now.rows ~= size then
+        return show()
+      end
+      looked += 1
+      if every and looked % 10 == 0 then
+        every()
+      end
+      -- A message of several lines needs the room
+      local st = maki.ui.input()
+      local extra = -1
+      for line in ((st and st.text or "") .. "\n"):gmatch("([^\n]*)\n") do
+        extra += 1 + maki.ui.display_width(line) // math.max(cols - 12, 1)
+      end
+      -- The list of commands opens in what is left between this and the input: give it all of that
+      if st and st.text:find("^/%S*$") then
+        extra = height
+      end
+      if extra ~= shrunk then
+        shrunk = extra
+        mine:set_config({ height = math.max(height - extra, 1) })
+      end
+    end
+  end)
+end
+
+show = function()
   M.hide()
   local term = maki.ui.terminal_size()
-  if not term or term.cols < 64 or term.rows < 22 or not empty() then
+  if not term or not empty() then
     return
+  end
+  if term.cols < COLS or term.rows < ROWS then
+    local height = math.max(term.rows - 6, 1)
+    size = term.cols .. "x" .. term.rows
+    local buf = maki.ui.buf()
+    buf:set_lines(small(term.cols, height))
+    win = maki.ui.open_win(buf, { split = "above", height = height, border = "none", focus = false })
+    return watch(win, height, term.cols)
   end
   -- In place of maki's greeting. A split, not a float: maki's own windows (/model, /usage, /help) then open over it.
   local cols, height = term.cols, term.rows - (term.rows >= 34 and 7 or 6) -- a tall window has air above the bottom bar
@@ -181,43 +267,13 @@ local function show()
     end
   end)
 
-  local shrunk, looked = 0, 0
-  maki.async.spawn(function()
-    -- A command, a "!" line or a background job can fill the chat without a turn
-    while win == mine and mine:is_open() do
-      maki.async.sleep(100)
-      local now = maki.ui.terminal_size()
-      if win ~= mine then
-        return
-      elseif not empty() then
-        return M.hide()
-      elseif now and now.cols .. "x" .. now.rows ~= size then
-        return show()
-      end
-      looked += 1
-      if looked % 10 == 0 then
-        local new = (maki.model.get() or {}).spec
-        if new ~= spec then -- the light turns into that of the new model
-          spec, touched = new, motion.clock()
-          waves[#waves + 1] = { x = cols / 2, at = touched, power = 1.5, r = 0, k = 0 }
-        end
-        fresh()
-      end
-      -- A message of several lines needs the room
-      local st = maki.ui.input()
-      local extra = -1
-      for line in ((st and st.text or "") .. "\n"):gmatch("([^\n]*)\n") do
-        extra += 1 + maki.ui.display_width(line) // math.max(cols - 12, 1)
-      end
-      -- The list of commands opens in what is left between this and the input: give it all of that
-      if st and st.text:find("^/%S*$") then
-        extra = height
-      end
-      if extra ~= shrunk then
-        shrunk = extra
-        mine:set_config({ height = math.max(height - extra, 1) })
-      end
+  watch(mine, height, cols, function()
+    local new = (maki.model.get() or {}).spec
+    if new ~= spec then -- the light turns into that of the new model
+      spec, touched = new, motion.clock()
+      waves[#waves + 1] = { x = cols / 2, at = touched, power = 1.5, r = 0, k = 0 }
     end
+    fresh()
   end)
 end
 

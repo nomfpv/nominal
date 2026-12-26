@@ -239,12 +239,49 @@ pub fn pop(dir: Option<PathBuf>) -> Result<u8> {
     Ok(0)
 }
 
+/// The size of a new window in cells: room for the whole start screen. A terminal's own default may be far smaller.
+const WINDOW_SIZE: &str = "140,40";
+
 /// Windows Terminal with the Nominal profile, in a new window ("new") or as a tab of the one in front ("0")
 fn terminal(window: &str, dir: &std::path::Path) -> Command {
     let mut cmd = Command::new(sys::which("wt").unwrap_or_else(|| "wt.exe".into()));
-    // A ; would start another command there
-    cmd.args(["-w", window, "new-tab", "-p", "Nominal", "-d"]).arg(dir.to_string_lossy().replace(';', "\\;"));
+    cmd.args(terminal_args(window, dir, window == "new" && knows_size(&terminal_packages())));
     cmd
+}
+
+fn terminal_args(window: &str, dir: &std::path::Path, sized: bool) -> Vec<String> {
+    let mut args = vec!["-w".to_owned(), window.to_owned()];
+    // For the whole of wt, so before the command
+    if sized {
+        args.extend(["--size".to_owned(), WINDOW_SIZE.to_owned()]);
+    }
+    args.extend(["new-tab", "-p", "Nominal", "-d"].map(str::to_owned));
+    // A ; would start another command there
+    args.push(dir.to_string_lossy().replace(';', "\\;"));
+    args
+}
+
+/// The installed Windows Terminals, as the registry names them: `...\Microsoft.WindowsTerminal_1.25.3551.0_x64__...`
+fn terminal_packages() -> String {
+    const KEY: &str = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let mut cmd = Command::new("reg.exe");
+    cmd.args(["query", KEY, "/k", "/f", "Microsoft.WindowsTerminal"]);
+    sys::no_window(&mut cmd);
+    cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// `--size` came with Windows Terminal 1.17. An older one refuses to open with it, so only a version that is known to be newer gets
+/// it (one that did not come from the Store is not known).
+fn knows_size(packages: &str) -> bool {
+    let mut versions = packages
+        .lines()
+        .filter_map(|line| {
+            let name = line.rsplit('\\').next()?;
+            let mut n = name.strip_prefix("Microsoft.WindowsTerminal")?.split('_').nth(1)?.split('.').map(str::parse::<u32>);
+            Some((n.next()?.ok()?, n.next()?.ok()?))
+        })
+        .peekable();
+    versions.peek().is_some() && versions.all(|v| v >= (1, 17))
 }
 
 /// `nominal` typed in another profile or terminal: only the Nominal profile has the shader, so it opens there.
@@ -289,6 +326,25 @@ mod tests {
         assert_eq!(no_proxy("*", &["127.0.0.1"]), "*");
         let v6 = local::Server { id: "local", name: "", url: "http://[fd00::1]:1234".into(), models: Vec::new() };
         assert_eq!(v6.host(), "fd00::1");
+    }
+
+    #[test]
+    fn a_new_window_gets_a_size() {
+        let dir = std::path::Path::new("a;b");
+        assert_eq!(terminal_args("new", dir, true), ["-w", "new", "--size", "140,40", "new-tab", "-p", "Nominal", "-d", "a\\;b"]);
+        assert_eq!(terminal_args("0", dir, false), ["-w", "0", "new-tab", "-p", "Nominal", "-d", "a\\;b"]);
+    }
+
+    #[test]
+    fn only_a_newer_terminal_is_asked_for_a_size() {
+        let package = |name: &str| format!("HKEY_CURRENT_USER\\Software\\Packages\\{name}_x64__8wekyb3d8bbwe\r\n");
+        assert!(knows_size(&package("Microsoft.WindowsTerminal_1.25.3551.0")));
+        assert!(knows_size(&package("Microsoft.WindowsTerminalPreview_1.17.1023.0")));
+        assert!(!knows_size(&package("Microsoft.WindowsTerminal_1.16.10261.0")));
+        let both = package("Microsoft.WindowsTerminal_1.12.1.0") + &package("Microsoft.WindowsTerminalPreview_1.20.1.0");
+        assert!(!knows_size(&both));
+        assert!(!knows_size(""));
+        assert!(!knows_size("End of search: 0 match(es) found."));
     }
 
     #[test]

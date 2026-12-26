@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.3.1
 
 - A chat of Claude Code opened with /resume-claude goes on in that very chat of Claude Code when Claude answers, no copy:
   Claude Code's /resume has all that was said in nominal, and what was said in Claude Code since is there the next time

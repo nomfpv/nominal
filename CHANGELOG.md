@@ -1,6 +1,6 @@
 # What's new
 
-## Next
+## 2.2.8
 
 - Ctrl+Enter sends now, like Alt+S, in terminals that tell it from Enter (Konsole does). With the input empty it passes
   what waits in the queue into Claude's work at once

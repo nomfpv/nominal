@@ -1,10 +1,11 @@
 # What's new
 
-## Unreleased
+## 2.4.0
 
 - **Phone app** for Android and iOS (`phone/`), with `nominal-remote`, a small service for the PC (`crates/remote`, Linux and
   Windows): see and steer every running nominal over the local network or a VPN, without SSH, start a new one in any folder,
-  send photos into a chat, and be told when one needs an answer. Not in the packages yet: docs/PHONE.md says how to build it
+  send photos into a chat, and be told when one needs an answer. The service comes with nominal:
+  `nominal-remote install`, then scan the code with the app. The app itself is a file of this release. docs/PHONE.md
 - **Dictation**: `Alt+M` or `/voice`, speak German or English, press again, and the words are in the input, not sent.
   `Enter` while recording finishes and sends, `Esc` throws it away. Windows and Linux
 - It all runs on your computer, inside maki (`patches/maki-voice.patch`): NVIDIA's Parakeet TDT 0.6b v3 with the Rust

@@ -11,6 +11,11 @@
   "Vibe week" item of `/bar`), `/usage`, the side and the start screen show both, and `/handoff` warns at 90% and
   offers on the week like on the others
 - `/model` says for every model what it can do: `tools, images` or `no tools, no images` between tier and price
+## Next
+
+- A command of Claude's in the background is known by its command again, and a click on it shows its output live: Claude
+  Code lists it before it says which call started it. Its own agents are only on the board then too
+
 
 ## 2.4.1
 

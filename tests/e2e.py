@@ -2847,13 +2847,15 @@ def answer(prompt):
         threading.Timer(4, lambda: inbox.put({"type": "news"})).start()
     if "bgboth" in last:  # an agent of its own and a command, both in the background
         now = int(time.time() * 1000)
-        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "g1", "name": "Agent", "input": {"description": "Port the phase", "prompt": "look", "run_in_background": True}}]}})
-        out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": "tg1", "tool_use_id": "g1", "description": "Port the phase", "task_type": "local_agent"})
-        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "long job", "run_in_background": True}}]}})
-        out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": "tb1", "tool_use_id": "b1", "description": "Long job", "task_type": "local_bash"})
-        out({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "tg1", "description": "Port the phase", "start_time": now},
-                                                                          {"task_id": "tb1", "description": "Long job", "start_time": now},
-                                                                          {"task_id": "tx9", "description": "Untracked one", "start_time": now}]})
+        listed = []
+        def starts(task, id, name, description, input, kind):  # like claude: the list comes before the word which call it was
+            out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": {**input, "run_in_background": True}}]}})
+            listed.append({"task_id": task, "description": description, "start_time": now})
+            out({"type": "system", "subtype": "background_tasks_changed", "tasks": listed})
+            out({"type": "system", "subtype": "task_started", "session_id": session, "task_id": task, "tool_use_id": id, "description": description, "task_type": kind})
+        listed.append({"task_id": "tx9", "description": "Untracked one", "start_time": now})
+        starts("tg1", "g1", "Agent", "Port the phase", {"description": "Port the phase", "prompt": "look"}, "local_agent")
+        starts("tb1", "b1", "Bash", "Long job", {"command": "long job"}, "local_bash")
         used("g1", "Agent started in the background")
         path = os.path.join(here, "long-job.output")
         open(path, "w", encoding="utf-8").write("LIVE-LINE-1\n")

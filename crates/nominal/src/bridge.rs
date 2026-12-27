@@ -458,6 +458,8 @@ struct Spent {
     /// The file each command in the background writes its output into
     outputs: HashMap<String, String>,
     tasks: HashMap<String, String>,
+    /// What runs in the background, as claude last listed it
+    behind: Vec<Value>,
     /// Its list of what is to do: id, text, state
     todo: Vec<Todo>,
     /// For maki
@@ -677,6 +679,16 @@ impl Spent {
 
     fn tell_todo(&self) {
         self.set("todo", self.todo.iter().map(|t| json!({"text": t.text, "state": t.state})).collect());
+    }
+
+    /// claude lists a command before it says which call started it, and the file with its output comes last: told again each time
+    fn tell_background(&self) {
+        let one = |t: &Value| {
+            let id = t["task_id"].as_str().and_then(|t| self.tasks.get(t));
+            json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i)),
+                "output": id.and_then(|i| self.outputs.get(i))})
+        };
+        self.set("background", self.behind.iter().map(one).collect());
     }
 
     fn step(&mut self, read: u64, written: u64, cached: u64, main: bool) {
@@ -986,11 +998,7 @@ impl Spent {
                     e["message"]["content"].as_array().into_iter().flatten().find_map(|c| c["tool_use_id"].as_str()),
                 ) {
                     self.outputs.insert(id.into(), path.into());
-                    self.change(|v| {
-                        for b in v["background"].as_array_mut().into_iter().flatten().filter(|b| b["id"] == id) {
-                            b["output"] = path.into();
-                        }
-                    });
+                    self.tell_background();
                 }
                 for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result") {
                     list_number(&mut self.todo, c["tool_use_id"].as_str().unwrap_or(""), &c["content"], &e["tool_use_result"]);
@@ -1011,6 +1019,7 @@ impl Spent {
                 }
                 if let (Some(task), Some(id)) = (e["task_id"].as_str(), e["tool_use_id"].as_str()) {
                     self.tasks.insert(task.into(), id.into());
+                    self.tell_background();
                 }
             }
             Some("system") if e["subtype"] == "task_notification" => {
@@ -1029,13 +1038,8 @@ impl Spent {
                 }
             }
             Some("system") if e["subtype"] == "background_tasks_changed" => {
-                let one = |t: &Value| {
-                    let id = t["task_id"].as_str().and_then(|t| self.tasks.get(t));
-                    json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i)),
-                        "output": id.and_then(|i| self.outputs.get(i))})
-                };
-                let all: Value = e["tasks"].as_array().into_iter().flatten().map(one).collect();
-                self.set("background", all);
+                self.behind = e["tasks"].as_array().cloned().unwrap_or_default();
+                self.tell_background();
             }
             _ => {}
         }

@@ -1,5 +1,10 @@
 # What's new
 
+## Next
+
+- A command of Claude's in the background is known by its command again, and a click on it shows its output live: Claude
+  Code lists it before it says which call started it. Its own agents are only on the board then too
+
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

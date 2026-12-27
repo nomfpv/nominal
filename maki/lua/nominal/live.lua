@@ -709,6 +709,10 @@ maki.api.register_tool({
       maki.notify(title .. ": " .. input.message, "warn")
       return "Shown in the terminal, since the user is connected over SSH."
     end
+    if not require("nominal.alerts").on() then
+      maki.notify(title .. ": " .. input.message, "warn")
+      return "Shown in the terminal only: the user turned desktop notifications off. Don't rely on them having seen it."
+    end
     local args = { "_notify", title, input.message }
     if input.needs_action then
       args[4] = "stay"

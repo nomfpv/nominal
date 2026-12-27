@@ -47,7 +47,7 @@ end
 
 maki.setup({
   always_yolo = true, -- no questions before commands
-  always_thinking = env("NOMINAL_FAST") and "off" or env("NOMINAL_EFFORT") or "high",
+  always_thinking = require("nominal.think").start(),
   -- The number people set is the one they see. The summary is written a little before it is reached.
   context_window = compact,
   ui = {
@@ -81,6 +81,7 @@ require("nominal.commands").setup(keys)
 require("nominal.voice")
 require("nominal.goal")
 require("nominal.agents").setup()
+require("nominal.alerts")
 require("nominal.live")
 require("nominal.view")
 require("nominal.claude_chats")

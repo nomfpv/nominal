@@ -137,7 +137,7 @@ end
 M.offered = { allowed = {}, default = nil, defaults = {} }
 
 -- The model maki starts with: the one from -m, else the one chosen last if it is offered, else the first choice
-local function start_model()
+function M.start_model()
   local asked = M.env("NOMINAL_MODEL")
   if asked then
     return asked
@@ -159,7 +159,7 @@ function M.model(session)
   if chat and chat.status ~= "stored" and chat.model then
     return chat.model
   end
-  return start_model()
+  return M.start_model()
 end
 
 return M

@@ -250,7 +250,7 @@ maki.api.register_command({
         return maki.ui.flash(why or ('No model with "' .. arg .. '" among yours. /model lists them all'))
       end
     end
-    local ok, err = maki.model.set({ spec = spec })
+    local ok, err = maki.model.set({ spec = spec, thinking = require("nominal.think").with(spec) })
     if not ok then
       return maki.ui.flash(tostring(err))
     end

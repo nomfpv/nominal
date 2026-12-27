@@ -210,6 +210,9 @@ class Box:
         env["HTTP_PROXY"] = env["HTTPS_PROXY"] = env["ALL_PROXY"] = "http://127.0.0.1:9"
         env["NO_PROXY"] = "127.0.0.1,localhost"
         env["NOMINAL_KEY_STORE"] = str(self.root / "keys")
+        # the desktop notifications of the tests don't go to the desktop of the one who runs them
+        env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(self.root / "no-bus")
+        self.program("notify-send", "import sys, pathlib; pathlib.Path(sys.argv[0]).with_name('notified.txt').write_text(' '.join(sys.argv[1:]))")
         return env
 
     def program(self, name, code):
@@ -319,7 +322,7 @@ class Maki:
     def problems(self):
         """Warnings and errors in maki.log that are not to be expected."""
         expected = ("failed to create provider", "keyboard enhancement", '"keymap shadowed by plugin","key":"<C-x>"',
-                    "catalog", "failed to list models")
+                    "catalog", "failed to list models", "desktop notification failed")
         return [l for l in self.box.logs().split("\n")
                 if ('"level":"WARN"' in l or '"level":"ERROR"' in l) and not any(e in l for e in expected)]
 
@@ -1255,6 +1258,170 @@ def last_model(check):
         for maki in check.makis:
             maki.term.kill()
         box.remove()
+
+
+@test
+def notifications(check):
+    """/notifications off: neither maki nor the model sends one to the desktop. Without a bus maki's own fail, and it logs that"""
+    if WINDOWS or MAC:
+        return check(True, "Linux only: the others have no desktop to stand in for")
+    m = check.maki(answering({"ping": [("notify_user", {"message": "plug it in"})], "slowly": bash("sleep 1")}))
+    sent = m.box.bin / "notified.txt"
+    tried = lambda: m.box.logs().count("desktop notification failed")
+
+    def behind(text):
+        """An answer that ends while another window is in front"""
+        n = len(m.main_chats())
+        m.send(text)
+        m.key(ESC + "[O")
+        m.wait_chats(n + 2)
+        time.sleep(1.5)
+
+    m.ready()
+    behind("ping")
+    check(sent.exists(), "the model's goes to the desktop", m.screen())
+    behind("slowly")
+    check(tried() > 0, "maki's own too, when it is done", m.box.logs()[-600:])
+    m.send("/notifications off")
+    check(m.wait("notifications are off"), "turned off", m.screen())
+    sent.unlink()
+    before = tried()
+    behind("ping")
+    check("turned desktop notifications off" in tool_results(m.main_chats()[-1]["body"])[-1], "the model hears it",
+          tool_results(m.main_chats()[-1]["body"])[-1:])
+    behind("slowly")
+    check(not sent.exists(), "none of the model on the desktop")
+    check(tried() == before, "and none of maki", (before, tried()))
+    m.send("/notifications")
+    check(m.wait("notifications are on"), "and on again", m.screen())
+    behind("ping")
+    behind("slowly")
+    check(sent.exists() and tried() > before, "then they come again", (before, tried()))
+
+
+def thinking(m):
+    return m.main_chats()[-1]["body"].get("reasoning_effort")
+
+
+def ask_thinking(check, m, text, want, what):
+    """Sends a message; the request must have the level"""
+    n = len(m.main_chats())
+    m.send(text)
+    m.wait_chats(n + 1)
+    check(thinking(m) == want, what, thinking(m))
+    m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 8)
+    time.sleep(0.3)
+
+
+def pick_model(m, name):
+    m.send("/model")
+    m.wait("Models")
+    m.type(name)
+    m.key(ENTER, 0.8)
+
+
+@test
+def thinking_default(check):
+    """/thinking-default: each model has its level when a chat starts with it or changes to it"""
+    m = check.maki(keys=("api",))
+    file = m.box.home / ".nominal" / "thinking.json"
+    saved = lambda: json.loads(file.read_text("utf-8")) if file.exists() else {}
+    m.ready()
+    m.send("/effort low")
+    time.sleep(0.4)
+    pick_model(m, "glm-5-4")
+    ask_thinking(check, m, "nothing set", "low", "without a setting the level goes along to the next model")
+    m.send("/thinking-default max")
+    check(m.wait(lambda: saved() == {"models": {"mistral-api/zai-glm-5-4": "max"}}), "saved for the model in use", saved())
+    ask_thinking(check, m, "at once", "max", "the open chat has it at once")
+    m.send("/effort low")
+    time.sleep(0.4)
+    ask_thinking(check, m, "only here", "low", "/effort still changes the open chat")
+    m.send("/clear")
+    m.wait(LOGO)
+    time.sleep(0.4)
+    ask_thinking(check, m, "a new chat", "max", "a new chat starts with the model's level")
+    pick_model(m, "mistral-5-flash")
+    ask_thinking(check, m, "another model", "high", "a model without its own takes that of all others")
+    m.send("/thinking-default")
+    check(m.wait("All other models") and m.wait("in use") and "codestral" not in m.screen(), "the list has the models that think", m.screen())
+    m.key(ENTER, 0.5)
+    m.type("low")
+    m.key(ENTER, 0.5)
+    check(m.wait(lambda: "All other models" in m.screen() and saved().get("all") == "low"), "one level for all others", m.screen())
+    m.key(ESC, 0.5)
+    ask_thinking(check, m, "all others", "low", "the open chat has that too")
+    pick_model(m, "glm-5-4")
+    ask_thinking(check, m, "back again", "max", "back at the first model it is its own level")
+    m.send("/thinking-default lots")
+    check(m.wait("or without a level"), "a level that doesn't exist is told", m.screen())
+    check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+
+
+@test
+def thinking_default_start(check):
+    """The next start has it from the first message; an earlier chat and `nominal fast` don't take it"""
+    default = {"all": "low", "models": {"mistral-vibe/deepseek-v4-1-flash-1017": "max", "x/y": "lots"}}
+    box = Box({"home/.nominal/thinking.json": json.dumps(default)})
+    check.boxes.append((Mock(), box))
+    first = check.maki(box=box)
+    first.ready()
+    ask_thinking(check, first, "start", "max", "a start has the level of its model")
+    first.send("/effort off")
+    time.sleep(0.4)
+    ask_thinking(check, first, "changed", "none", "changed for this chat")
+    first.send("/quit")
+    first.wait(lambda: not first.term.running(), 8)
+    old = check.maki(box=box, args=("-c",))
+    old.ready()
+    ask_thinking(check, old, "an earlier chat", "none", "an earlier chat goes on as it was")
+    old.send("/quit")
+    old.wait(lambda: not old.term.running(), 8)
+    fast = check.maki(box=box, env={"NOMINAL_FAST": "1"})
+    fast.ready()
+    ask_thinking(check, fast, "fast", "none", "nominal fast stays without thinking")
+    worker = check.maki(box=box, env={"NOMINAL_EFFORT": "high"})
+    worker.ready()
+    ask_thinking(check, worker, "worker", "high", "a worker keeps the effort it was given")
+
+
+@test
+def thinking_default_phone(check):
+    """A model chosen on the phone comes with its level too"""
+    box = Box({"home/.nominal/thinking.json": json.dumps({"models": {"claude-sub/claude-opus-5-6": "max"}, "all": "low"})})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    phone = Phone(box)
+    try:
+        listed = phone.find(lambda l: l.get("t") == "sessions" and l.get("list"), 15)
+        if not check(listed, "the phone sees the chat", phone.got):
+            return
+        inst, first = listed["inst"], listed["list"][0]
+        check(first["thinking"] == "max", "the first chat has the level of its model", first)
+        now = lambda s: next((c["thinking"] for l in reversed(phone.got) if l.get("t") == "sessions" for c in l["list"] if c["id"] == s), None)
+        models = [x["id"] for x in phone.ask(inst=inst, do="models")["data"]]
+        other = next(x for x in models if x != first["model"])
+        phone.ask(inst=inst, do="model", s=first["id"], model=other)
+        check(m.wait(lambda: now(first["id"]) == "low"), "another model has the level of all others", (other, now(first["id"])))
+        phone.ask(inst=inst, do="prompt", s=first["id"], text="hello there")
+        check(m.wait("Claude answers"), "it is a chat now", m.screen())
+        time.sleep(0.5)
+        second = phone.ask(inst=inst, do="new")["data"]
+        check(second != first["id"] and m.wait(lambda: now(second) == "low"), "a new chat has it as well", now(second))
+        # The first chat is behind the new one: it gets the level when it comes to the front
+        phone.ask(inst=inst, do="model", s=first["id"], model=first["model"])
+        phone.ask(inst=inst, do="focus", s=first["id"])
+        check(m.wait(lambda: now(first["id"]) == "max"), "one behind another gets it in front", now(first["id"]))
+        phone.ask(inst=inst, do="thinking", s=first["id"], level="low")
+        phone.ask(inst=inst, do="focus", s=second)
+        time.sleep(0.4)
+        phone.ask(inst=inst, do="focus", s=first["id"])
+        time.sleep(0.6)
+        check(now(first["id"]) == "low", "going back and forth changes nothing", now(first["id"]))
+        check(not m.problems(), "no warnings", m.problems())
+    finally:
+        phone.close()
 
 
 @test

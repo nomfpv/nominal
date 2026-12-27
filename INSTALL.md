@@ -222,7 +222,9 @@ has the action "API keys".
 | `F1`, `/menu` | menu with everything, type to search |
 | `Ctrl+L`, `/model` | choose the model |
 | `/handoff [model]` | go on with another model, e.g. when a limit of the one in use is used up (`/handoff gemini` picks one by name); after a failed answer it continues it at once |
-| `Alt+T`, `/thinking`, `/effort` | how long it thinks |
+| `Alt+T`, `/thinking`, `/effort` | how long it thinks, in this chat |
+| `/thinking-default [level]` | how long each model thinks at first: whenever a chat starts with it or changes to it. With a level for the model in use, without one a list of all models. An earlier chat goes on as it was, and `nominal fast` stays without thinking |
+| `/notifications [off, on]` | desktop notifications, in all windows at once: when an answer is done or needs you, and those the model sends |
 | `Tab` | switch between planning and building |
 | `Esc Esc` | stop the answer; when idle: go back to an earlier message |
 | `Alt+G`, `/go [remark]` | continue after a stop |

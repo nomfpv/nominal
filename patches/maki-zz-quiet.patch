@@ -1,0 +1,31 @@
+diff --git a/maki-ui/src/terminal.rs b/maki-ui/src/terminal.rs
+index 6c4aaa4..b08c184 100644
+--- a/maki-ui/src/terminal.rs
++++ b/maki-ui/src/terminal.rs
+@@ -131,7 +131,9 @@ impl TerminalNotifier {
+ 
+     pub(crate) fn notify(&self, message: &str, reason: &str) -> std::io::Result<()> {
+         if matches!(self.notifier, ResolvedNotifier::Notify) {
+-            desktop_notification(message, reason);
++            if !notifications_off() {
++                desktop_notification(message, reason);
++            }
+             return Ok(());
+         }
+         write_sequence(&notification_sequence(self.notifier, self.mux, message))
+@@ -436,6 +438,15 @@ fn notification_sequence(notifier: ResolvedNotifier, mux: TerminalMux, message:
+     }
+ }
+ 
++/// `/notifications off` in nominal. Read every time, so that it holds in all
++/// windows at once.
++fn notifications_off() -> bool {
++    maki_storage::paths::home().is_some_and(|home| {
++        std::fs::read_to_string(home.join(".nominal").join("notifications"))
++            .is_ok_and(|text| text.trim() == "off")
++    })
++}
++
+ fn desktop_notification(message: &str, reason: &str) {
+     let message = sanitize_notification_message(message);
+     let reason = reason.to_string();

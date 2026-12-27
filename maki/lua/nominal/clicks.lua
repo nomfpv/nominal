@@ -63,13 +63,15 @@ on("ChatItemClicked", function(data)
   end
 end)
 
-maki.keymap.set({ "n", "i" }, "<M-Up>", function()
-  maki.async.spawn(function()
-    maki.ui.action("prev_message")
-  end)
-end, { desc = "To your message before" })
-maki.keymap.set({ "n", "i" }, "<M-Down>", function()
-  maki.async.spawn(function()
-    maki.ui.action("next_message")
-  end)
-end, { desc = "To your next message, then to the end" })
+-- nominal: Ctrl+arrows arrive in every terminal, Option+arrows only with Option as Meta on a Mac
+local function message(dir, action, desc)
+  for _, mod in ipairs({ "M-", "C-" }) do
+    maki.keymap.set({ "n", "i" }, "<" .. mod .. dir .. ">", function()
+      maki.async.spawn(function()
+        maki.ui.action(action)
+      end)
+    end, { desc = desc })
+  end
+end
+message("Up", "prev_message", "To your message before")
+message("Down", "next_message", "To your next message, then to the end")

@@ -367,7 +367,10 @@ local function send_now(ev)
   end
   sent(st, 50)
 end
-maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, without waiting for the answer or command" })
+-- nominal: on a Mac Option+S types "ß", there the chord Ctrl+X Ctrl+S below is the key
+if not util.MAC then
+  maki.keymap.set("i", "<M-s>", send_now, { desc = "Send now, without waiting for the answer or command" })
+end
 maki.keymap.set("i", "<C-CR>", send_now, { desc = "Send now, without waiting for the answer or command" })
 if util.MAC then -- maki binds only Alt+T itself
   util.alt("t", function()

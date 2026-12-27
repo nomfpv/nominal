@@ -1,6 +1,6 @@
 # nominal in detail
 
-The short version is in [README.md](README.md). Inside nominal, **F1** shows everything it can do.
+The short version is in [README.md](README.md). Inside nominal, **F1** shows everything it can do (on a Mac: **fn F1**, or `/menu`).
 
 - [Installing](#installing)
 - [Keys and costs](#keys-and-costs)
@@ -240,7 +240,7 @@ has the action "API keys".
 | `Alt+B`, `/side` | the column on the right, in turn: plan, changes and workers / everything (speed, times, tokens, limits, git, your questions) / hidden (window of 116 columns or more) |
 | `/speed` | how fast your models really are here, the fastest first. Enter switches to one |
 | `/effects` | light and movement: `on`, `off`, or `glow` for the pictures by the graphics card |
-| `Alt+R` | read the live output in a big window and scroll back |
+| `Alt+R` | read the live output in a big window and scroll back (`Space` `b` a page, `g` `G` to the start/end) |
 | `Ctrl+S` | insert a file into your message |
 | `!command`, `!!command` | run a command yourself; `!!` hides it from the model |
 | `/new`, `/clear` | new chat |
@@ -263,6 +263,9 @@ On a Mac nominal shows `⌃` for `Ctrl` and `⌥` (Option) for `Alt`. The keys a
 | `⌃X ⌃U` | `Alt+Z` (undo typing) | `⌥Z` types `Ω`. The same as in the shell |
 | `⌃X ⌃E` | `Alt+O` (message in your editor) | `⌥O` types `ø`. The same as in the shell |
 | `fn F1` | `F1` | alone it changes the brightness, unless the F keys are set to be standard function keys. `/menu` does the same |
+| `fn ↑` `fn ↓` | `PgUp` `PgDn` | a Mac keyboard has no such keys; `Space` `b` always work |
+| `⌃J` | `Shift+Enter` (newline in a question) | in most Mac terminals Shift+Enter arrives as plain Enter and submits |
+| `⌃N` | `Ctrl+Alt+G` (scroll to the end of the chat) | in a Mac terminal Ctrl+Alt+G arrives as Ctrl+G, which is scroll to the start |
 
 In most terminals Option types a character: `⌥W` is `∑`. nominal takes these characters (`∂ © ® † √ ∑ ≈`) as the shortcut, so
 there is nothing to set up. To have one in a message, paste it. On layouts where Option and that letter type something else (like
@@ -316,7 +319,7 @@ maki's folder is `%APPDATA%\maki` on Windows and `~/.config/maki` on Linux and m
 - `AGENTS.md` or `CLAUDE.md` in a project: rules for that project, read by every model. If a folder has both,
   `AGENTS.md` is used.
 
-The three files in `~/.nominal` open from the **F1** menu under Settings. A change applies from your next message.
+The three files in `~/.nominal` open from the **F1** menu under Settings (**fn F1** on a Mac). A change applies from your next message.
 Background agents do not get these three files.
 
 The other files nominal writes there are replaced by every update.
@@ -363,7 +366,7 @@ and its report or what went wrong.
 | Key there | Does |
 |---|---|
 | `↑` `↓` | choose a worker |
-| `PgUp` `PgDn` | scroll what it did |
+| `Space` `b` | a page down / up in what it did |
 | `Tab` | all, working, failed, done |
 | `Enter` | open this one in place of the chat |
 | `x`, `X` twice | stop this one, stop all |

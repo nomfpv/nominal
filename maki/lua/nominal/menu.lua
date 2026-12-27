@@ -140,7 +140,7 @@ local function menu()
   end
 end
 
-maki.api.register_command({ name = "/menu", description = "Everything nominal can do, with search (F1)", handler = menu })
+maki.api.register_command({ name = "/menu", description = "Everything nominal can do, with search (" .. util.keys("F1") .. ")", handler = menu })
 maki.keymap.set({ "n", "i" }, "<F1>", function()
   maki.async.spawn(menu) -- keys wait for their handler, the menu must not hold them up
 end, { desc = "Menu" })

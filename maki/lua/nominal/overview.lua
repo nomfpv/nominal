@@ -121,7 +121,7 @@ local function open(session)
   local win = maki.ui.open_win(buf, {
     title = " Workers ", width = "100%", height = "100%", closable = true,
     footer = {
-      { "↑↓", "choose" }, { "PgUp PgDn", "scroll" }, { "Tab", "filter" }, { "Enter", "open it" }, { "x", "stop" }, { "X", "stop all" }, { "Esc", "close" },
+      { "↑↓", "choose" }, { "Space b", "scroll" }, { "Tab", "filter" }, { "Enter", "open it" }, { "x", "stop" }, { "X", "stop all" }, { "Esc", "close" },
     },
   })
   local filter, chosen, top, follow, from, only, sure = 1, nil, 0, true, 1, false, 0
@@ -258,7 +258,7 @@ local function open(session)
         top, follow = key == "<Home>" and 0 or math.huge, false
       elseif key == "<PageDown>" or key == "<Space>" then
         top, follow, reads = top + page, false, true
-      elseif key == "<PageUp>" then
+      elseif key == "<PageUp>" or key == "b" then
         top, follow, reads = math.max(top - page, 0), false, true
       elseif key == "<Tab>" then
         filter = filter % #FILTERS + 1

@@ -1,7 +1,7 @@
 # Builds every package with the same code as on a developer's machine (cargo xtask package):
 # .deb, .rpm and Arch in containers, the Windows installer, the macOS .pkg.  Pushing a tag
 # vX.Y.Z publishes a release once Linux is built; Windows and macOS take longer and are added to
-# that release, each when it is done.  A manual run only leaves the packages as artifacts.
+# that release, each when it is done, and at last the phone app.  A manual run only leaves the packages as artifacts.
 name: Packages
 # a tag's run is named after it, not after the commit message
 run-name: ${{ github.ref_type == 'tag' && format('nominal {0}', github.ref_name) || 'Packages' }}
@@ -248,6 +248,40 @@ jobs:
           gh release upload "$TAG" *.pkg *.tar.gz sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
           gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v "^$FOLLOWS" > notes.md
           gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+
+  # The app for Android and iOS
+  phone:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/phone.yml
+    secrets:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+
+  # Last, whether Windows and macOS worked or not: nothing else writes sha256sums.txt then. (In their
+  # concurrency group a third one would be thrown out: only one may wait there.)
+  release-phone:
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.phone.result == 'success' && needs.release.result == 'success' }}
+    needs: [phone, release, release-windows, release-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          pattern: "{android,ios}"
+          merge-multiple: true
+      - name: Add the app and its checksums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd packages
+          mv app-arm64-v8a-release.apk nominal-remote-android-arm64.apk
+          mv nominal-remote-unsigned.ipa nominal-remote-ios-unsigned.ipa
+          gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
+          for f in *.apk *.ipa; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
+          gh release upload "$TAG" *.apk *.ipa sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
 
   # Only the newest build cache and build image of each kind are ever used again.
   tidy:

@@ -12,7 +12,7 @@ The running nominals of your computers on the phone: a native app for Android an
 
 `nominal-remote` comes with nominal 2.4.0 and newer.
 
-1. On the phone: install the app from [release 2.4.0](https://github.com/nomfpv/nominal/releases/tag/v2.4.0). Android: `nominal-remote-android-arm64.apk`. iOS: `nominal-remote-ios-unsigned.ipa`, which has to be signed while sideloading (AltStore, SideStore, Sideloadly).
+1. On the phone: install the app from the [newest release](https://github.com/nomfpv/nominal/releases/latest). Android: `nominal-remote-android-arm64.apk`. iOS: `nominal-remote-ios-unsigned.ipa`, which has to be signed while sideloading (AltStore, SideStore, Sideloadly).
 2. On the PC: `nominal-remote install`. It starts now and with every login, and shows a QR code.
 3. In the app: **Scan the code**.
 
@@ -39,6 +39,8 @@ On Windows the firewall asks once: allow it for private networks.
 | Tests | `cargo test -p nominal-remote`, `cd phone && flutter test` |
 
 `cargo xtask install` and every package build the PC service too; the app is built on its own. An own Android signing key goes into `phone/android/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), which git ignores; without it the debug key signs.
+
+A release (a pushed tag) builds the app too, signs the APK with the key in the repository's secrets and adds both files. The version is that of nominal. An APK from your own computer has another key: Android installs it only after the released one is removed.
 
 ## Between the app and nominal-remote
 

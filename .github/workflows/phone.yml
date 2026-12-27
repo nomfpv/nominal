@@ -1,8 +1,16 @@
-# The phone app and its service. Leaves an unsigned IPA, an APK (signed with a debug key) and the service as artifacts.
+# The phone app and its service. Leaves an unsigned IPA, an APK and the service as artifacts. packages.yml runs it for a
+# release and adds the app to it. Releases and manual runs sign the APK with the key in the secrets ANDROID_KEYSTORE (the
+# .jks in base64) and ANDROID_KEY_PROPERTIES (key.properties); pull requests never see it and use a debug key.
 name: Phone
 
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE:
+        required: true
+      ANDROID_KEY_PROPERTIES:
+        required: true
   pull_request:
     paths: ["phone/**", "crates/remote/**", ".github/workflows/phone.yml"]
 
@@ -15,9 +23,12 @@ permissions:
 
 env:
   FLUTTER: 3.50.4
+  # Of the certificate every release was signed with: Android takes an update only with the same one
+  CERTIFICATE: 5abb22ce82759c1319327087ca8e781c89170fa0fd93c8688b9e72a4e18eebfd
 
 jobs:
   service:
+    if: github.ref_type != 'tag'   # there the packages have it
     strategy:
       fail-fast: false
       matrix:
@@ -53,9 +64,32 @@ jobs:
           git clone --quiet --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter pub get --enforce-lockfile
+      # Like nominal itself, 2.4.1 as 20401: a newer version always has a higher number
+      - name: Version
+        run: &version |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -n 1)
+          IFS=. read -r major minor patch <<< "$v"
+          echo "VERSION=--build-name $v --build-number $((major * 10000 + minor * 100 + patch))" >> "$GITHUB_ENV"
       - run: flutter analyze
       - run: flutter test
-      - run: JAVA_HOME="$JAVA_HOME_21_X64" flutter build apk --release --split-per-abi --target-platform android-arm64
+      - name: Signing key
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          test -n "$KEYSTORE" && test -n "$PROPERTIES"
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > android/nominal-remote.jks
+          printf '%s\n' "$PROPERTIES" > android/key.properties
+      - run: JAVA_HOME="$JAVA_HOME_21_X64" flutter build apk --release --split-per-abi --target-platform android-arm64 $VERSION
+      - name: It has the certificate of the releases
+        if: github.event_name != 'pull_request'
+        run: |
+          rm -f android/nominal-remote.jks android/key.properties
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$signer" verify --print-certs build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | tee certs.txt
+          grep -q "SHA-256 digest: $CERTIFICATE" certs.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
@@ -75,7 +109,9 @@ jobs:
       - name: Flutter
         run: *flutter
       - run: flutter pub get --enforce-lockfile
-      - run: flutter build ios --release --no-codesign
+      - name: Version
+        run: *version
+      - run: flutter build ios --release --no-codesign $VERSION
       - name: Unsigned IPA
         run: |
           mkdir -p "$RUNNER_TEMP/ipa/Payload"

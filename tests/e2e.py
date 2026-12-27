@@ -3226,6 +3226,67 @@ def handoff_no_other(check):
 
 
 @test
+def vibe_week(check):
+    """The Vibe weekly limit next to the monthly budget: bar, /usage and the side show both, and /handoff takes
+    the week first: it runs out before the budget does"""
+    def with_week(percent, used):
+        BUDGET["vibe_budget"]["windows"] = [
+            {"name": "month", "amount": 50, "used": 11.7, "usage_percentage": 23.4, "counts_for": "user",
+             "resets_at": "2030-02-01T00:00:00Z"},
+            {"name": "week", "amount": 10, "used": used, "usage_percentage": percent, "counts_for": "user",
+             "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 27 * 86400))},
+        ]
+    try:
+        with_week(62.0, 6.2)
+        m = check.maki(keys=("vibe",))
+        check(m.ready(), "starts", m.screen())
+        check(m.wait(lambda: re.search(r"week .*62%.*Budget .*23%", bar_line(m))),
+              "the bar shows the weekly limit before the budget", bar_line(m))
+        m.send("/usage")
+        check(m.wait(lambda: "Vibe week" in m.screen() and "Vibe budget" in m.screen()
+                     and "6.20 / 10.00" in m.screen() and "11.70 / 50.00" in m.screen(), 10),
+              "/usage shows the week before the budget", m.screen())
+        m.key(ESC, 0.5)
+        m.send("hello")
+        check(m.wait("Mock answer."), "a turn works", m.screen())
+        m.send("/side all")
+        check(m.wait(lambda: "Week" in m.screen() and "Budget" in m.screen(), 10), "the side shows both", m.screen())
+
+        with_week(91.0, 9.1)
+        m = check.maki(keys=("vibe",))
+        m.ready()
+        m.send("hello")
+        check(m.wait("Mock answer."), "the turn works", m.screen())
+        time.sleep(1)  # the budget is asked after the answer
+        m.send("again")
+        check(m.wait(lambda: m.screen().count("Mock answer.") >= 2, 20), "a second turn works", m.screen())
+        check(m.wait(lambda: "of the week used" in m.screen(), 10), "the note at 90% names the week", m.screen())
+
+        with_week(100.0, 10.0)
+
+        def script(body):
+            if "broke" in last_user(body):
+                return reply(status=400, error="the weekly limit is reached")
+            return reply("Vibe answers.")
+
+        v = check.maki(script, keys=("vibe",))
+        v.ready()
+        v.send("hello")
+        check(v.wait("Vibe answers."), "the turn works", v.screen())
+        time.sleep(1)
+        v.send("broke now")
+        check(v.wait("weekly limit is reached", 10), "the error is shown", v.screen())
+        check(v.wait("the week limit is used up", 10) and not v.wait("the budget limit is used up", 3),
+              "the offer names the weekly limit", v.screen())
+        problems = [p for p in v.problems() if "limit is reached" not in p and "remote channel failed" not in p]
+        check(not problems, "no warnings", "\n".join(problems)[:900])
+    finally:
+        BUDGET["vibe_budget"].pop("windows", None)
+        for maki in check.makis:
+            maki.term.kill()
+
+
+@test
 def handoff_goal(check):
     """A running /goal whose turn fails with a used-up limit: /handoff starts exactly one turn with the new model,
     and the goal goes on with it"""
@@ -3987,7 +4048,7 @@ for _, broken in ipairs({ false, "x", { items = 3 } }) do
   check("a broken file is the default", #bar.parse(broken or nil).items == #default.items)
 end
 local c = bar.parse({ items = { "time", "later_thing", "mode", "time", 5 }, sep = "zigzag", meters = "percent", short = { mode = true, time = 1 } })
-check("order is kept, twice is once, unknown ids stay", table.concat(c.items, " ") == "time later_thing mode")
+check("order is kept, twice is once, unknown ids stay", table.concat(c.items, " ") == "time later_thing mode week")
 check("unknown settings are the default", c.sep == "line" and c.meters == "percent" and c.short.mode and not c.short.time)
 check("thresholds", bar.level(0.749) == 0 and bar.level(0.75) == 1 and bar.level(0.899) == 1 and bar.level(0.9) == 2)
 local function pace(used, left)
@@ -4023,10 +4084,10 @@ check("percent only", not table.concat(text(v, { meters = "percent" })):find("\2
 local newer = { table.unpack(require("nominal.baritems").DEFAULT) }
 table.insert(newer, table.find(newer, "seven_day") + 1, "brand_new")
 local old = bar.parse({ items = { "mode", "seven_day", "hint" } }, newer)
-check("a new default item comes once", table.concat(old.items, " ") == "mode seven_day brand_new hint")
+check("a new default item comes once", table.concat(old.items, " ") == "mode seven_day brand_new week hint")
 local gone = bar.parse({ items = { "mode" }, seen = old.seen }, newer)
 check("and stays away once switched off", table.concat(gone.items, " ") == "mode")
-check("what was switched off before stays off", table.concat(bar.parse({ items = { "mode" } }).items, " ") == "mode")
+check("what was switched off before stays off", table.concat(bar.parse({ items = { "mode" } }).items, " ") == "mode week")
 local nine = text(v)[4]
 v.n = 10
 check("nothing shifts from 9 to 10", #text(v)[4] == #nine)

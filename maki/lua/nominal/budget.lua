@@ -38,7 +38,7 @@ local function show(model)
 end
 
 local M = {}
--- { percent, used, total, currency } of a Mistral provider, as last asked
+-- { percent, used, total, currency, windows } of a Mistral provider, as last asked
 function M.of(slug)
   local name = SLUGS[slug or ""]
   return name and cached and cached[name]

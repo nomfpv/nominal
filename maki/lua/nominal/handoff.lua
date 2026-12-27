@@ -169,9 +169,11 @@ local function offer(session, message)
   if not l and said then -- the text alone says it: name a limit only if the text names it (5 hour, weekly)
     local low = text:lower()
     for _, x in ipairs(limits) do
-      local n, unit = x[1]:lower():match("^(%d+)%s+(%a+)")
-      if n and ((low:find(n, 1, true) and low:find(unit:sub(1, 4), 1, true))
-        or (unit:sub(1, 3) == "day" and low:find("week", 1, true))) then
+      local label = x[1]:lower()
+      local n, unit = label:match("^(%d+)%s+(%a+)")
+      local named = (n and low:find(n, 1, true) and low:find(unit:sub(1, 4), 1, true))
+        or ((label == "week" or (unit and unit:sub(1, 3) == "day")) and low:find("week", 1, true))
+      if named then
         l = x
         break
       end

@@ -87,6 +87,9 @@ local GROUPS = {
     { "seven_day", "7 day limit", "how much of the week is used", function(x)
       return window(x, "7 days", "7d")
     end, rank = 80 },
+    { "week", "Vibe week", "how much of the weekly limit is used", function(x)
+      return window(x, "Week", "week")
+    end, rank = 83 },
     { "budget", "Mistral budget", "how much of the budget is used", function(x)
       for _, l in ipairs(x.limits()) do
         if l[1] == "Budget" then
@@ -285,15 +288,15 @@ end
 local EVERYTHING = {
   "mode", "folder", "branch", "changes", "files", "ahead", "commit_age", "model", "thinking", "provider", "context",
   "context_tokens", "window", "tokens", "cost", "work_time", "answers", "last_answer", "title", "five_hour", "seven_day",
-  "budget", "pace", "rate", "average", "first_word", "spark", "workers", "background", "waiting", "todo", "changed_files",
+  "week", "budget", "pace", "rate", "average", "first_word", "spark", "workers", "background", "waiting", "todo", "changed_files",
   "time", "date", "version", "hint",
 }
 
-M.DEFAULT = { "mode", "folder", "branch", "changes", "model", "context", "cost", "five_hour", "seven_day", "budget", "hint" }
+M.DEFAULT = { "mode", "folder", "branch", "changes", "model", "context", "cost", "five_hour", "seven_day", "week", "budget", "hint" }
 M.SETS = {
   { "Minimal", "only what you can't do without", { "mode", "model", "context", "hint" } },
-  { "Standard", "project, model, context, cost and both limits", M.DEFAULT },
-  { "Limits", "how much is left, and how fast it goes", { "mode", "model", "context", "five_hour", "seven_day", "budget", "pace", "hint" } },
+  { "Standard", "project, model, context, cost and the limits", M.DEFAULT },
+  { "Limits", "how much is left, and how fast it goes", { "mode", "model", "context", "five_hour", "seven_day", "week", "budget", "pace", "hint" } },
   { "Developer", "git, speed and what is at work", {
     "mode", "folder", "branch", "changes", "files", "ahead", "commit_age", "model", "context", "tokens", "rate",
     "workers", "background", "todo", "hint",

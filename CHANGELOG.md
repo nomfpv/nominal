@@ -1,5 +1,12 @@
 # What's new
 
+## Unreleased
+
+- The Mistral Vibe weekly limit next to the monthly budget, and the week counts first: the bottom bar (a new
+  "Vibe week" item of `/bar`), `/usage`, the side and the start screen show both, and `/handoff` warns at 90% and
+  offers on the week like on the others
+- `/model` says for every model what it can do: `tools, images` or `no tools, no images` between tier and price
+
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

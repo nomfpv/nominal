@@ -189,9 +189,11 @@ pub fn run(args: &[String]) -> Result<u8> {
         step("Programs");
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         place(&me, &exe("nominal"))?;
-        let window = me.with_file_name(format!("nominal-setup{}", sys::EXE));
-        if window.is_file() {
-            place(&window, &exe("nominal-setup"))?;
+        for name in ["nominal-setup", "nominal-remote"] {
+            let beside = me.with_file_name(format!("{name}{}", sys::EXE));
+            if beside.is_file() {
+                place(&beside, &exe(name))?;
+            }
         }
         if let Some(s) = source {
             write(&bin.join("source"), s.as_bytes())?;
@@ -225,14 +227,16 @@ pub fn run(args: &[String]) -> Result<u8> {
     mcp::first_setup()?;
     #[cfg(unix)]
     if has("--no-desktop") && packaged.is_none() {
-        // The desktop script does this otherwise. A server needs the command too.
+        // The desktop script does this otherwise. A server needs the commands too.
         let dir = sys::home()?.join(".local").join("bin");
-        let link = dir.join("nominal");
         let _ = fs::create_dir_all(&dir);
-        if link.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-            let _ = fs::remove_file(&link);
+        for name in ["nominal", "nominal-remote"].into_iter().filter(|n| exe(n).is_file()) {
+            let link = dir.join(name);
+            if link.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                let _ = fs::remove_file(&link);
+            }
+            let _ = std::os::unix::fs::symlink(exe(name), &link);
         }
-        let _ = std::os::unix::fs::symlink(exe("nominal"), &link);
     }
     if cfg!(windows) && has("--no-desktop") {
         println!("\nWithout the desktop part nothing was added to PATH. The program is {}", exe("nominal").display());
@@ -241,8 +245,19 @@ pub fn run(args: &[String]) -> Result<u8> {
         retire_own_copy()?;
         write(&set_up()?, env!("CARGO_PKG_VERSION").as_bytes())?;
     }
+    // The phone app's service, for those who have it on, goes on with the new version
+    remote(&exe("nominal-remote"), "restart");
     println!("\nDone. Open a new terminal and type: nominal\nInside, press F1 for the menu. All commands: nominal help");
     Ok(0)
+}
+
+/// `nominal-remote restart` or `uninstall`, which do nothing where it was never installed
+fn remote(program: &Path, what: &str) {
+    if program.is_file() {
+        // No pipes: on Windows the service it starts would keep them open, and this would wait for ever
+        let null = std::process::Stdio::null;
+        let _ = Command::new(program).arg(what).stdin(null()).stdout(null()).stderr(null()).status();
+    }
 }
 
 /// Before the package, nominal was installed for each user in ~/.local/share/nominal. The package takes over: its commands
@@ -307,6 +322,7 @@ pub fn uninstall(args: &[String]) -> Result<u8> {
             let _ = Command::new("agy").args(["plugin", "uninstall", "nominal"]).output();
         }
         let _ = fs::remove_file(set_up()?);
+        remote(&sys::packaged().map_or_else(sys::bin_dir, Ok)?.join("nominal-remote"), "uninstall");
 
         if let Some(dir) = sys::packaged() {
             remove_package(&dir)?;
@@ -335,6 +351,7 @@ pub fn uninstall(args: &[String]) -> Result<u8> {
             let config = var_dir("XDG_CONFIG_HOME", ".config", &home);
             for dir in [
                 config.join("nominal"),
+                config.join("nominal-remote"),
                 sys::maki_config()?,
                 var_dir("XDG_STATE_HOME", ".local/state", &home).join("maki"),
                 var_dir("XDG_DATA_HOME", ".local/share", &home).join("maki"),

@@ -186,7 +186,7 @@ fn start() -> Result<Child, String> {
     cmd.spawn().map_err(|e| format!("{}: {e}", program.display()))
 }
 
-/// `NOMINAL_BIN`, where nominal installs itself, or the PATH
+/// `NOMINAL_BIN`, the one beside this program, where nominal installs itself, or the PATH
 pub fn nominal() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "nominal.exe" } else { "nominal" };
     let own = if cfg!(windows) {
@@ -194,11 +194,12 @@ pub fn nominal() -> Option<PathBuf> {
     } else {
         config::home().ok().map(|h| h.join(".local/share/nominal/bin"))
     };
+    let beside = std::env::current_exe().and_then(|p| p.canonicalize()).ok().and_then(|p| p.parent().map(PathBuf::from));
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::var_os("NOMINAL_BIN")
         .map(PathBuf::from)
         .into_iter()
-        .chain(own.into_iter().chain(std::env::split_paths(&path)).map(|d| d.join(exe)))
+        .chain(beside.into_iter().chain(own).chain(std::env::split_paths(&path)).map(|d| d.join(exe)))
         .find(|p| p.is_file())
 }
 

@@ -24,9 +24,9 @@ pub fn run(args: &[String]) -> Result {
     }
 }
 
-/// nominal and nominal-setup, built in release.  Returns the folder they are in.
+/// nominal, nominal-setup and nominal-remote, built in release.  Returns the folder they are in.
 pub fn nominal(tree: &Path) -> Result<PathBuf> {
-    sh(cargo().args(["build", "--release", "--locked", "-p", "nominal", "-p", "nominal-setup"]).current_dir(tree))?;
+    sh(cargo().args(["build", "--release", "--locked", "-p", "nominal", "-p", "nominal-setup", "-p", "nominal-remote"]).current_dir(tree))?;
     Ok(out_dir(tree, "release"))
 }
 
@@ -91,7 +91,7 @@ fn package(root: &Path, dest: &Path, prefix: &str) -> Result {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let _ = fs::remove_dir_all(&lib);
     fs::create_dir_all(&lib).map_err(|e| err(&lib, e))?;
-    for name in ["nominal", "nominal-setup"] {
+    for name in ["nominal", "nominal-setup", "nominal-remote"] {
         let to = lib.join(name);
         fs::copy(built.join(name), &to).map_err(|e| err(&to, e))?;
     }
@@ -108,10 +108,10 @@ fn package(root: &Path, dest: &Path, prefix: &str) -> Result {
     // Every command is nominal under another name (desktop/linux.sh makes the same ones for an install of its own)
     let bin = dest.join(prefix).join("bin");
     fs::create_dir_all(&bin).map_err(|e| err(&bin, e))?;
-    for name in COMMANDS.iter().chain(&["nominal-setup"]) {
+    for name in COMMANDS.iter().chain(&["nominal-setup", "nominal-remote"]) {
         let link = bin.join(name);
         let _ = fs::remove_file(&link);
-        let to = if *name == "nominal-setup" { "nominal-setup" } else { "nominal" };
+        let to = if COMMANDS.contains(name) { "nominal" } else { name };
         symlink(&Path::new("../lib/nominal").join(to), &link)?;
     }
     // The launcher, its icon and the Konsole profile: for every user, and gone with the package

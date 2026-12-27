@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-const FILES: [&str; 4] = ["nominal.exe", "nominal-setup.exe", "maki.exe", "nominal-uninstall.exe"];
+const FILES: [&str; 5] = ["nominal.exe", "nominal-setup.exe", "nominal-remote.exe", "maki.exe", "nominal-uninstall.exe"];
 
 fn main() {
     println!("cargo:rerun-if-env-changed=NOMINAL_PAYLOAD");

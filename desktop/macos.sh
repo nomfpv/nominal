@@ -7,7 +7,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # macOS has a git that only asks to install the real one
 git --version >/dev/null 2>&1 || echo '  Missing: git. Install with: xcode-select --install'
 
-commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup"
+commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup nominal-remote"
 if [ -f "$bin/packaged" ]; then
   # The .pkg has the commands in /usr/local/bin: links an older one put here go
   for n in $commands; do
@@ -17,8 +17,10 @@ else
   # --- Commands in ~/.local/bin
   mkdir -p "$HOME/.local/bin"
   for n in $commands; do
-    if [ "$n" = nominal-setup ]; then if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/$n"; fi
-    else ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"; fi
+    case "$n" in
+      nominal-setup | nominal-remote) if [ -e "$bin/$n" ]; then ln -sfn "$bin/$n" "$HOME/.local/bin/$n"; fi ;;
+      *) ln -sfn "$bin/nominal" "$HOME/.local/bin/$n" ;;
+    esac
   done
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;

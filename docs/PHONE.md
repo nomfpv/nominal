@@ -10,8 +10,11 @@ The running nominals of your computers on the phone: a native app for Android an
 
 ## Set up
 
-1. On the PC: `nominal-remote install`. It starts now and with every login, and shows a QR code.
-2. In the app: **Scan the code**.
+`nominal-remote` comes with nominal 2.4.0 and newer.
+
+1. On the phone: install the app from [release 2.4.0](https://github.com/nomfpv/nominal/releases/tag/v2.4.0). Android: `nominal-remote-android-arm64.apk`. iOS: `nominal-remote-ios-unsigned.ipa`, which has to be signed while sideloading (AltStore, SideStore, Sideloadly).
+2. On the PC: `nominal-remote install`. It starts now and with every login, and shows a QR code.
+3. In the app: **Scan the code**.
 
 | Command | |
 |---|---|
@@ -31,11 +34,11 @@ On Windows the firewall asks once: allow it for private networks.
 | | |
 |---|---|
 | PC service | `cargo build --release -p nominal-remote` |
-| Android | `cd phone && flutter build apk --release --target-platform android-arm64` |
+| Android | `cd phone && flutter build apk --release --split-per-abi --target-platform android-arm64` |
 | iOS | `cd phone && flutter build ios` on a Mac. The workflow *Phone* leaves an unsigned IPA to sideload (AltStore, SideStore, Sideloadly) |
 | Tests | `cargo test -p nominal-remote`, `cd phone && flutter test` |
 
-It is not part of the packages yet. An own Android signing key goes into `phone/android/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), which git ignores; without it the debug key signs.
+`cargo xtask install` and every package build the PC service too; the app is built on its own. An own Android signing key goes into `phone/android/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), which git ignores; without it the debug key signs.
 
 ## Between the app and nominal-remote
 

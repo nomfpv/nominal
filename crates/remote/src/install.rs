@@ -12,8 +12,16 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).and_then(|()| std::fs::write(path, text)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Copies this program to where it stays
+/// Where this program stays. Installed with nominal (maki is beside it) that is here, so that an update of nominal updates it
+/// too. Else it is copied. Windows always gets a copy: a running program would keep nominal's own folder from being removed.
 fn copy() -> Result<PathBuf, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    if cfg!(not(windows)) {
+        let real = me.canonicalize().map_err(|e| e.to_string())?;
+        if with_nominal(&real) {
+            return Ok(real);
+        }
+    }
     let to = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
@@ -23,15 +31,31 @@ fn copy() -> Result<PathBuf, String> {
     } else {
         crate::config::home()?.join(".local/bin/nominal-remote")
     };
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
     if me != to {
         let part = to.with_extension("part");
         std::fs::create_dir_all(to.parent().ok_or("no folder")?)
             .and_then(|()| std::fs::copy(&me, &part))
-            .and_then(|_| std::fs::rename(&part, &to))
+            .and_then(|_| rename(&part, &to))
             .map_err(|e| format!("{}: {e}", to.display()))?;
     }
     Ok(to)
+}
+
+/// On Windows the one that was just stopped holds its file for a moment
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 10 } else { 0 };
+    loop {
+        match std::fs::rename(from, to) {
+            Err(_) if tries > 0 => tries -= 1,
+            done => return done,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+}
+
+/// Whether `program` lies in the folder of an installed nominal
+fn with_nominal(program: &Path) -> bool {
+    program.with_file_name("maki").is_file()
 }
 
 #[cfg(target_os = "linux")]
@@ -46,7 +70,8 @@ mod system {
     pub fn install() -> Result<(), String> {
         let program = copy()?;
         let text = format!(
-            "[Unit]\nDescription=nominal on the phone, over the local network\nAfter=graphical-session.target\n\n[Service]\nExecStart=\"{}\"\nRestart=always\nRestartSec=3\n\
+            "[Unit]\nDescription=nominal on the phone, over the local network\nAfter=graphical-session.target\n\
+            # Gone with nominal's package: then it stays quiet\nConditionPathExists={0}\n\n[Service]\nExecStart=\"{0}\"\nRestart=always\nRestartSec=3\n\
             # The windows it opens stay when it is restarted\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
             program.display()
         );
@@ -108,7 +133,9 @@ mod system {
     }
 
     pub fn restart() {
-        if let Ok(file) = plist() {
+        if let Ok(file) = plist()
+            && file.is_file()
+        {
             let file = file.to_string_lossy();
             if quiet("launchctl", &["unload", &file]) {
                 quiet("launchctl", &["load", &file]);
@@ -177,4 +204,17 @@ pub fn uninstall() -> Result<(), String> {
 
 pub fn restart() {
     system::restart();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn beside_maki_it_stays_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("nominal-remote-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!super::with_nominal(&dir.join("nominal-remote")));
+        std::fs::write(dir.join("maki"), "").unwrap();
+        assert!(super::with_nominal(&dir.join("nominal-remote")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

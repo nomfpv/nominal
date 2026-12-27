@@ -69,7 +69,8 @@ pub const DISTROS: [Distro; 3] = [
             cp ../nominal_$VER-*.deb /out/nominal-linux-$(uname -m).deb
             # the same programs without a package, for every Linux with a glibc this new
             mkdir -p /tmp/p/nominal
-            cp /cache/target/release/nominal /cache/target/release/nominal-setup /cache/target/release/maki \
+            cp /cache/target/release/nominal /cache/target/release/nominal-setup \
+               /cache/target/release/nominal-remote /cache/target/release/maki \
                LICENSE THIRD_PARTY.md INSTALL.md /tmp/p/nominal/
             tar -C /tmp/p -czf /out/nominal-linux-$(uname -m).tar.gz nominal
             apt-get update -qq
@@ -122,6 +123,7 @@ pub const WINDOWS: Distro = Distro {
 const SMOKE: &str = r#"
             cd /
             /usr/lib/nominal/maki --version
+            nominal-remote --version
             export HOME="$(mktemp -d)"
             nominal mcp >/dev/null
             test "$(cat "$HOME/.nominal/set-up")" = "$VER"

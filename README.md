@@ -124,7 +124,7 @@ On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <k
 | `nominal setup` | the window for your keys |
 | `nominal usage` | how much Mistral budget is left |
 | `nominal remote` | the running chats on your phone, over your own SSH: `on`, `off` |
-| `nominal-remote` | the same over your local network or VPN, for the [phone app](docs/PHONE.md) on Android and iOS |
+| `nominal-remote install` | the same over your local network or VPN, for the [phone app](docs/PHONE.md) on Android and iOS |
 | `nominal mcp` | MCP servers |
 | `nominal glow` | pictures by the graphics card in Windows Terminal, on or off |
 | `nominal agent` | workers in the background |

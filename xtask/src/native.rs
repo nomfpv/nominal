@@ -55,7 +55,7 @@ pub fn windows(root: &Path, dist: &Path) -> Result {
     let _ = fs::remove_dir_all(&payload);
     fs::create_dir_all(&payload).map_err(|e| e.to_string())?;
     let copy = |from: &Path, to: &Path| fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
-    for name in ["nominal.exe", "nominal-setup.exe"] {
+    for name in ["nominal.exe", "nominal-setup.exe", "nominal-remote.exe"] {
         copy(&built.join(name), &payload.join(name))?;
     }
     copy(&raw, &payload.join("maki.exe"))?;
@@ -70,7 +70,7 @@ pub fn windows(root: &Path, dist: &Path) -> Result {
     let pack = root.join("target/package/windows/zip");
     let _ = fs::remove_dir_all(&pack);
     fs::create_dir_all(pack.join("nominal")).map_err(|e| e.to_string())?;
-    for f in ["nominal.exe", "nominal-setup.exe", "maki.exe"] {
+    for f in ["nominal.exe", "nominal-setup.exe", "nominal-remote.exe", "maki.exe"] {
         copy(&payload.join(f), &pack.join("nominal").join(f))?;
     }
     for f in ["LICENSE", "THIRD_PARTY.md", "INSTALL.md"] {
@@ -124,7 +124,7 @@ pub fn macos(root: &Path, dist: &Path, ver: &str) -> Result {
     let _ = fs::remove_dir_all(&pack);
     fs::create_dir_all(pack.join("nominal")).map_err(|e| e.to_string())?;
     let copy = |from: &Path, to: &Path| fs::copy(from, to).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()));
-    for name in ["nominal", "nominal-setup"] {
+    for name in ["nominal", "nominal-setup", "nominal-remote"] {
         copy(&built.join(name), &pack.join("nominal").join(name))?;
     }
     copy(&raw, &pack.join("nominal/maki"))?;

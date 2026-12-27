@@ -18,7 +18,7 @@ if [ ${#need[@]} -gt 0 ]; then
   echo "  Missing: ${need[*]}. Install with: $how"
 fi
 
-commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup"
+commands="nominal ds miku nominal-here nominal-fast nominal-usage nominal-mcp nominal-update nominal-claude nominal-claude-api nominal-agent nominal-setup nominal-remote"
 # A package brings the commands, the Konsole profile and the launcher itself (xtask/src/install.rs).
 # What older packages put here for this user goes, so that it doesn't stay after the package.
 packaged=""
@@ -37,8 +37,10 @@ fi
 if [ -z "$packaged" ]; then
   mkdir -p "$HOME/.local/bin"
   for n in $commands; do
-    if [ "$n" = nominal-setup ]; then if [ -e "$bin/nominal-setup" ]; then ln -sfn "$bin/nominal-setup" "$HOME/.local/bin/$n"; fi
-    else ln -sfn "$bin/nominal" "$HOME/.local/bin/$n"; fi
+    case "$n" in
+      nominal-setup | nominal-remote) if [ -e "$bin/$n" ]; then ln -sfn "$bin/$n" "$HOME/.local/bin/$n"; fi ;;
+      *) ln -sfn "$bin/nominal" "$HOME/.local/bin/$n" ;;
+    esac
   done
   case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo '  ~/.local/bin is not in your PATH. Add it, then open a new terminal.' ;; esac
 fi

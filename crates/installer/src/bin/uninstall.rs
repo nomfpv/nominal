@@ -39,6 +39,12 @@ fn remove(path: &Path) {
 fn uninstall(everything: bool) -> Result {
     let base = base()?;
     let bin = base.join("bin");
+    // The phone app's service, and the copy of it that runs
+    let remote = bin.join("nominal-remote.exe");
+    if remote.is_file() {
+        let _ = Command::new(&remote).arg("uninstall").output();
+        let _ = fs::remove_dir_all(var("LOCALAPPDATA")?.join("nominal-remote"));
+    }
     // A program that still runs can't be deleted: find out before anything is gone
     if bin.exists() {
         let away = base.join("bin-removed");
@@ -81,6 +87,7 @@ fn uninstall(everything: bool) -> Result {
         step("Keys, chats and settings");
         remove(&base.join("keys"));
         remove(&var("APPDATA")?.join("maki"));
+        remove(&var("APPDATA")?.join("nominal-remote"));
         remove(&var("USERPROFILE")?.join(".nominal"));
     }
     reg(&["delete", APP_KEY, "/f"]);

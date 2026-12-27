@@ -44,6 +44,7 @@ Set up
 
 Look after it
   nominal remote            the running chats on your phone (leaf, over SSH): on, off
+  nominal-remote install    the same in the phone app for Android and iOS, over the local network
   nominal usage             how much Mistral budget is left
   nominal doctor            check that everything works
   nominal update            get the newest version. It also comes by itself: update off, update on

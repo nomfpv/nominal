@@ -116,6 +116,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           & "$env:LOCALAPPDATA\nominal\bin\maki.exe" --version
           if ($LASTEXITCODE) { exit 1 }
+          & "$env:LOCALAPPDATA\nominal\bin\nominal-remote.exe" --version
+          if ($LASTEXITCODE) { exit 1 }
           & "$env:LOCALAPPDATA\nominal\nominal-uninstall.exe" --quiet
           if ($LASTEXITCODE -or (Test-Path "$env:LOCALAPPDATA\nominal\bin")) { exit 1 }
       - uses: ./.github/actions/keep-build-cache

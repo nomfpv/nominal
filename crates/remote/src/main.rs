@@ -27,6 +27,11 @@ fn main() {
         [] | ["run"] => Config::load().and_then(|c| serve::run(&c)),
         ["install"] => install::install().and_then(|()| pair()),
         ["uninstall"] => install::uninstall(),
+        // `nominal install` runs it after an update: only one that is installed starts again
+        ["restart"] => {
+            install::restart();
+            Ok(())
+        }
         ["pair"] => pair(),
         ["new-code"] => Config::load().and_then(|mut c| {
             c.code = config::new_code();

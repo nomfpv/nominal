@@ -8,6 +8,7 @@ use std::process::Command;
 
 const NOMINAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nominal.exe"));
 const SETUP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nominal-setup.exe"));
+const REMOTE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nominal-remote.exe"));
 const MAKI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/maki.exe"));
 const UNINSTALL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nominal-uninstall.exe"));
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -37,7 +38,7 @@ fn install(quiet: bool, desktop: bool) -> Result {
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let result = (|| {
-        for (name, data) in [("nominal.exe", NOMINAL), ("nominal-setup.exe", SETUP), ("maki.exe", MAKI)] {
+        for (name, data) in [("nominal.exe", NOMINAL), ("nominal-setup.exe", SETUP), ("nominal-remote.exe", REMOTE), ("maki.exe", MAKI)] {
             fs::write(tmp.join(name), data).map_err(|e| format!("{name}: {e}"))?;
         }
         let mut install = Command::new(tmp.join("nominal.exe"));
@@ -56,7 +57,7 @@ fn install(quiet: bool, desktop: bool) -> Result {
     let uninstaller = base.join("nominal-uninstall.exe");
     fs::write(&uninstaller, UNINSTALL).map_err(|e| format!("{}: {e}", uninstaller.display()))?;
     let (base_text, icon) = (base.to_string_lossy().into_owned(), base.join("desktop").join("nominal.ico"));
-    let size = (NOMINAL.len() + SETUP.len() + MAKI.len() + UNINSTALL.len()) / 1024;
+    let size = (NOMINAL.len() + SETUP.len() + REMOTE.len() + MAKI.len() + UNINSTALL.len()) / 1024;
     let uninstall = format!("\"{}\"", uninstaller.display());
     let values: [(&str, &str, &str); 9] = [
         ("DisplayName", "REG_SZ", "nominal"),

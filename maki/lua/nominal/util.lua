@@ -82,6 +82,17 @@ function M.time(seconds)
   return ("%dh %02dm"):format(seconds // 3600, seconds % 3600 // 60)
 end
 
+-- "2026-12-14T09:00:00Z" as seconds since the epoch, nil for anything else
+function M.utc_time(text)
+  local y, mo, d, h, mi, s = tostring(text or ""):match("^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)")
+  if not y then
+    return nil
+  end
+  local t = { year = tonumber(y), month = tonumber(mo), day = tonumber(d), hour = tonumber(h), min = tonumber(mi), sec = tonumber(s), isdst = false }
+  -- os.time reads the fields as local time, so the offset to UTC comes from the epoch itself
+  return os.time(t) + os.difftime(os.time(os.date("*t", 0)), os.time(os.date("!*t", 0)))
+end
+
 -- How long ago, roughly
 function M.age(seconds)
   seconds = math.floor(seconds)

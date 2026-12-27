@@ -1,0 +1,104 @@
+diff --git a/maki-ui/src/components/model_picker.rs b/maki-ui/src/components/model_picker.rs
+index 7c7a7f3..5a132e4 100644
+--- a/maki-ui/src/components/model_picker.rs
++++ b/maki-ui/src/components/model_picker.rs
+@@ -485,6 +485,27 @@ impl Overlay for ModelPicker {
+     }
+ }
+ 
++/// What the model can do, shown between tier and price: tools, and images.
++/// A local model says in its `extra` when it was not trained for tool use;
++/// every other one gets maki's tools.
++fn capabilities(provider: &str, model_id: &str, model: &Model) -> String {
++    let tools = model_registry::discovered(provider, model_id)
++        .and_then(|d| d.extra)
++        .and_then(|e| e.get("tools")?.as_bool());
++    [
++        match tools {
++            Some(false) => "no tools",
++            _ => "tools",
++        },
++        if model.supports_vision() {
++            "images"
++        } else {
++            "no images"
++        },
++    ]
++    .join(", ")
++}
++
+ fn format_pricing(model: &Model) -> Option<String> {
+     let pricing = &model.pricing;
+     (model.subsidised_by.is_none() && !pricing.is_zero()).then(|| {
+@@ -520,9 +541,14 @@ fn parse_model_entry(spec: &str) -> Option<ModelEntry> {
+     let provider_display = provider_display(provider_str)?;
+ 
+     let override_tiers = model_registry::override_tiers(spec);
+-    let (tier, free, price) = match Model::from_spec(spec) {
+-        Ok(m) => (m.tier.to_string(), m.is_free(), format_pricing(&m)),
+-        Err(_) => (String::new(), false, None),
++    let (tier, free, price, caps) = match Model::from_spec(spec) {
++        Ok(m) => (
++            m.tier.to_string(),
++            m.is_free(),
++            format_pricing(&m),
++            capabilities(provider_str, model_id, &m),
++        ),
++        Err(_) => (String::new(), false, None, String::new()),
+     };
+     let tier = if override_tiers.is_empty() {
+         tier
+@@ -538,11 +564,21 @@ fn parse_model_entry(spec: &str) -> Option<ModelEntry> {
+         (true, false) => format!("{FREE_PREFIX}{tier}"),
+         (false, _) => tier,
+     };
+-    let detail = match price {
+-        Some(price) if !tier.is_empty() => format!("{tier}{PRICE_SEPARATOR}{price}"),
+-        Some(price) => price,
+-        None => tier,
+-    };
++    let mut detail = tier;
++    if !caps.is_empty() {
++        detail = if detail.is_empty() {
++            caps
++        } else {
++            format!("{detail}{PRICE_SEPARATOR}{caps}")
++        };
++    }
++    if let Some(price) = price {
++        detail = if detail.is_empty() {
++            price
++        } else {
++            format!("{detail}{PRICE_SEPARATOR}{price}")
++        };
++    }
+     let id = model_id.to_string();
+     Some(ModelEntry {
+         spec: spec.to_string(),
+@@ -1316,4 +1352,26 @@ mod tests {
+             .collect();
+         assert_eq!(ids, ["stealth/ox-alpha", PAID_ID]);
+     }
++
++    #[test]
++    fn the_detail_says_what_the_model_can_do() {
++        model_registry::set_known_models(
++            ZAI,
++            vec![
++                ModelInfo {
++                    supports_vision: Some(true),
++                    ..ModelInfo::id_only("sees".into())
++                },
++                ModelInfo {
++                    supports_vision: Some(false),
++                    extra: Some(serde_json::json!({ "tools": false })),
++                    ..ModelInfo::id_only("plain".into())
++                },
++            ],
++        );
++        let sees = parse_model_entry("zai/sees").unwrap();
++        assert!(sees.detail.contains("tools, images"), "{}", sees.detail);
++        let plain = parse_model_entry("zai/plain").unwrap();
++        assert!(plain.detail.contains("no tools, no images"), "{}", plain.detail);
++    }
+ }

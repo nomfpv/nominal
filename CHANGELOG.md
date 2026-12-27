@@ -7,6 +7,11 @@
 - `⌃N` scrolls to the end of the chat on a Mac (`Ctrl+Alt+G` arrives as `Ctrl+G`, scroll to the start, there)
 - On a Mac: `≤` `≥` step the thinking effort, `Ctrl+↑` `Ctrl+↓` go to your message before/after, `Ctrl+X Ctrl+S` sends now (`⌥,`/`.`, `⌥↑` `⌥↓`, `⌥S` type characters)
 - Help, footers and docs show `fn F1`, `fn ↑` `fn ↓`, `fn ←` `fn →`, `fn ⌫` on a Mac instead of keys a Mac keyboard does not have
+- The Mistral Vibe weekly limit next to the monthly budget, and the week counts first: the bottom bar (a new
+  "Vibe week" item of `/bar`), `/usage`, the side and the start screen show both, and `/handoff` warns at 90% and
+  offers on the week like on the others
+- `/model` says for every model what it can do: `tools, images` or `no tools, no images` between tier and price
+
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

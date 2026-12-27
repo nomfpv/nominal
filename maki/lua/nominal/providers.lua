@@ -120,7 +120,9 @@ local function number(v)
   return type(v) == "number" and v or tonumber(v)
 end
 
--- { vibe = { percent, used, total, currency, reset }, api = ... }
+-- { vibe = { percent, used, total, currency, reset, windows = { { name, percent, used, amount, reset } } }, api = ... }
+-- windows: the limits inside the billing period, the Vibe budget has a week there. The month itself is not among them,
+-- and the week comes first: it is the tighter one.
 function M.budgets(body)
   local out = {}
   for name, field in pairs({ vibe = "vibe_budget", api = "api_budget" }) do
@@ -128,12 +130,41 @@ function M.budgets(body)
     local total = type(b) == "table" and number(b.initial_budget)
     local percent = type(b) == "table" and number(b.usage_percentage)
     if total and percent then
+      local windows
+      if type(b.windows) == "table" then
+        local found = {}
+        for _, w in ipairs(b.windows) do
+          local wname = type(w) == "table" and type(w.name) == "string" and w.name or nil
+          local wp = type(w) == "table" and number(w.usage_percentage)
+          if wname and wp and wname ~= "month" and wname ~= "seat_month" then
+            found[#found + 1] = {
+              name = wname,
+              percent = wp,
+              used = type(w) == "table" and number(w.used) or nil,
+              amount = type(w) == "table" and number(w.amount) or nil,
+              reset = type(w) == "table" and type(w.resets_at) == "string" and w.resets_at or nil,
+            }
+          end
+        end
+        windows = {}
+        for _, pass in ipairs({ "week", nil }) do -- the week first, whatever the order was
+          for _, w in ipairs(found) do
+            if (w.name == "week") == (pass == "week") then
+              windows[#windows + 1] = w
+            end
+          end
+        end
+        if #windows == 0 then
+          windows = nil
+        end
+      end
       out[name] = {
         percent = percent,
         used = total * percent / 100,
         total = total,
         currency = type(b.currency) == "string" and b.currency or "",
         reset = type(b.reset_at) == "string" and b.reset_at or nil,
+        windows = windows,
       }
     end
   end
@@ -188,6 +219,14 @@ local function mistral(id, var, models)
       for _, name in ipairs({ "vibe", "api" }) do
         local b = budgets[name]
         if b then
+          for _, w in ipairs(b.windows or {}) do -- the week before the month: it is the tighter one
+            limits[#limits + 1] = {
+              label = (name == "vibe" and "Vibe " or "API ") .. w.name,
+              percentage = math.clamp(math.floor(w.percent + 0.5), 0, 100),
+              reset_at = w.reset,
+              detail = w.used and w.amount and ("%.2f / %.2f %s"):format(w.used, w.amount, b.currency) or nil,
+            }
+          end
           limits[#limits + 1] = {
             label = name == "vibe" and "Vibe budget" or "API budget",
             percentage = math.clamp(math.floor(b.percent + 0.5), 0, 100),
@@ -382,7 +421,9 @@ local function note(models)
       return more
     end
     rows[i] = row({ prefixes = { m.id } })
-    listed[i] = row({ id = m.id, effort = #efforts > 0 and { supported = efforts, send_off = false } or nil })
+    -- the row of /model says whether the model was trained for tools, so the model view can show it
+    listed[i] = row({ id = m.id, effort = #efforts > 0 and { supported = efforts, send_off = false } or nil,
+      extra = type(m.tools) == "boolean" and { tools = m.tools } or nil })
   end
   return rows
 end

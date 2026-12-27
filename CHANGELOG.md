@@ -1,5 +1,12 @@
 # What's new
 
+## 2.4.1
+
+- `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets
+  it when it starts with that model or changes to it, `/thinking` still changes only the open chat
+- `/notifications off` (also in the F1 menu) turns desktop notifications off in all windows at once: nominal's own when an
+  answer is done or needs you, and those the model sends
+
 ## 2.4.0
 
 - **Phone app** for Android and iOS (`phone/`), with `nominal-remote`, a small service for the PC (`crates/remote`, Linux and

@@ -56,6 +56,13 @@ Built into the programs. The full list with versions is in `Cargo.lock`.
 | [toml_edit](https://github.com/toml-rs/toml) | editing `mcp.toml` | MIT or Apache-2.0 |
 | [image](https://github.com/image-rs/image) | pictures in the file viewer | MIT or Apache-2.0 |
 
+## Phone app
+
+`phone/` is built with [Flutter](https://flutter.dev) (BSD-3-Clause). The packages it uses are in `phone/pubspec.yaml`. It brings
+[JetBrainsMono Nerd Font](https://github.com/ryanoasis/nerd-fonts) (SIL Open Font License, `phone/assets/fonts/OFL.txt`) and a copy
+of `desktop/nominal-icons.ttf`. `nominal-remote` uses [qrcode](https://github.com/kennytm/qrcode-rust) (MIT or Apache-2.0) and
+[if-addrs](https://github.com/messense/if-addrs) (MIT or BSD-3-Clause).
+
 ## Optional programs
 
 Not part of nominal, with their own licenses and terms.

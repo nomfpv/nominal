@@ -110,7 +110,7 @@ can be clicked too.
 
 Dictation runs on your computer (Windows and Linux). The first time it asks before it downloads its speech model (660 MB).
 
-On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <kbd>⌥</kbd>+<kbd>D</kbd>. [All keys](INSTALL.md#inside-nominal)
+On a Mac <kbd>Alt</kbd> is <kbd>⌥</kbd>, <kbd>F1</kbd> is <kbd>fn F1</kbd>, and <kbd>Alt</kbd>+<kbd>B</kbd> is <kbd>⌥</kbd>+<kbd>D</kbd>. [All keys](INSTALL.md#inside-nominal)
 
 <details>
 <summary><b>commands outside of a chat</b></summary>

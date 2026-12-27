@@ -143,7 +143,7 @@ fn run(mut args: Vec<OsString>) -> Result<u8> {
         "uninstall" => install::uninstall(&sys::strings(rest())?),
         "help" | "--help" | "-h" => {
             print!("{}", launch::banner());
-            println!("{}", if cfg!(target_os = "macos") { HELP.replace("Ctrl+", "⌃") } else { HELP.into() });
+            println!("{}", if cfg!(target_os = "macos") { HELP.replace("Ctrl+", "⌃").replace("F1", "fn F1") } else { HELP.into() });
             Ok(0)
         }
         // Used by the plugins

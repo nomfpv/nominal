@@ -116,8 +116,8 @@ function M.show(files, at)
     width = "92%",
     height = "92%",
     closable = true,
-    footer = #files > 1 and { { "↑↓", "scroll" }, { "Tab", "next file" }, { "e", "open file" }, { "Esc", "close" } }
-      or { { "↑↓", "scroll" }, { "e", "open file" }, { "Esc", "close" } },
+    footer = #files > 1 and { { "↑↓ Space b", "scroll" }, { "Tab", "next file" }, { "e", "open file" }, { "Esc", "close" } }
+      or { { "↑↓ Space b", "scroll" }, { "e", "open file" }, { "Esc", "close" } },
   })
   local lines, starts
   local function fill()
@@ -178,7 +178,7 @@ function M.show(files, at)
     elseif key == "<End>" or key == "G" then
       go(#lines)
     elseif key then
-      local step = ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page })[key]
+      local step = ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page, b = -page })[key]
       if step then
         go(top + step)
       end

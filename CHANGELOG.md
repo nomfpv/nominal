@@ -1,5 +1,12 @@
 # What's new
 
+## Unreleased
+
+- macOS keys that exist there: `Space` `b` scroll a page in the log, worker and diff views (a Mac has no `PgUp` `PgDn`), and the footers show them
+- `⌃J` is the newline in a question in every terminal; `Shift+Enter` only arrives with the kitty keyboard protocol
+- `⌃N` scrolls to the end of the chat on a Mac (`Ctrl+Alt+G` arrives as `Ctrl+G`, scroll to the start, there)
+- On a Mac: `≤` `≥` step the thinking effort, `Ctrl+↑` `Ctrl+↓` go to your message before/after, `Ctrl+X Ctrl+S` sends now (`⌥,`/`.`, `⌥↑` `⌥↓`, `⌥S` type characters)
+- Help, footers and docs show `fn F1`, `fn ↑` `fn ↓`, `fn ←` `fn →`, `fn ⌫` on a Mac instead of keys a Mac keyboard does not have
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

@@ -2068,6 +2068,10 @@ def live_panel(check):
     m.key(alt("r"), 0.8)
     m.key(ESC + "[5~", 0.5)
     check("other 250" in m.screen() and "other 299" not in m.screen(), "PageUp scrolls back", m.screen())
+    m.key(" ", 0.5)
+    check("other 299" in m.screen() and "other 250" not in m.screen(), "Space scrolls down again", m.screen())
+    m.key("b", 0.5)
+    check("other 250" in m.screen() and "other 299" not in m.screen(), "b scrolls back, no PgUp key needed", m.screen())
     m.key(ESC + "[H", 0.5)
     check("other 0 " in m.screen(), "Home goes to the start", m.screen())
     with open(m.box.work / "other.log", "a") as f:

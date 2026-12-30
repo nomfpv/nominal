@@ -1,5 +1,11 @@
 # What's new
 
+## Next
+
+- Workers no longer break on a model that doesn't take the thinking level they were started with: `reasoning_effort "none"`
+  (from `--fast` or `/effort off`) is dropped for models that only take `low`/`high`/`max`, like `mistral-5-flash`, and
+  `--effort` is checked where it comes in instead of going to the model unchecked
+
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

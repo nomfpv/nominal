@@ -68,6 +68,8 @@ pub fn maki(mode: Mode) -> Result<(Command, Vec<&'static str>)> {
     }
     cmd.env("NOMINAL_KEYS", ids.join(" "))
         .env("NOMINAL_COMPACT_K", compact_k().to_string())
+        // Fast starts maki without thinking at all (think.lua takes it as "off", which maki sends as `reasoning_effort none`).
+        // A model without that level keeps its own: the providers drop what it doesn't take, in their build_body.
         .env("NOMINAL_FAST", if mode == Mode::Fast { "1" } else { "" })
         .env_remove("NOMINAL_EFFORT")
         .envs(sys::shows_pictures().then_some(("NOMINAL_PICTURES", "sixel")))

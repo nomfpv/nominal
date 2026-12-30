@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "\
 nominal agent run [options] [task]   run an agent (task as argument or on stdin)
-  --agent mistral|claude|gemini  --model <model>  --effort low|medium|high|xhigh|max
+  --agent mistral|claude|gemini  --model <model>  --effort low|medium|high|xhigh|max|off
   --name <text>  --cwd <dir>  --read-only  --worktree  --fast  --timeout <min>  --resume <id>
   --claude-agent <id>            an agent of Claude Code goes on, with all it did (id from its chat)
 nominal agent models                 the models of every agent
@@ -276,7 +276,7 @@ struct Options<'a> {
     claude_agent: Option<&'a str>,
     agent: Option<&'a str>,
     model: Option<&'a str>,
-    effort: Option<&'a str>,
+    effort: Option<String>,
     minutes: Option<f64>,
     read_only: bool,
     worktree: bool,
@@ -297,7 +297,15 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
             "--cwd" => o.cwd = Some(next()?),
             "--agent" => o.agent = Some(next()?),
             "--model" => o.model = Some(next()?),
-            "--effort" => o.effort = Some(next()?),
+            "--effort" => {
+                // As in /thinking: "off" is no thinking, and "none" is what Claude Code and the providers call it
+                let e = next()?.trim().to_ascii_lowercase();
+                let e = if e == "none" { "off".to_owned() } else { e };
+                if e != "off" && !cli::EFFORTS.contains(&e.as_str()) {
+                    return Err(format!("--effort takes {} (or off: no thinking)", cli::EFFORTS.join(", ")));
+                }
+                o.effort = Some(e);
+            }
             "--resume" => o.resume = Some(next()?),
             "--claude-agent" => o.claude_agent = Some(next()?),
             "--timeout" => {
@@ -339,6 +347,9 @@ fn options<'a>(args: &[&'a str]) -> Result<Options<'a>> {
     }
     if o.resume.is_some() && o.agent.is_some() {
         return Err("--resume keeps the agent: no --agent".into());
+    }
+    if o.effort.as_deref() == Some("off") && o.agent.is_some() {
+        return Err("--effort off is for nominal's own models: Claude Code and Antigravity have no level without thinking".into());
     }
     if o.worktree && o.read_only {
         return Err("--worktree and --read-only don't go together".into());
@@ -436,8 +447,10 @@ fn own(a: &Value, fast: bool) -> Result<Command> {
     if let Some(s) = a["session"].as_str() {
         cmd.args(["-r", s]);
     }
-    if let Some(e) = a["effort"].as_str().filter(|_| !fast) {
-        cmd.env("NOMINAL_EFFORT", e);
+    // An effort that was asked for wins over --fast, as it does for Claude and Antigravity: --fast is only "no thinking" when
+    // nothing else was asked (maki starts without thinking on NOMINAL_FAST). A model that can't leave thinking out drops it.
+    if let Some(e) = a["effort"].as_str() {
+        cmd.env("NOMINAL_EFFORT", e).env_remove("NOMINAL_FAST");
     }
     // The user's standing instructions are for chats with the user, here they would only color the report
     cmd.env("NOMINAL_AGENT", if a["read_only"] == true { "read-only" } else { "full" });
@@ -500,7 +513,7 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     if !cwd.is_dir() {
         return Err(format!("the agent's folder is gone: {}", cwd.display()));
     }
-    for (k, v) in [("model", o.model), ("effort", o.effort)] {
+    for (k, v) in [("model", o.model), ("effort", o.effort.as_deref())] {
         if let Some(v) = v {
             a[k] = v.into();
         }
@@ -787,6 +800,22 @@ mod tests {
         assert!(options(&["--claude-agent", "a1", "--cwd", "."]).is_err());
         assert_eq!(options(&["--claude-agent", "a1"]).unwrap().agent, Some("claude"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_effort_is_one_a_model_knows() {
+        // Claude Code and maki join it as they get it: a value both refuse must not get through
+        assert_eq!(options(&["--effort", "HIGH", "t"]).unwrap().effort.as_deref(), Some("high"));
+        assert_eq!(options(&["--effort", "off", "t"]).unwrap().effort.as_deref(), Some("off"));
+        assert_eq!(options(&["--effort", "none", "t"]).unwrap().effort.as_deref(), Some("off"), "Claude Code's word for it");
+        for bad in ["nonee", "", "lots", "maximal", "very high"] {
+            assert!(options(&["--effort", bad, "t"]).is_err(), "{bad}");
+        }
+        assert!(options(&["--effort", "t"]).is_err(), "no value at all");
+        // An agent of Claude Code or Antigravity has no level without thinking
+        assert!(options(&["--agent", "claude", "--effort", "off", "t"]).is_err());
+        assert!(options(&["--agent", "gemini", "--effort", "off", "t"]).is_err());
+        assert_eq!(options(&["--agent", "claude", "--effort", "xhigh", "t"]).unwrap().effort.as_deref(), Some("xhigh"));
     }
 
     #[test]

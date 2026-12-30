@@ -6,8 +6,17 @@ local M = {}
 local FILE = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "thinking.json")
 local LEVELS = { "off", "low", "medium", "high", "xhigh", "max" }
 local BASE = "high"
--- `nominal fast` and workers with an effort of their own: what was asked for stays
-local ASKED = util.env("NOMINAL_FAST") and "off" or util.env("NOMINAL_EFFORT")
+-- `nominal fast` and workers with an effort of their own: what was asked for stays. One that is no level is left out here, not
+-- handed on: maki would send it to a model that refuses it (a level the model has not is taken as the nearest it has)
+local function asked()
+  if util.env("NOMINAL_FAST") then
+    return "off"
+  end
+  local effort = util.env("NOMINAL_EFFORT")
+  effort = effort and effort:lower()
+  return effort and table.find(LEVELS, effort) and effort or nil
+end
+local ASKED = asked()
 
 -- { all = level or nil, models = { ["provider/id"] = level } }, read every time: other windows change it too
 local function read()

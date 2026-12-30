@@ -173,9 +173,9 @@ end
 
 local function mistral(id, var, models)
   local rows, listed = describe(models)
-  local thinks = {}
+  local efforts = {}
   for _, m in ipairs(models) do
-    thinks[m[1]] = m[5] ~= false
+    efforts[m[1]] = m[5]
   end
   maki.provider.register({
     slug = "mistral-" .. id,
@@ -198,7 +198,10 @@ local function mistral(id, var, models)
         return_reasoning(body.messages)
         M.drop_old_images(body.messages, max_images(model))
       end
-      if thinks[body.model] == false then
+      local effort = efforts[body.model]
+      local off = body.reasoning_effort == "none"
+      if effort == false or effort and (off and not effort.send_off
+          or not off and not table.find(effort.supported, body.reasoning_effort)) then
         body.reasoning_effort = nil -- refused otherwise
       end
       if id == "vibe" then

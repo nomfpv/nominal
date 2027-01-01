@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 2.4.4
 
 - While Claude reads what its workers found, the strip says "Reading", no longer "In the background" as if it were a command
 - Under the mouse a worker on the board lights up to what it does, never its tools, tokens and time

@@ -30,7 +30,9 @@ env:
   CERTIFICATE: 5abb22ce82759c1319327087ca8e781c89170fa0fd93c8688b9e72a4e18eebfd
 
 jobs:
+  # A release has it in its packages, and tests it on Windows there
   service:
+    if: github.ref_type != 'tag'
     strategy:
       fail-fast: false
       matrix:

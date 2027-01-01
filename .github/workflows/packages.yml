@@ -103,6 +103,8 @@ jobs:
       - uses: ./.github/actions/build-cache
         with:
           kind: windows
+      # the phone app's service: check runs its tests on Linux only
+      - run: cargo test -p nominal-remote --locked
       - run: cargo xtask package windows
         env:
           NOMINAL_CACHE: cache

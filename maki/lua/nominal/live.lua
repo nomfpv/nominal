@@ -319,6 +319,7 @@ local function read(session, log)
     end
   end)
   local page = math.max(win.height - 3, 1)
+  local edge = "bottom" -- where on the screen the cursor is: the view moves only once it leaves it
   local result
   while true do
     local ev = win:recv()
@@ -342,16 +343,19 @@ local function read(session, log)
       local ok, err = util.helper("_open", log.path)
       maki.ui.flash(ok and "Opened on the desktop" or tostring(err))
     elseif key == "<Home>" or key == "g" then
-      top = 1
+      top, edge = 1, "top"
       win:set_cursor(top)
     elseif key == "<End>" or key == "G" then
-      top = total
+      top, edge = total, "bottom"
       win:set_cursor(top)
     elseif step then
-      -- The first step up from the end has to leave the screen, not only move in it
-      if step < 0 and top > total - page then
-        top = math.max(total - page, 1)
+      -- The first step the other way has to leave the screen, not only move in it: it starts at the other edge
+      if step < 0 and edge == "bottom" then
+        top = math.max(math.min(top, total) - page, 1)
+      elseif step > 0 and edge == "top" then
+        top = math.min(top + page, total)
       end
+      edge = step < 0 and "top" or "bottom"
       top = math.clamp(top + step, 1, total)
       win:set_cursor(top)
     end

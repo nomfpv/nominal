@@ -83,7 +83,7 @@ fn line(b: &Value) -> Option<String> {
 /// A window inside the billing period, the Vibe budget's week: what it pays at most there
 fn window_line(w: &Value, currency: &str) -> Option<String> {
     let (amount, pct) = (number(&w["amount"])?, number(&w["usage_percentage"])?);
-    let used = number(&w["used"]).unwrap_or_else(|| amount * pct / 100.0);
+    let used = number(&w["used"]).unwrap_or(amount * pct / 100.0);
     Some(format!(
         "{} {pct:.1}%  {:.2} of {amount} {currency}, resets {}",
         meter(pct),

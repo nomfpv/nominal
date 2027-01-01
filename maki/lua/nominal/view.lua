@@ -118,7 +118,7 @@ local function folder(path)
   if up and up ~= path then
     table.insert(items, 1, { label = "../", path = up, dir = true })
   end
-  local r = ListPicker.open(items, { title = " " .. path .. " " })
+  local r = ListPicker.open(items, { title = " " .. path .. " ", closable = true })
   if r.type == "choice" and r.item then
     show(r.item.path)
   end

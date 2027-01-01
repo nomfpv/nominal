@@ -215,6 +215,10 @@ pub fn command(kind: Kind, job: &Job) -> Result<(Command, String)> {
         }
         if job.plain {
             cmd.args(["--tools", "", "--strict-mcp-config", "--no-session-persistence"]);
+            // a copy: the session it reads stays as it is
+            if job.resume.is_some() {
+                cmd.arg("--fork-session");
+            }
         } else {
             // Like everything in nominal it doesn't ask before commands, and nobody could answer
             let mut never = String::from("AskUserQuestion");

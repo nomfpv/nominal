@@ -33,10 +33,10 @@ on("PathClicked", function(data)
   if not path then
     return maki.ui.flash("There is no file " .. tostring(data.path) .. " any more")
   end
-  -- Ctrl: on the desktop, folders in the file manager, files in their app. Programs and scripts would run there, so they
-  -- and everything over SSH stay here.
+  -- Ctrl: on the desktop, folders in the file manager, files in their app, scripts in the text editor. Other programs
+  -- would run there, so they and everything over SSH stay here.
   if data.ctrl and not (util.env("SSH_CONNECTION") or util.env("SSH_TTY")) then
-    local ok, err = util.helper("_open", "--no-programs", path)
+    local ok, err = util.helper("_open", "--edit", path)
     if ok then
       return maki.ui.flash("Opened " .. maki.fs.basename(path))
     elseif err ~= "a program" then

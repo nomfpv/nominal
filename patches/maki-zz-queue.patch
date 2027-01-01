@@ -1,0 +1,221 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-lua/src/api/session.rs maki/maki-lua/src/api/session.rs
+--- maki-src/maki-lua/src/api/session.rs	2026-12-26 01:48:55.424605241 +0100
++++ maki/maki-lua/src/api/session.rs	2027-01-01 15:44:11.157504705 +0100
+@@ -209,7 +209,7 @@
+ ///   context_size,
+ ///   context_window,    -- nil for a stored session
+ ///   cost,              -- nil for a stored session
+-///   queue = { count }, -- nil under headless drivers and for a stored session
++///   queue = { count, texts }, -- nil under headless drivers and for a stored session
+ ///   title,             -- nil under headless drivers
+ /// }
+ /// ```
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-lua/src/session_snapshot.rs maki/maki-lua/src/session_snapshot.rs
+--- maki-src/maki-lua/src/session_snapshot.rs	2026-12-26 01:48:55.428605304 +0100
++++ maki/maki-lua/src/session_snapshot.rs	2027-01-01 15:44:01.185775029 +0100
+@@ -117,6 +117,9 @@
+     /// Pending user text only. A queued `/compact` is housekeeping, not human
+     /// input a supervisor should yield to.
+     pub count: usize,
++    /// nominal: the texts themselves, oldest first, so a plugin knows which
++    /// of the messages it saw sent still wait
++    pub texts: Vec<String>,
+ }
+ 
+ /// What a headless driver knows about its session before it runs.
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/agent/shared_queue.rs maki/maki-ui/src/agent/shared_queue.rs
+--- maki-src/maki-ui/src/agent/shared_queue.rs	2026-12-26 01:48:55.444605558 +0100
++++ maki/maki-ui/src/agent/shared_queue.rs	2027-01-01 15:45:29.078201115 +0100
+@@ -226,6 +226,18 @@
+         lock(&self.items).len()
+     }
+ 
++    /// nominal: the newest message the panel shows, out of the queue again
++    pub(crate) fn take_last_message(&self) -> Option<QueuedInput> {
++        let mut items = lock(&self.items);
++        let at = items
++            .iter()
++            .rposition(|item| matches!(item, QueueItem::Message(_)) && item.visible_in_panel())?;
++        match items.remove(at)? {
++            QueueItem::Message(queued) => Some(queued),
++            QueueItem::Compact(_) => None,
++        }
++    }
++
+     pub(crate) fn is_empty(&self) -> bool {
+         self.len() == 0
+     }
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mod.rs maki/maki-ui/src/app/mod.rs
+--- maki-src/maki-ui/src/app/mod.rs	2026-12-26 18:25:15.293774234 +0100
++++ maki/maki-ui/src/app/mod.rs	2027-01-01 15:44:41.138839524 +0100
+@@ -1475,13 +1475,13 @@
+         }
+         if key::QUIT.matches(key) {
+             self.command_palette.close();
+-            // Copying lets go of the selection, so the next press clears the
+-            // input and the one after quits, just like without one. A press
+-            // right after a copy never copies, or a plugin that selects again
+-            // after every change could keep the user from leaving.
++            // nominal: the selection stays after a copy. A press right after
++            // a copy never copies, so the next one clears the input and the
++            // one after quits, or a plugin that selects again after every
++            // change could keep the user from leaving.
+             if !mem::take(&mut self.quit_copied)
+                 && self.chat_accepts_input()
+-                && let Some(text) = self.input_box.take_selected_text()
++                && let Some(text) = self.input_box.selected_buffer_text()
+             {
+                 self.copy(&text);
+                 self.quit_copied = true;
+@@ -2322,6 +2322,28 @@
+             self.input_box.buffer.deselect();
+             return self.handle_esc(working);
+         }
++        // nominal: Up on the first line takes the newest waiting message back
++        // into the input, in front of what is typed, before any history
++        if key.code == KeyCode::Up
++            && key.modifiers.is_empty()
++            && self.is_main_chat()
++            && self.input_box.is_at_first_line()
++            && let Some((text, images)) = self.queue.take_last_message()
++        {
++            let typed = self.input_box.buffer.value().to_string();
++            let joined = if typed.trim().is_empty() {
++                text
++            } else {
++                format!("{text}\n\n{typed}")
++            };
++            self.input_box.set_input(&joined);
++            for image in images {
++                self.input_box.attach_image(image);
++            }
++            self.input_box.buffer.move_to_end();
++            self.input_changed(InputWriter::Anyone);
++            return vec![];
++        }
+         match self.input_box.handle_key(key, mode) {
+             InputAction::Submit => self
+                 .send_input(self.input_sending(), sight, None)
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/queue.rs maki/maki-ui/src/app/queue.rs
+--- maki-src/maki-ui/src/app/queue.rs	2026-12-26 01:48:55.444605558 +0100
++++ maki/maki-ui/src/app/queue.rs	2027-01-01 15:44:11.166730036 +0100
+@@ -52,6 +52,13 @@
+         }
+     }
+ 
++    /// nominal: the newest waiting message, taken out to be edited again
++    pub(crate) fn take_last_message(&mut self) -> Option<(String, Vec<ImageSource>)> {
++        let queued = self.shared.as_ref()?.take_last_message()?;
++        self.clamp_focus();
++        Some((queued.text, queued.input.images))
++    }
++
+     pub(crate) fn clear(&mut self) {
+         if let Some(ref shared) = self.shared {
+             shared.clear();
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/tests.rs maki/maki-ui/src/app/tests.rs
+--- maki-src/maki-ui/src/app/tests.rs	2026-12-26 18:25:15.277161049 +0100
++++ maki/maki-ui/src/app/tests.rs	2027-01-01 15:45:01.780129513 +0100
+@@ -14244,3 +14244,36 @@
+         );
+     }
+ }
++
++/// nominal: Up takes the newest waiting message back into the input, in
++/// front of what is typed; with none left it walks the history again.
++#[test]
++fn up_takes_the_newest_queued_message_back() {
++    let mut app = streaming_app();
++    app.input_box.set_input("older");
++    app.input_box.submit();
++    app.queue_and_notify(queued_msg("first"));
++    app.queue_and_notify(queued_msg("second"));
++    app.update(Msg::Key(key(KeyCode::Up)));
++    assert_eq!(app.input_box.buffer.value(), "second");
++    assert_eq!(app.queue.text_messages(), vec!["first".to_string()]);
++    app.input_box.set_input("typed");
++    app.update(Msg::Key(key(KeyCode::Up)));
++    assert_eq!(app.input_box.buffer.value(), "first\n\ntyped");
++    assert!(app.queue.is_empty());
++    app.input_box.discard();
++    app.update(Msg::Key(key(KeyCode::Up)));
++    assert_eq!(app.input_box.buffer.value(), "older");
++}
++
++/// nominal: a copy leaves the selection where it was
++#[test]
++fn ctrl_c_keeps_the_selection() {
++    let mut app = test_app();
++    app.clipboard = ClipboardState::terminal_only();
++    with_selection(&mut app);
++    let before = app.input_box.buffer.selection();
++    assert!(press_ctrl_c(&mut app).copied);
++    assert!(before.is_some());
++    assert_eq!(app.input_box.buffer.selection(), before);
++}
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input.rs maki/maki-ui/src/components/input.rs
+--- maki-src/maki-ui/src/components/input.rs	2026-12-26 18:25:15.293861021 +0100
++++ maki/maki-ui/src/components/input.rs	2027-01-01 15:45:29.101201433 +0100
+@@ -260,6 +260,12 @@
+ 
+     /// The selected source text, never what a conceal draws over it, and
+     /// the selection goes with it.
++    /// nominal: the selected text, the selection stays
++    pub fn selected_buffer_text(&self) -> Option<String> {
++        let selected = self.buffer.selection()?;
++        Some(self.buffer.value()[selected].to_owned())
++    }
++
+     pub fn take_selected_text(&mut self) -> Option<String> {
+         let selected = self.buffer.selection()?;
+         self.buffer.deselect();
+@@ -681,7 +687,8 @@
+         // input, like the name of the chat above it
+         if let Ok(version) = std::env::var("NOMINAL_VERSION")
+             && !version.is_empty()
+-            && crate::components::nominal_bar::VERSION_LINE.load(std::sync::atomic::Ordering::Relaxed)
++            && crate::components::nominal_bar::VERSION_LINE
++                .load(std::sync::atomic::Ordering::Relaxed)
+             && usize::from(area.width) > version.len() + 40
+         {
+             block = block.title_bottom(
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/event_loop.rs maki/maki-ui/src/event_loop.rs
+--- maki-src/maki-ui/src/event_loop.rs	2026-12-26 18:25:15.285715544 +0100
++++ maki/maki-ui/src/event_loop.rs	2027-01-01 15:45:29.132201860 +0100
+@@ -1163,7 +1163,10 @@
+         if pointer != self.pointer_shown {
+             self.pointer_shown = pointer;
+             let shape = if pointer { "pointer" } else { "" };
+-            let _ = std::io::Write::write_fmt(self.terminal.backend_mut(), format_args!("\x1b]22;{shape}\x1b\\"));
++            let _ = std::io::Write::write_fmt(
++                self.terminal.backend_mut(),
++                format_args!("\x1b]22;{shape}\x1b\\"),
++            );
+             let _ = std::io::Write::flush(self.terminal.backend_mut());
+         }
+         // nominal: the terminal's own background becomes the theme's. What the
+@@ -1184,7 +1187,8 @@
+                     format_args!("\x1b]11;#{r:02x}{g:02x}{b:02x}\x1b\\"),
+                 );
+                 crate::terminal::GROUND_SET.store(true, std::sync::atomic::Ordering::Relaxed);
+-            } else if crate::terminal::GROUND_SET.swap(false, std::sync::atomic::Ordering::Relaxed) {
++            } else if crate::terminal::GROUND_SET.swap(false, std::sync::atomic::Ordering::Relaxed)
++            {
+                 let _ = std::io::Write::write_all(
+                     self.terminal.backend_mut(),
+                     crate::appearance::ground_reset().as_bytes(),
+@@ -2226,8 +2230,12 @@
+             status: SessionStatus::of(app).as_str(),
+             focused: idx == self.focused,
+             updated_at: app.state.session.updated_at,
+-            queue: Some(SessionQueueSnapshot {
+-                count: app.queue.text_messages().len(),
++            queue: Some({
++                let texts = app.queue.text_messages();
++                SessionQueueSnapshot {
++                    count: texts.len(),
++                    texts,
++                }
+             }),
+             usage: app.state.token_usage,
+             context_size: app.state.context_size,

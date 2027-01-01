@@ -1,0 +1,140 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/view.rs maki/maki-ui/src/app/view.rs
+--- maki-src/maki-ui/src/app/view.rs	2026-12-26 18:23:19.997312944 +0100
++++ maki/maki-ui/src/app/view.rs	2026-12-26 18:23:42.097032811 +0100
+@@ -342,6 +342,14 @@
+         let accent = self.effective_mode_color();
+         self.chats[render_chat].set_accent(accent);
+         let images_visible = !self.any_overlay_open();
++        // nominal: the command palette comes after the transcript, over it
++        let palette = (self.chat_accepts_input() && layout.bottom_area.height > 0)
++            .then(|| {
++                self.command_palette
++                    .area(layout.input_area, &self.input_box.buffer)
++            })
++            .flatten();
++        crate::terminal_image::set_covered(palette.into_iter().collect());
+         self.chats[render_chat].view(
+             frame,
+             layout.msg_area,
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/command.rs maki/maki-ui/src/components/command.rs
+--- maki-src/maki-ui/src/components/command.rs	2026-12-26 18:23:19.990917288 +0100
++++ maki/maki-ui/src/components/command.rs	2026-12-26 18:23:42.097592248 +0100
+@@ -740,6 +740,33 @@
+         self.render(frame, input_area)
+     }
+ 
++    /// nominal: where the palette will stand, before it is drawn
++    pub fn area(&mut self, input_area: Rect, input: &TextBuffer) -> Option<Rect> {
++        self.follow(input);
++        if !self.is_open() {
++            return None;
++        }
++        let popup_height = (self.filtered.len() as u16).min(input_area.y);
++        if popup_height == 0 {
++            return None;
++        }
++        let widest = |f: &dyn Fn(&Self, usize) -> usize| {
++            (0..self.filtered.len())
++                .map(|i| f(self, i))
++                .max()
++                .unwrap_or(0)
++        };
++        let max_name = widest(&|s, i| s.item_name(&s.filtered[i]).len());
++        let max_desc = widest(&|s, i| s.item_description(&s.filtered[i]).len());
++        let popup_width = (1 + max_name + 2 + max_desc + 1) as u16;
++        Some(Rect {
++            x: input_area.x,
++            y: input_area.y.saturating_sub(popup_height),
++            width: popup_width.min(input_area.width),
++            height: popup_height,
++        })
++    }
++
+     fn render(&mut self, frame: &mut Frame, input_area: Rect) -> Option<Rect> {
+         if !self.is_open() {
+             return None;
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/render.rs maki/maki-ui/src/components/messages/render.rs
+--- maki-src/maki-ui/src/components/messages/render.rs	2026-12-26 18:23:19.984323865 +0100
++++ maki/maki-ui/src/components/messages/render.rs	2026-12-26 18:23:42.099595611 +0100
+@@ -65,18 +65,22 @@
+         visible: bool,
+         frame: &mut Frame,
+     ) {
+-        if self.past_bottom() {
+-            return;
+-        }
+         // It begins where the text does
+         let left = gutter_cols(self.viewport.width);
+         let width = body_width(self.viewport.width);
+         // Ask for the pixels before measuring: an image with no fallback row is
+         // zero rows tall until its protocol lands, and the check below reads
+         // zero rows as scrolled past, so it would never get around to asking.
+-        if let Some(picker) = picker.filter(|_| visible) {
++        // nominal: also right below the last row: there it is zero rows tall
++        // too, so it never got its rows and never came into view.
++        if let Some(picker) = picker.filter(|_| visible)
++            && (!self.past_bottom() || image.height() == 0)
++        {
+             image.prepare(picker, width);
+         }
++        if self.past_bottom() {
++            return;
++        }
+         let height = image.height();
+         if self.skip >= height {
+             self.skip -= height;
+@@ -92,6 +96,9 @@
+             .min(self.bottom.saturating_sub(self.y));
+         let area = Rect::new(self.viewport.x + left, self.y, width, visible_rows);
+         crate::terminal_image::ground_under(frame.buffer_mut(), area);
++        // nominal: under an overlay or the command palette the picture is not
++        // drawn, the terminal would put it over them; its room stays
++        let hidden = |rect: Rect| !visible || crate::terminal_image::is_covered(rect);
+         if let SlicedProtocol::Sliced(rows) = protocol {
+             // Not `SlicedImage::new`: upstream renders `.skip(skip).take(len - drop)`
+             // rows into `area`, which is `skip` rows too many when an image is
+@@ -103,12 +110,12 @@
+                 .take(visible_rows as usize)
+                 .enumerate()
+             {
+-                frame.render_widget(
+-                    Image::new(row),
+-                    Rect::new(area.x, area.y + offset as u16, area.width, 1),
+-                );
++                let rect = Rect::new(area.x, area.y + offset as u16, area.width, 1);
++                if !hidden(rect) {
++                    frame.render_widget(Image::new(row), rect);
++                }
+             }
+-        } else {
++        } else if !hidden(area) {
+             let position = SignedPosition::from((0, -(self.skip as i16)));
+             frame.render_widget(SlicedImage::new(protocol, position), area);
+         }
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/terminal_image.rs maki/maki-ui/src/terminal_image.rs
+--- maki-src/maki-ui/src/terminal_image.rs	2026-12-26 18:23:19.984715044 +0100
++++ maki/maki-ui/src/terminal_image.rs	2026-12-26 18:23:42.098308425 +0100
+@@ -59,6 +59,23 @@
+     Some(picker)
+ }
+ 
++std::thread_local! {
++    /// nominal: where something is drawn over the transcript this frame
++    static COVERED: std::cell::RefCell<Vec<ratatui::layout::Rect>> = const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// nominal: a picture is drawn by the terminal over the text, whatever comes
++/// after it in the frame. So what lies over the transcript (the command
++/// palette) is told before it, and the rows of a picture under it are left
++/// out.
++pub(crate) fn set_covered(rects: Vec<ratatui::layout::Rect>) {
++    COVERED.with_borrow_mut(|c| *c = rects);
++}
++
++pub(crate) fn is_covered(area: ratatui::layout::Rect) -> bool {
++    COVERED.with_borrow(|c| c.iter().any(|r| r.intersects(area)))
++}
++
+ /// nominal: before a sixel the terminal erases the cells under it (CSI X), in
+ /// the background colour last set. Unset that is the terminal's own, a grey
+ /// that shows wherever the picture leaves a sliver of its cells, and stays

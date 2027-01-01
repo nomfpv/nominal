@@ -623,6 +623,72 @@ def progress_api(check):
     check(not m.problems(), "no warnings", m.problems())
 
 
+@test
+def written_path_underlined(check):
+    """A file the model writes anew is something to click in the head of its step, like any other path"""
+    m = check.maki(answering({"make": [("write", {"path": "fresh/made.py", "content": "x = 1\n"})], "name": reply("It goes to later/soon.txt soon.")}))
+    m.ready()
+    m.send("make a file")
+    check(m.wait("done tool") and m.wait(lambda: (m.box.work / "fresh/made.py").exists()), "it is written", m.screen())
+
+    def underlined():
+        for y in range(ROWS):
+            row = m.term.screen.buffer[y]
+            text = "".join(row[x].data for x in range(COLS))
+            at = text.find("fresh/made.py")
+            if at >= 0 and re.search(r"Write\s+\S*fresh/made\.py", text):
+                return all(row[x].underscore for x in range(at, at + len("fresh/made.py")))
+        return False
+    check(m.wait(underlined, 8), "its path is underlined", m.screen())
+    m.send("name a file")
+    check(m.wait("later/soon.txt"), "it names a file that isn't there", m.screen())
+    soon = lambda: any(all(m.term.screen.buffer[y][x].underscore for x in range(at, at + 14))
+                       for y in range(ROWS) for at in [("".join(m.term.screen.buffer[y][x].data for x in range(COLS))).find("later/soon.txt")] if at >= 0)
+    time.sleep(3)
+    check(not soon(), "so it is no path to click", m.screen())
+    (m.box.work / "later").mkdir()
+    (m.box.work / "later/soon.txt").write_text("hi")
+    check(m.wait(soon, 6), "until the file is there, seconds later", m.screen())
+
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    try:
+        m.ready()
+        m.send("claude newfile please")
+        check(m.wait(lambda: (box.work / "fresh/made.py").exists(), 20), "Claude writes one", m.screen())
+        check(m.wait(underlined, 8), "and its path is underlined too, though it wasn't there when the step began",
+              m.screen())
+    finally:
+        m.close()
+        box.remove()
+
+
+@test
+def picture_under_palette(check):
+    """The terminal draws a picture over the text, so under the command palette its rows are left out until it closes"""
+    box = Box({})
+    (box.work / "plot.png").write_bytes(red_picture(1600, 120))  # wider than the palette
+    long = "\n\n".join("Line %d of a long answer." % i for i in range(40))
+    m = check.maki(answering({"long": reply(long), "show": reply("Here: ![the chart](plot.png)")}), box=box)
+    m.ready()
+    m.send("long one")
+    m.wait("Line 39")
+    m.send("show it")  # it stands at the bottom, right over the input
+    red_rows = lambda: {y for y in range(ROWS) for c in m.term.screen.buffer[y].values() if c.bg == "ff0000" or c.fg == "ff0000"}
+    check(m.wait(lambda: red_rows(), 8), "the picture is drawn, though it came right below the last row", m.screen())
+    time.sleep(1)
+    before = red_rows()
+    m.type("/rena")  # a narrow palette, the picture stands beside it
+    palette = lambda: {y for y in range(ROWS) if re.match(r"\s*/\w", m.term.lines()[y]) and y < ROWS - 4}
+    check(m.wait(lambda: palette() & before and not palette() & red_rows()), "the rows under the palette are left out, also beside it",
+          (sorted(before), sorted(palette()), sorted(red_rows())))
+    for _ in range(5):
+        m.key(BACKSPACE, 0.2)
+    m.key(ESC, 0.5)
+    check(m.wait(lambda: red_rows() == before), "and come back when it closes", m.screen())
+
+
 TASKS_CLI = r"""import json, sys, time
 sys.stdout.reconfigure(encoding="utf-8"); sys.stdin.reconfigure(encoding="utf-8")
 def out(e): print(json.dumps({"session_id": "s", "parent_tool_use_id": None, **e}), flush=True)
@@ -702,12 +768,11 @@ def clicks(check):
         check(m.wait("line 42") and "\u2715" in m.screen() and "_open" not in calls(), "a click on a file shows it here, with a \u2715", m.screen())
         m.key(ESC, 0.5)
         m.click("src/shop.py:42", 3, ctrl=True)
-        check(m.wait(lambda: "_open --no-programs" in calls() and "shop.py" in calls()), "Ctrl+click opens it on the desktop", calls())
+        check(m.wait(lambda: "_open --edit" in calls() and "shop.py" in calls()), "Ctrl+click opens it on the desktop", calls())
         m.click("run.sh", 2, ctrl=True)
-        check(m.wait("echo the script"), "a script is shown here instead, also with Ctrl", m.screen())
-        m.key(ESC, 0.5)
+        check(m.wait(lambda: re.search(r"_open --edit \S*run\.sh\n", calls())), "a script too: in the text editor, where it doesn't run", calls())
         m.click("src/ too", 1, ctrl=True)
-        check(m.wait(lambda: re.search(r"_open --no-programs \S*src/?\n", calls())), "Ctrl+click on a folder opens it on the desktop", calls())
+        check(m.wait(lambda: re.search(r"_open --edit \S*src/?\n", calls())), "Ctrl+click on a folder opens it on the desktop", calls())
         m.click("plot.png", 2, ctrl=True)
         check(m.wait(lambda: "_open" in calls() and "plot.png" in calls()), "Ctrl+click on a picture opens it on the desktop", calls())
         m.click("copy ")
@@ -721,6 +786,10 @@ def clicks(check):
         m.click("src/shop.py", start=138)
         check(m.wait("1 file changed"), "and so does one on the file in the column", m.screen())
         m.key(ESC, 0.5)
+        opened = calls().count("shop.py")
+        m.click("src/shop.py", start=138, ctrl=True)
+        check(m.wait(lambda: calls().count("shop.py") > opened and re.search(r"_open --edit \S*shop\.py\n", calls())),
+              "Ctrl+click on it there opens the whole file in the editor", calls())
         m.send("long one")
         check(m.wait("paragraph 59"), "a long answer", m.screen())
         check(m.wait(lambda: m.term.lines()[0].strip().startswith("\u276f long one")), "its question stays on top", m.screen())
@@ -812,6 +881,97 @@ def steering(check):
     check(m.wait("Nested one", 8) and m.wait("1 working"), "a subagent that another one started is on the board", m.screen())
     time.sleep(2)
     check("1 working" in m.screen(), "also when the answer is over", m.screen())
+
+
+@test
+def queue_edits(check):
+    """What Claude has taken stays out of the line, Up takes a waiting message back, and Ctrl+C keeps the selection"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("threesteps please")
+    check(m.wait("round 1"), "it works", m.screen())
+    m.type("use blue")
+    m.key(ENTER, 0.1)
+    check(m.wait("Heard: use blue", 8), "the first message is taken", m.screen())
+    m.type("use red")
+    m.key(ENTER, 0.05)
+    seen, end = [], time.time() + 2.5
+    while time.time() < end:
+        seen.append(m.screen())
+        time.sleep(0.05)
+    queued = lambda screen, text: re.search(r"Queued +\u276f +" + text, screen)
+    check(any(queued(s, "use red") for s in seen), "the new message is shown", m.screen())
+    check(not any(queued(s, "use blue") for s in seen), "the one taken before doesn't come back", next((s for s in seen if queued(s, "use blue")), ""))
+    check(m.wait("Heard: use red", 8), "the new one is taken too", m.screen())
+    m.close()
+    # One the bridge doesn't take waits in maki's queue: Up takes it back into the input
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("flowing noecho")
+    m.wait("some words")
+    m.type("use green")
+    m.key(ENTER, 0.1)
+    check(m.wait(lambda: queued(m.screen(), "use green"), 8), "it waits in the queue", m.screen())
+    time.sleep(3.5)
+    m.key(ESC + "[A", 0.5)
+    check(m.wait(lambda: m.input_line() == "use green", 3), "Up takes it back into the input", m.screen())
+    check(not queued(m.screen(), "use green"), "and out of the queue", m.screen())
+    m.clear_input()
+    # Ctrl+C copies the selection and leaves it selected: typing replaces it
+    m.type("hello world")
+    for _ in range(3):
+        m.key(ESC + "[1;2D", 0.1)
+    m.key("\x03", 0.3)
+    m.type("X")
+    check(m.wait(lambda: m.input_line() == "hello woX", 3), "the selection stays after Ctrl+C", m.input_line())
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def click_while_working(check):
+    """A path in the answer opens with a click while Claude still writes it"""
+    box = Box({"work/src/shop.py": "".join("line %d\n" % i for i in range(1, 90))})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("pathslow please")
+    check(m.wait("more3", 8), "it writes", m.screen())
+    m.click("src/shop.py:42", 3)
+    check(m.wait("line 42", 3), "a click on the path shows the file", m.screen())
+    check("Esc Esc stop" in " ".join(m.screen().split()) or "more7" not in m.screen(), "while it still works", m.screen())
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
+def side_question_claude(check):
+    """/btw with Claude: a copy of the chat's session answers, also while it works, and the chat itself goes on as before"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    m = check.maki(box=box, keys=(), launcher=True)
+    m.ready()
+    m.send("hello there")
+    check(m.wait("Claude answers", 10), "the chat has an answer", m.screen())
+    first = cli_calls(box)[-1]
+    m.send("slowly please")
+    check(m.wait("part5", 20), "it works", m.screen())
+    m.send("/btw what did I say")
+    check(m.wait(lambda: re.search(r"Q: what did I say\s+.*Claude answers", " ".join(m.screen().split())), 8), "the side question is answered while it works", m.screen())
+    side = cli_calls(box)[-1]
+    check("--fork-session" in side["args"] and "--no-session-persistence" in side["args"] and side["args"][side["args"].index("--tools") + 1] == "",
+          "by a copy of the session, without tools, that is not kept", side["args"])
+    check(side["resume"] == (first["resume"] or "cla-%d" % first["pid"]) and side["prompt"].endswith("what did I say") and "part5" not in side["prompt"],
+          "the copy has the chat, only the question is sent", (side["resume"], side["prompt"][-300:]))
+    check(m.wait("part30", 20) and "Q: what did I say" in m.screen(), "the chat's answer goes on meanwhile", m.screen())
+    m.key(ESC, 0.5)
+    check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 30), "then it is done", m.screen())
+    n = len(cli_calls(box))
+    m.send("and now")
+    check(m.wait(lambda: len(cli_calls(box)) > n, 10), "the next message is answered", m.screen())
+    calls = [c for c in cli_calls(box) if "--fork-session" not in c["args"]]
+    check(len({c["pid"] for c in calls}) == 1, "the chat goes on in the same claude", [(c["pid"], c["prompt"][-40:]) for c in calls])
+    check(not m.problems(), "no warnings", m.problems())
 
 
 class Phone:
@@ -1401,7 +1561,7 @@ def thinking_default_phone(check):
         check(first["thinking"] == "max", "the first chat has the level of its model", first)
         now = lambda s: next((c["thinking"] for l in reversed(phone.got) if l.get("t") == "sessions" for c in l["list"] if c["id"] == s), None)
         models = [x["id"] for x in phone.ask(inst=inst, do="models")["data"]]
-        other = next(x for x in models if x != first["model"])
+        other = next(x for x in models if x != first["model"] and x.startswith("claude-sub/"))  # the fake claude answers it
         phone.ask(inst=inst, do="model", s=first["id"], model=other)
         check(m.wait(lambda: now(first["id"]) == "low"), "another model has the level of all others", (other, now(first["id"])))
         phone.ask(inst=inst, do="prompt", s=first["id"], text="hello there")
@@ -2131,7 +2291,7 @@ def viewer(check):
     check(m.wait("return 1"), "arrows and Enter open a file", m.screen())
     m.key(BACKSPACE, 0.6)
     check(m.wait("../"), "Backspace goes back to the folder", m.screen())
-    m.key(ESC, 0.6)
+    check(m.click("\u2715", dx=0) and m.gone("../"), "the folder has a \u2715 that closes it", m.screen())
     m.send("/view pic.png")
     check(m.wait("\u2580\u2580\u2580"), "/view of a PNG", m.screen())
     m.key(ESC, 0.6)
@@ -2814,8 +2974,26 @@ def answer(prompt):
             out({"type": "user", "session_id": session, "isReplay": True, "message": m["message"]})
             text("Heard: " + m["message"]["content"] + ". ")
         use("t2", "step two"); time.sleep(1); used("t2", "ok")
+    if "pathslow" in last:
+        text("Look at src/shop.py:42 now. ")
+        for i in range(80): text("more%d " % i); time.sleep(0.1)
+    if "threesteps" in last:
+        for k in (1, 2, 3):
+            use("r%d" % k, "round %d" % k); time.sleep(2.5); used("r%d" % k, "ok")
+            extra = []
+            while not inbox.empty(): extra.append(inbox.get())
+            for m in [m for m in extra if m["type"] == "user"]:
+                out({"type": "user", "session_id": session, "isReplay": True, "message": m["message"]})
+                text("Heard: " + m["message"]["content"] + ". ")
     if "selfmade" in last:
         out({"type": "system", "subtype": "task_started", "task_id": "n1", "tool_use_id": "nested1", "description": "Nested one", "task_type": "local_agent"})
+    if "newfile" in last:  # like claude: the step is shown before the file is there
+        path = os.path.join(os.getcwd(), "fresh", "made.py")
+        out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "tool_use", "id": "n1", "name": "Write", "input": {"file_path": path, "content": "x = 1\n"}}]}})
+        time.sleep(1)
+        os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "w").write("x = 1\n")
+        out({"type": "user", "session_id": session, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "n1", "content": "File created"}]},
+             "tool_use_result": {"type": "create", "filePath": path, "structuredPatch": [], "originalFile": None}})
     if "editfile" in last:
         for name, new in (("old.py", "new = 2\r\n"), ("made.py", "x")):
             path = os.path.join(os.getcwd(), name)
@@ -4265,7 +4443,7 @@ def bar_without_limits(check):
 FAKE_NOMINAL = r"""import os, sys
 with open(os.path.join(os.path.dirname(__file__), "calls.txt"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
-if sys.argv[1:2] == ["_open"] and "--no-programs" in sys.argv and sys.argv[-1].endswith(".sh"):
+if sys.argv[1:2] == ["_open"] and "--no-programs" in sys.argv and sys.argv[-1].endswith(".sh"):  # --edit opens it
     sys.exit("nominal: a program")
 """
 

@@ -1369,7 +1369,9 @@ fn chat(stream: &mut TcpStream, kind: Kind, body: &Value, session: &str) -> std:
     let start = messages.first().map_or_else(String::new, |m| digest(&[m]));
     let name = chat_name(session);
     let file = (!plain && !name.is_empty()).then(|| dir().join(format!("{}-{name}-{start}.json", kind.program())));
-    let open = kind == Kind::Claude && file.is_some();
+    // A side question (/btw): a copy of the chat's session answers it, without tools, while the chat's own turn goes on
+    let side = kind == Kind::Claude && messages.last().is_some_and(|m| m["role"] == "user" && text(m).starts_with(SIDE_QUESTION));
+    let open = kind == Kind::Claude && file.is_some() && !side;
     let seat = seat(&file.as_ref().map_or_else(String::new, |f| f.display().to_string()));
     let mut unused = None;
     let mut held = open.then(|| lock(&seat));
@@ -1380,7 +1382,15 @@ fn chat(stream: &mut TcpStream, kind: Kind, body: &Value, session: &str) -> std:
         adopt(&mut state, &name, &messages, &cwd);
     }
     let (resume, prompt) = plan(&state, &messages, &cwd);
-    let prompt = if plain {
+    // The session has all before it, also what its turn did so far
+    let prompt = match (side, &resume, messages.last()) {
+        (true, Some(_), Some(last)) => text(last),
+        _ => prompt,
+    };
+    // It leaves the chat's state alone
+    let file = file.filter(|_| !side);
+    let plain = plain || side;
+    let prompt = if plain && !side {
         let system = body["messages"].as_array().into_iter().flatten().filter(|m| m["role"] == "system").map(text).collect::<Vec<_>>();
         format!("{}\n\n{prompt}", system.join("\n\n"))
     } else {
@@ -1392,7 +1402,7 @@ fn chat(stream: &mut TcpStream, kind: Kind, body: &Value, session: &str) -> std:
         effort: body["reasoning_effort"].as_str().filter(|e| *e != "none"),
         prompt: &prompt,
         system: &system,
-        resume: resume.as_deref().filter(|_| !plain),
+        resume: resume.as_deref().filter(|_| !plain || side),
         cwd: Some(Path::new(&cwd)).filter(|d| d.is_dir()),
         read_only: planning(&messages),
         partial: true,
@@ -1520,6 +1530,9 @@ fn chat(stream: &mut TcpStream, kind: Kind, body: &Value, session: &str) -> std:
     close_idle();
     r
 }
+
+/// How maki begins a side question (/btw)
+const SIDE_QUESTION: &str = "<system-reminder>\nThis is a side question.";
 
 /// A tool in the answer whose result is still to come
 struct Named {

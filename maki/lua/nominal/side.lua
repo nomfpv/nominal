@@ -3,6 +3,19 @@
 -- while there is some. It learns everything from events: a long chat is never read again and again.
 local util = require("nominal.util")
 local changes = require("nominal.changes")
+
+-- A changed file: its changes here, or with Ctrl the whole file in the desktop's editor (a script too, it is read there,
+-- not run). Over SSH there is no desktop.
+local function open_change(full, ctrl)
+  if ctrl and not (util.env("SSH_CONNECTION") or util.env("SSH_TTY")) then
+    local ok, err = util.helper("_open", "--edit", full)
+    if ok then
+      return maki.ui.flash("Opened " .. maki.fs.basename(full))
+    end
+    maki.ui.flash(err == "a program" and "A program is not opened from here" or tostring(err))
+  end
+  changes.diff(full)
+end
 local live = require("nominal.live")
 local motion = require("nominal.motion")
 local honest = require("nominal.honest")
@@ -191,8 +204,8 @@ local function calm(c, now)
       path = util.short(path, left)
       add({ path .. (" "):rep(math.max(room - maki.ui.display_width(path) - #numbers, 1)), { fg = motion.mix(C.teal, C.text, t) } },
         { plus, { fg = C.green } }, { minus ~= "" and " " .. minus or "", { fg = C.red } })
-      clicks[#lines] = function()
-        changes.diff(full)
+      clicks[#lines] = function(_, ctrl)
+        open_change(full, ctrl)
       end
     end
   end
@@ -463,8 +476,8 @@ local function details(c, now)
         { plus, { fg = C.green } },
         { minus, { fg = C.red } }
       )
-      click(function()
-        changes.diff(full)
+      click(function(_, ctrl)
+        open_change(full, ctrl)
       end)
     end
     add({ "/diff ", "keybind_key" }, { room < 36 and "see  " or "see it   ", "dim" }, { "/undo ", "keybind_key" }, { room < 36 and "take back" or "take it back", "dim" })
@@ -537,7 +550,7 @@ local function place()
         local fn = ev.type == "click" and (c.clicks or {})[ev.row]
         if fn then
           maki.async.spawn(function()
-            fn(ev.col)
+            fn(ev.col, ev.ctrl)
           end)
         end
       end

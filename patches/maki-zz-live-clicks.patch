@@ -1,0 +1,21 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/mod.rs maki/maki-ui/src/components/messages/mod.rs
+--- maki-src/maki-ui/src/components/messages/mod.rs	2027-01-01 15:49:27.418088828 +0100
++++ maki/maki-ui/src/components/messages/mod.rs	2027-01-01 15:50:14.882474307 +0100
+@@ -1139,8 +1139,16 @@
+         self.link_at(row, col, area).is_some()
+     }
+ 
++    /// nominal: also the part still being written, the way the last frame
++    /// drew it, so a path or picture works while the model goes on.
+     fn link_at(&self, row: u16, col: u16, area: Rect) -> Option<Link> {
+-        let (seg, pos) = self.segment_at(row, area)?;
++        if area.height == 0 {
++            return None;
++        }
++        let pos = self
++            .layout()
++            .advance(self.scroll, u32::from(row.saturating_sub(area.y)));
++        let seg = self.cache.get(pos.seg)?;
+         let col = col.checked_sub(area.x + seg.gutter_cols(self.viewport_width))?;
+         seg.link_at(pos.row, col, self.viewport_width)
+     }

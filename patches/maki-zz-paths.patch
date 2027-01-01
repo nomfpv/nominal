@@ -1,0 +1,214 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/mod.rs maki/maki-ui/src/components/messages/mod.rs
+--- maki-src/maki-ui/src/components/messages/mod.rs	2026-12-26 18:06:29.981219663 +0100
++++ maki/maki-ui/src/components/messages/mod.rs	2026-12-26 18:08:41.316583718 +0100
+@@ -1337,6 +1337,13 @@
+             // A moved row's elapsed time only changes once a second, and it
+             // may tick for hours.
+             self.elapsed_due().map_or(Cadence::IDLE, Cadence::clock),
++            // nominal: paths of no file yet are looked at again
++            self.cache
++                .segments()
++                .iter()
++                .filter_map(Segment::recheck_due)
++                .min()
++                .map_or(Cadence::IDLE, Cadence::clock),
+             Cadence::when(smooth, Cadence::SMOOTH),
+             Cadence::when(self.show_idle_splash(), self.idle_splash.cadence()),
+         ])
+@@ -1354,11 +1361,12 @@
+     fn refresh_images(&mut self) -> Dirty {
+         let generation = terminal_image::generation();
+         if generation == self.image_generation {
++            // nominal: and a file that came since is a path to click now
+             return Dirty::any(
+                 self.cache
+                     .segments_mut()
+                     .iter_mut()
+-                    .map(Segment::poll_images),
++                    .map(|seg| seg.poll_images() | seg.recheck_paths()),
+             );
+         }
+         self.image_generation = generation;
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/segment.rs maki/maki-ui/src/components/messages/segment.rs
+--- maki-src/maki-ui/src/components/messages/segment.rs	2026-12-26 18:06:29.974735105 +0100
++++ maki/maki-ui/src/components/messages/segment.rs	2026-12-26 18:08:33.112938320 +0100
+@@ -17,7 +17,7 @@
+ use std::collections::HashMap;
+ use std::mem;
+ use std::ops::Range;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ pub(crate) const GUTTER_COLS: u16 = 2;
+ const INST_SUFFIX: &str = "__inst";
+@@ -137,8 +137,16 @@
+     /// `reflow_segment`; partial splices (`apply_highlight_result`) leave it
+     /// set so the segment still reflows later.
+     pub(super) stale: bool,
++    /// nominal: some word looks like a path of no file yet. Since when, and
++    /// when to look again: a file being written is a path once it is there.
++    recheck: Option<(Instant, Instant)>,
++    missing_last: usize,
+ }
+ 
++/// nominal: how often and how long a path of no file is looked at again
++const RECHECK_EVERY: Duration = Duration::from_secs(2);
++const RECHECK_FOR: Duration = Duration::from_secs(600);
++
+ impl Segment {
+     pub fn with_tool(tool_id: String) -> Self {
+         Self {
+@@ -172,14 +180,46 @@
+     }
+ 
+     pub fn with_lines(mut lines: Vec<Line<'static>>, msg_index: Option<usize>) -> Self {
+-        for line in &mut lines {
+-            link::mark(line, true);
+-        }
+-        Self {
++        let missing: usize = lines.iter_mut().map(|line| link::mark(line, true)).sum();
++        let mut seg = Self {
+             lines,
+             msg_index,
+             ..Self::default()
+-        }
++        };
++        seg.look_again(missing);
++        seg
++    }
++
++    fn look_again(&mut self, missing: usize) {
++        let now = Instant::now();
++        self.recheck = match (missing, self.recheck) {
++            (0, _) => None,
++            (_, Some((since, _))) => Some((since, now + RECHECK_EVERY)),
++            _ => Some((now, now + RECHECK_EVERY)),
++        };
++    }
++
++    /// nominal: when the paths of no file are looked at again
++    pub fn recheck_due(&self) -> Option<Duration> {
++        let (since, next) = self.recheck?;
++        (since.elapsed() < RECHECK_FOR).then(|| next.saturating_duration_since(Instant::now()))
++    }
++
++    /// nominal: a file that came since is a path to click now
++    pub fn recheck_paths(&mut self) -> Dirty {
++        if self.recheck_due() != Some(Duration::ZERO) {
++            return Dirty::NO;
++        }
++        let missing: usize = (0..self.lines.len())
++            .map(|i| {
++                let split = self.tool_id.is_none() || !self.counted(i);
++                link::mark(&mut self.lines[i], split)
++            })
++            .sum();
++        let was = self.missing_last;
++        self.look_again(missing);
++        self.missing_last = missing;
++        if missing < was { Dirty::YES } else { Dirty::NO }
+     }
+ 
+     pub fn lines(&self) -> &[Line<'static>] {
+@@ -196,11 +236,14 @@
+     }
+ 
+     pub fn set_lines(&mut self, mut lines: Vec<Line<'static>>) {
++        let mut missing = 0;
+         for (i, line) in lines.iter_mut().enumerate() {
+             // nominal: also a path amid the output of a tool, except on a line
+             // whose spans a spinner or a typewriter find again by number
+-            link::mark(line, self.tool_id.is_none() || !self.counted(i));
++            missing += link::mark(line, self.tool_id.is_none() || !self.counted(i));
+         }
++        self.look_again(missing);
++        self.missing_last = missing;
+         self.lines = lines;
+         self.stale = false;
+         self.invalidate_height();
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/link.rs maki/maki-ui/src/link.rs
+--- maki-src/maki-ui/src/link.rs	2026-12-26 18:06:29.990034087 +0100
++++ maki/maki-ui/src/link.rs	2026-12-26 18:08:33.110324731 +0100
+@@ -1,7 +1,7 @@
+ //! Paths of files and pictures in the transcript: where they are in a line,
+ //! and the one under a click.
+ 
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
+ use std::collections::HashMap;
+ use std::ops::Range;
+ use std::path::PathBuf;
+@@ -55,6 +55,11 @@
+     }
+ }
+ 
++thread_local! {
++    /// nominal: words that look like a path of no file (yet), for [`mark`]
++    static MISSING: Cell<usize> = const { Cell::new(0) };
++}
++
+ /// All paths in {text}, in their order. A picture counts by its ending, any
+ /// other word only if there is such a file or folder.
+ fn find(text: &str, is_file: impl Fn(&str) -> bool) -> Vec<Found> {
+@@ -92,7 +97,12 @@
+         let taken = found[..pictures]
+             .iter()
+             .any(|p| p.at.start < from + word.len() && from < p.at.end);
+-        if !taken && is_file(path) {
++        if taken {
++            continue;
++        }
++        if !is_file(path) {
++            MISSING.set(MISSING.get() + 1);
++        } else {
+             found.push(Found {
+                 at: from..from + word.len(),
+                 path: from..from + path.len(),
+@@ -328,11 +338,7 @@
+     let drive =
+         b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+     let unix = b.len() > 1 && b[0] == b'/' && !b[1].is_ascii_whitespace();
+-    drive
+-        || unix
+-        || path.starts_with("~/")
+-        || path.starts_with("~\\")
+-        || path.starts_with(FILE_URL)
++    drive || unix || path.starts_with("~/") || path.starts_with("~\\") || path.starts_with(FILE_URL)
+ }
+ 
+ fn text_of(line: &Line<'_>) -> String {
+@@ -345,17 +351,23 @@
+ /// Paths look like something to click: files in the colour of paths, pictures
+ /// underlined. Other code remembers spans of tool rows by number, so there
+ /// {split} is off and only spans that lie in a path as a whole change.
+-pub(crate) fn mark(line: &mut Line<'static>, split: bool) {
++///
++/// nominal: returns how many words look like a path of no file yet, so the
++/// line can be looked at again: a file being written is a path once it is
++/// there.
++pub(crate) fn mark(line: &mut Line<'static>, split: bool) -> usize {
+     if !line
+         .spans
+         .iter()
+         .any(|span| span.content.contains(['.', '/', '\\']))
+     {
+-        return;
++        return 0;
+     }
++    MISSING.set(0);
+     let paths = find(&text_of(line), is_file);
++    let missing = MISSING.get();
+     if paths.is_empty() {
+-        return;
++        return missing;
+     }
+     let mut at = 0;
+     let mut spans = Vec::with_capacity(line.spans.len() + 2 * paths.len());
+@@ -408,6 +420,7 @@
+         }
+     }
+     line.spans = spans;
++    missing
+ }
+ 
+ /// The path drawn at {row} and {col} of {line}, wrapped to {width}.

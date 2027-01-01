@@ -452,12 +452,14 @@ fn has_symbols(face: &[u16; 32]) -> bool {
     found.iter().all(|g| *g != 0xffff)
 }
 
-/// `_open [--no-programs] <path>`: with the app the desktop uses for it. Programs and scripts are shown in their folder instead,
-/// or with `--no-programs` not at all: then it says "a program" and the caller shows it itself.
+/// `_open [--no-programs | --edit] <path>`: with the app the desktop uses for it. Programs and scripts are shown in their
+/// folder instead, or with `--no-programs` not at all: then it says "a program" and the caller shows it itself. With `--edit`
+/// a script opens in the desktop's text editor, where it is read and not run; other programs say "a program" too.
 pub fn open(args: &[String]) -> Result<u8> {
-    let no_programs = args.first().is_some_and(|a| a == "--no-programs");
+    let edit = args.first().is_some_and(|a| a == "--edit");
+    let no_programs = edit || args.first().is_some_and(|a| a == "--no-programs");
     let args = if no_programs { &args[1..] } else { args };
-    let path = Path::new(args.first().ok_or("usage: _open [--no-programs] <path>")?);
+    let path = Path::new(args.first().ok_or("usage: _open [--no-programs | --edit] <path>")?);
     let mut path = std::path::absolute(path).map_err(|e| e.to_string())?;
     if cfg!(target_os = "macos") {
         path = path.canonicalize().unwrap_or(path); // a link to a program has another ending
@@ -471,6 +473,9 @@ pub fn open(args: &[String]) -> Result<u8> {
     #[cfg(not(unix))]
     let executable = false;
     let program = runs(&path, meta.is_dir(), executable);
+    if program && edit && meta.is_file() && is_text(&path) {
+        return edit_text(&path);
+    }
     if program && no_programs {
         return Err("a program".into());
     }
@@ -488,6 +493,113 @@ pub fn open(args: &[String]) -> Result<u8> {
     };
     detach(Command::new(opener).arg(shown))?;
     Ok(0)
+}
+
+/// Text, by its beginning: no zero byte, and UTF-8 where it isn't cut off
+fn is_text(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(8192).read_to_end(&mut head));
+    read.is_ok() && !head.contains(&0) && std::str::from_utf8(&head).map_or_else(|e| e.error_len().is_none(), |_| true)
+}
+
+/// A script in the desktop's text editor: the app it opens plain text with
+fn edit_text(path: &Path) -> Result<u8> {
+    if cfg!(windows) {
+        detach(Command::new("notepad.exe").arg(path))?;
+    } else if cfg!(target_os = "macos") {
+        detach(Command::new("/usr/bin/open").arg("-t").arg(path))?;
+    } else {
+        let mut cmd = text_editor(path).ok_or("no app for text on this desktop")?;
+        detach(&mut cmd)?;
+    }
+    Ok(0)
+}
+
+/// What `xdg-mime` names as the app for text/plain, started the way its .desktop file says
+#[cfg(not(any(windows, target_os = "macos")))]
+fn text_editor(path: &Path) -> Option<Command> {
+    let out = Command::new("xdg-mime").args(["query", "default", "text/plain"]).output().ok()?;
+    let desktop = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if desktop.is_empty() || desktop.contains(['/', '\\']) {
+        return None;
+    }
+    let home = home().ok().map(|h| h.join(".local/share"));
+    let data = env::var_os("XDG_DATA_HOME").map(PathBuf::from).or(home);
+    let dirs = env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let text = data
+        .into_iter()
+        .chain(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from))
+        .find_map(|d| std::fs::read_to_string(d.join("applications").join(&desktop)).ok())?;
+    let exec = desktop_exec(&text)?;
+    let mut words = exec_words(&exec, path);
+    if words.is_empty() {
+        return None;
+    }
+    let mut cmd = Command::new(words.remove(0));
+    cmd.args(words);
+    Some(cmd)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn text_editor(_: &Path) -> Option<Command> {
+    None
+}
+
+/// The Exec line of the [Desktop Entry] group
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+fn desktop_exec(text: &str) -> Option<String> {
+    let mut entry = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            entry = line == "[Desktop Entry]";
+        } else if entry && let Some(exec) = line.strip_prefix("Exec=") {
+            return Some(exec.to_owned());
+        }
+    }
+    None
+}
+
+/// The words of an Exec line, quotes taken off, the file in place of %f %F %u %U and without the other field codes. With none
+/// of those the file comes last.
+#[cfg(any(not(any(windows, target_os = "macos")), test))]
+fn exec_words(exec: &str, path: &Path) -> Vec<String> {
+    let (mut words, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    let mut chars = exec.chars().peekable();
+    let mut placed = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '\\' if quoted => word.extend(chars.next()),
+            '%' => match chars.next() {
+                Some('f' | 'F' | 'u' | 'U') => {
+                    word += &path.to_string_lossy();
+                    placed = true;
+                    any = true;
+                }
+                Some('%') => word.push('%'),
+                _ => {}
+            },
+            c if c.is_whitespace() && !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words.retain(|w| !w.is_empty());
+    if !placed {
+        words.push(path.to_string_lossy().into_owned());
+    }
+    words
 }
 
 /// A folder goes into a new tab of the Dolphin window that is open already, and that window comes to the front. Only when
@@ -580,6 +692,18 @@ pub fn read_hidden() -> std::io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_script_opens_in_the_text_editor_its_desktop_file_names() {
+        let entry = "[Desktop Entry]\nName=Kate\nExec=kate -b %U\n[Desktop Action new]\nExec=kate -n\n";
+        assert_eq!(super::desktop_exec(entry).as_deref(), Some("kate -b %U"));
+        let f = Path::new("/w/my file.py");
+        assert_eq!(super::exec_words("kate -b %U", f), ["kate", "-b", "/w/my file.py"]);
+        assert_eq!(super::exec_words("gedit", f), ["gedit", "/w/my file.py"]);
+        assert_eq!(super::exec_words("\"/opt/my editor/ed\" --x %i %f", f), ["/opt/my editor/ed", "--x", "/w/my file.py"]);
+        assert_eq!(super::exec_words("ed 100%% %F", f), ["ed", "100%", "/w/my file.py"]);
+    }
+
     use std::path::Path;
 
     #[test]

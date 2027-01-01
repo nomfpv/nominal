@@ -1,0 +1,29 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/link.rs maki/maki-ui/src/link.rs
+--- maki-src/maki-ui/src/link.rs	2026-12-26 18:05:54.867785476 +0100
++++ maki/maki-ui/src/link.rs	2026-12-26 18:06:29.769898634 +0100
+@@ -138,10 +138,12 @@
+         static KNOWN: RefCell<HashMap<String, (bool, Instant)>> = RefCell::default();
+     }
+     KNOWN.with_borrow_mut(|known| {
+-        if let Some((is, at)) = known.get(path)
++        // nominal: only what is there is known for a while; a file being
++        // written is a path the moment it is there
++        if let Some((true, at)) = known.get(path)
+             && at.elapsed() < KNOWN_FOR
+         {
+-            return *is;
++            return true;
+         }
+         // A folder opens too: in the file manager
+         let path_of = full(path);
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/plugins/lib/maki/list_picker.lua maki/plugins/lib/maki/list_picker.lua
+--- maki-src/plugins/lib/maki/list_picker.lua	2026-12-26 01:48:55.461605829 +0100
++++ maki/plugins/lib/maki/list_picker.lua	2026-12-26 18:06:29.770402164 +0100
+@@ -479,6 +479,7 @@
+   local win = maki.ui.open_win(buf, {
+     title = opts.title,
+     footer = opts.footer,
++    closable = opts.closable, -- nominal: a ✕ in the corner
+     height = content_height(items) + BORDER_CHROME,
+     reserved_bottom = 1,
+   })

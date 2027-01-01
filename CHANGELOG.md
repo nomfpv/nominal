@@ -1,5 +1,21 @@
 # What's new
 
+## Unreleased
+
+- A file the model writes is underlined in the head of its step like any other path, also with Claude; and a path of a
+  file that isn't there yet gets its underline once the file is there
+- The folder view (/view on a folder, a click on one) has a ✕ in its corner
+- Ctrl+click on a changed file in the right column opens the whole file in the desktop's text editor; a plain click still
+  shows its changes. Ctrl+click on a script opens it in the text editor too, where it is read and not run
+- A picture in the chat no longer breaks through the command palette over it, and one that came right below the last row
+  shows up instead of staying away
+- Messages Claude has already taken no longer show up in the queue again for a moment when the next one is sent
+- Up takes the newest waiting message out of the queue and back into the input, before it walks the history
+- Ctrl+C in the input copies the selection and leaves it selected
+- Paths in an answer open with a click while the model is still writing it, not only once it is done
+- /btw with Claude: a copy of the chat's session answers at once, also while Claude works, without tools; the chat
+  itself doesn't get the question. It used to wait for the answer to end and then land in the chat's session
+
 ## 2.4.1
 
 - `/thinking-default` (also in the F1 menu): how long each model thinks at first, and one level for all others. A chat gets

@@ -142,25 +142,16 @@ hand = function(session, text)
   local c = meter.chat(session)
   c.steered = all
   c.handing = (c.handing or 0) + 1 -- shown at once, before the bridge says it has it
-  local before = meter.steer(session)
+  local name = maki.fs.basename(file)
+  c.writing = c.writing or {}
+  c.writing[name] = true -- counted like the file it becomes, so it is never counted twice
   maki.async.spawn(function()
     maki.fs.mkdir(maki.fs.dirname(file), { parents = true })
     maki.fs.atomic_write(file, text)
+    c.writing[name] = nil
     require("nominal.stage").wake()
     -- The bridge takes it within a moment. If it doesn't, it isn't listening: then it waits in maki's queue, where it is seen
-    local waited = 0
-    while waited < 3000 and maki.fs.metadata(file) do
-      maki.async.sleep(50)
-      waited += 50
-    end
-    -- Taken: from now on the bridge counts it. Counted twice, the line showed the message before it too
-    if c.now and not maki.fs.metadata(file) then
-      while waited < 3500 and meter.steer(session) == before do -- it writes the count right after
-        maki.async.sleep(20)
-        waited += 20
-      end
-      c.now.steer = meter.steer(session)
-    end
+    maki.async.sleep(3000)
     c.handing = math.max((c.handing or 1) - 1, 0)
     if maki.fs.rm(file) then
       for i, t in ipairs(steered[session] or {}) do

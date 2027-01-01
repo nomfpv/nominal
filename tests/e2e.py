@@ -894,14 +894,14 @@ def queue_edits(check):
     check(m.wait("round 1"), "it works", m.screen())
     m.type("use blue")
     m.key(ENTER, 0.1)
-    check(m.wait("Heard: use blue", 8), "the first message is taken", m.screen())
+    queued = lambda screen, text: re.search(r"Queued +\u276f +" + text, screen)
+    check(m.wait("Heard: use blue", 8) and m.wait(lambda: not queued(m.screen(), "use blue"), 3), "the first message is taken", m.screen())
     m.type("use red")
     m.key(ENTER, 0.05)
     seen, end = [], time.time() + 2.5
     while time.time() < end:
         seen.append(m.screen())
         time.sleep(0.05)
-    queued = lambda screen, text: re.search(r"Queued +\u276f +" + text, screen)
     check(any(queued(s, "use red") for s in seen), "the new message is shown", m.screen())
     check(not any(queued(s, "use blue") for s in seen), "the one taken before doesn't come back", next((s for s in seen if queued(s, "use blue")), ""))
     check(m.wait("Heard: use red", 8), "the new one is taken too", m.screen())

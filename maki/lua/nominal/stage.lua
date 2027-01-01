@@ -140,7 +140,25 @@ local function collect(session, s, now)
   end
   -- Each message handed to claude while it works, with its text, until claude has taken it into its answer
   local mine = m.steered or {}
-  local waits = math.min(#mine, (turn and turn.steer or 0) + (m.handing or 0))
+  local waits = 0
+  if #mine > 0 then
+    -- Both from the disk, the bridge's count first: it takes a file and then counts it, so this never counts one twice
+    -- and what is being written yet
+    local dir, files = meter.bridge_file(session, "steer"), {}
+    waits = meter.steer(session)
+    for name in pairs(m.writing or {}) do
+      files[name] = true
+    end
+    for _, e in ipairs(maki.fs.metadata(dir) and maki.fs.dir(dir) or {}) do
+      if e[1]:match("%.txt$") then
+        files[e[1]] = true
+      end
+    end
+    for _ in pairs(files) do
+      waits += 1
+    end
+    waits = math.min(#mine, waits)
+  end
   for i = #mine - waits + 1, #mine do
     add({
       key = "steer-" .. i,

@@ -27,9 +27,12 @@ permissions:
 env:
   FLUTTER: 3.50.4
   # without it git warns about the name of the first branch in the checkout
-  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_COUNT: 2
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
+  # and about a tag checked out
+  GIT_CONFIG_KEY_1: advice.detachedHead
+  GIT_CONFIG_VALUE_1: "false"
   # Of the certificate every release was signed with: Android takes an update only with the same one
   CERTIFICATE: 5abb22ce82759c1319327087ca8e781c89170fa0fd93c8688b9e72a4e18eebfd
 
@@ -52,7 +55,7 @@ jobs:
           c="$GITHUB_WORKSPACE/cache"
           if [ "$(cat "$c/flutter.version" 2>/dev/null)" != "$FLUTTER" ]; then
             rm -rf "$c/flutter"
-            git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$c/flutter"
+            git clone --quiet --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$c/flutter"
             echo "$FLUTTER" > "$c/flutter.version"
           fi
           echo "$c/flutter/bin" >> "$GITHUB_PATH"

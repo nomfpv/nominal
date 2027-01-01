@@ -16,9 +16,12 @@ permissions:
 
 env:
   # without it git warns about the name of the first branch in the checkout
-  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_COUNT: 2
   GIT_CONFIG_KEY_0: init.defaultBranch
   GIT_CONFIG_VALUE_0: main
+  # and about a tag checked out
+  GIT_CONFIG_KEY_1: advice.detachedHead
+  GIT_CONFIG_VALUE_1: "false"
 
 jobs:
   service:

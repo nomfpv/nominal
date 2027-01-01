@@ -461,12 +461,8 @@ fn own(a: &Value, fast: bool) -> Result<Command> {
     Ok(cmd)
 }
 
-fn start(store: &Store, args: &[&str]) -> Result<u8> {
-    // Otherwise Claude -> nominal -> Claude -> ... without end
-    if std::env::var_os("NOMINAL_AGENT").is_some_and(|v| !v.is_empty()) {
-        return Err("you are an agent yourself and can't start others. Do the task on your own.".into());
-    }
-    let o = options(args)?;
+/// The task, from the arguments, a file or stdin
+fn task_of(o: &Options) -> Result<String> {
     let mut task = o.task.join(" ");
     if let Some(f) = o.task_file {
         task = fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
@@ -474,6 +470,64 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
     if task.is_empty() && !std::io::stdin().is_terminal() {
         std::io::stdin().read_to_string(&mut task).map_err(|e| e.to_string())?;
     }
+    Ok(task)
+}
+
+/// The agent works in a program of its own that nothing else ends: the chat that started it may end, or the shell of
+/// Claude that ran this command, and it goes on. Only a stop file ends it (`stop`, its ✕ or interrupt). This one
+/// passes on what that program says and ends with it.
+fn detached(store: &Store, args: &[&str]) -> Result<u8> {
+    let o = options(args)?;
+    let task = task_of(&o)?;
+    let name = format!("run-{}-{:x}", std::process::id(), cli::random());
+    let file = |ext: &str| store.0.join(format!("{name}.{ext}"));
+    crate::install::write(&file("task"), task.as_bytes())?;
+    let (out, err) = (File::create(file("out")).map_err(|e| e.to_string())?, File::create(file("err")).map_err(|e| e.to_string())?);
+    let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    cmd.arg("agent").arg("run").args(args).env("NOMINAL_AGENT_DETACHED", file("task"));
+    sys::no_window(&mut cmd);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = match cmd.stdin(Stdio::null()).stdout(out).stderr(err).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = [file("task"), file("out"), file("err")].map(fs::remove_file);
+            return Err(format!("could not start the agent: {e}"));
+        }
+    };
+    // What it says, as it says it. Nobody may listen any more: that is no reason to stop it.
+    let (mut from_out, mut from_err) = (File::open(file("out")).ok(), File::open(file("err")).ok());
+    let pass = |from: &mut Option<File>, to: &mut dyn Write| {
+        let mut text = Vec::new();
+        if let Some(f) = from.as_mut() {
+            let _ = f.read_to_end(&mut text);
+        }
+        let _ = to.write_all(&text).and_then(|()| to.flush());
+    };
+    let code = loop {
+        let ended = child.try_wait().map_err(|e| e.to_string())?;
+        pass(&mut from_out, &mut std::io::stdout());
+        pass(&mut from_err, &mut std::io::stderr());
+        if let Some(status) = ended {
+            break status.code().unwrap_or(1);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let _ = [file("out"), file("err")].map(fs::remove_file);
+    Ok(u8::try_from(code).unwrap_or(1))
+}
+
+fn start(store: &Store, args: &[&str]) -> Result<u8> {
+    // Otherwise Claude -> nominal -> Claude -> ... without end
+    if std::env::var_os("NOMINAL_AGENT").is_some_and(|v| !v.is_empty()) {
+        return Err("you are an agent yourself and can't start others. Do the task on your own.".into());
+    }
+    let Some(given) = std::env::var_os("NOMINAL_AGENT_DETACHED").filter(|v| !v.is_empty()) else {
+        return detached(store, args);
+    };
+    let o = options(args)?;
+    let task = fs::read_to_string(&given).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&given);
     let task = task.trim();
     if task.is_empty() {
         return Err(format!("no task given\n{USAGE}"));
@@ -577,6 +631,7 @@ fn start(store: &Store, args: &[&str]) -> Result<u8> {
         Some(Kind::Gemini) => None,
     };
     sys::ends_with_us(&mut cmd);
+    cmd.env_remove("NOMINAL_AGENT_DETACHED");
     let mut log = OpenOptions::new().create(true).append(true).open(store.file(&id, "log")).map_err(|e| e.to_string())?;
     let mut child = cmd.spawn().map_err(|e| format!("could not start the agent: {e}"))?;
     sys::watch(&child);

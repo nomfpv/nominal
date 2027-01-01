@@ -58,6 +58,7 @@ local KEYS = { -- as maki knows it, as nominal does
   claude = { "ANTHROPIC_API_KEY", "NOMINAL_CLAUDE_API_KEY" },
   ["local"] = { "LOCAL_API_KEY", "LM_API_TOKEN" },
 }
+local follow
 local function environment(session)
   local out = { NOMINAL_CHAT = workers.chat_name(session) }
   for id in (util.env("NOMINAL_KEYS") or ""):gmatch("%S+") do
@@ -67,6 +68,42 @@ local function environment(session)
     end
   end
   return out
+end
+
+-- The workers of a call that was stopped: once all are done, their reports come as a message, as from the background.
+-- One that had not started yet won't.
+follow = function(session, ids, started)
+  maki.async.spawn(function()
+    local left, waited = ids, 0
+    while #left > 0 do
+      maki.async.sleep(2000)
+      waited += 1
+      local still = {}
+      for _, id in ipairs(left) do
+        local a = util.read_json(maki.fs.joinpath(workers.DIR, id .. ".json"))
+        if a and a.status == "running" or not a and started[id] and waited < 10 then
+          still[#still + 1] = id
+        else
+          workers.gone(session, id, "stopped", not started[id] and "the answer was stopped before it started" or nil)
+        end
+      end
+      left = still
+    end
+    local found, by = {}, {}
+    for _, w in ipairs(workers.list(session)) do
+      by[w.id] = w
+    end
+    for _, id in ipairs(ids) do
+      found[#found + 1] = by[id]
+    end
+    if #found == 0 then
+      return
+    end
+    while util.status(session) ~= "idle" do
+      maki.async.sleep(1000)
+    end
+    maki.session.prompt("The workers of the answer that was stopped went on. Their reports:\n\n" .. reports(found), { session = session })
+  end)
 end
 
 local function handler(input, ctx)
@@ -89,7 +126,7 @@ local function handler(input, ctx)
   local dir = maki.session.data_dir()
   maki.fs.mkdir(dir, { parents = true })
 
-  local ids, stopped, finished = {}, false, false
+  local ids, stopped, finished, started = {}, false, false, {}
   for i, a in ipairs(asked) do
     local id = fresh_id()
     ids[i] = id
@@ -151,10 +188,8 @@ local function handler(input, ctx)
 
   maki.async.on_cancel(function()
     stopped = true
-    -- maki ends their programs, so their files would say "running" from now on
-    for _, id in ipairs(ids) do
-      workers.cut(session, id)
-    end
+    -- Esc Esc stops the answer, not its workers: they run apart from the programs maki ends, and go on
+    follow(session, table.clone(ids), started)
   end)
   local function receipt()
     return ("%d workers go on in the background. Their reports arrive on their own as one message when all are done: don't wait, poll or do their work yourself.")
@@ -201,6 +236,7 @@ local function handler(input, ctx)
         cmd[#cmd + 1] = "--worktree"
       end
       local why
+      started[id] = true
       local job, err = maki.fn.jobstart(cmd, { stdout = false, env = environment(session) })
       if job then
         local r = maki.fn.jobwait(job, 8 * 24 * 3600 * 1000)

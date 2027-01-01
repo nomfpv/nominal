@@ -2814,16 +2814,20 @@ def worker_keys(check):
 
 @test
 def stopped_workers(check):
-    """Esc Esc ends the answer and its workers, and the board says so"""
+    """Esc Esc ends the answer, not its workers: they go on, and their reports come as a message"""
     box = worker_box()
     try:
-        m = check.maki(answering({"askthem": crew(2, 40)}), box=box)
+        m = check.maki(answering({"askthem": crew(2, 6), "went on": reply("Thanks for the reports.")}), box=box)
         m.ready()
         m.send("askthem")
         check(m.wait("2 working"), "they work", m.screen())
         m.key(ESC, 0.2)
         m.key(ESC, 0.2)
-        check(m.wait("2 stopped", 6), "both are shown as stopped", m.screen())
+        time.sleep(2)
+        check("2 working" in m.screen() and "stopped" not in m.screen().split("Workers")[-1], "the answer is stopped, they go on", m.screen())
+        check(m.wait("2 of 2 done", 20), "and finish", m.screen())
+        sent = lambda: json.dumps(m.main_chats()[-1]["body"]["messages"][-2:]) if m.main_chats() else ""
+        check(m.wait(lambda: "went on" in sent() and sent().count("Fake Claude says hi") == 2, 15), "their reports arrive as a message", sent()[:1500])
         check("cancel hook failed" not in box.logs(), "no error behind it", "\n".join(m.problems())[:900])
     finally:
         for maki in check.makis:
@@ -2940,17 +2944,63 @@ def claude_subagents(check):
         m.key(ESC, 0.4)
         chat = next(p.name[6:-5] for p in (box.home / ".nominal" / "bridge").glob("spent-*.json"))
         e = {**box.env(), "NOMINAL_CHAT": chat}
-        p = subprocess.Popen([nominal_path(), "agent", "run", "--agent", "claude", "--name", "From the shell", "slowly"], cwd=box.work, env=e,
+        p = subprocess.Popen([nominal_path(), "agent", "run", "--agent", "claude", "--id", "na0c0aa", "--name", "From the shell", "slowly"], cwd=box.work, env=e,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             m.send("second")
             check(m.wait("From the shell", 15), "an agent that Claude starts in the shell is there too", m.screen())
+            status = lambda: json.loads((box.home / ".nominal" / "agents" / "na0c0aa.json").read_text("utf-8")).get("status")
+            p.kill()
+            m.send("slowly please")
+            check(m.wait("part3", 20) and status() == "running", "it goes on without what started it", (status(), m.screen()))
+            m.key(ESC, 0.2)
+            m.key(ESC, 0.5)
+            time.sleep(3)
+            check(status() == "running", "Esc Esc stops the answer, not the agent", (status(), m.screen()))
         finally:
             p.kill()
             p.wait()
+            subprocess.run([nominal_path(), "agent", "stop", "na0c0aa"], env=e, capture_output=True)
     finally:
         for maki in check.makis:
             maki.term.kill()
+        box.remove()
+
+
+def wait(test, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.2)
+    return test()
+
+
+@test
+def agent_outlives_its_starter(check):
+    """An agent goes on when what started it ends (the shell of Claude, a chat); only a stop ends it"""
+    box = worker_box()
+    e = box.env()
+    state = lambda id: json.loads((box.home / ".nominal" / "agents" / (id + ".json")).read_text("utf-8")).get("status")
+    start = lambda id, task: subprocess.Popen([nominal_path(), "agent", "run", "--agent", "claude", "--id", id, task], cwd=box.work, env=e,
+                                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        p = start("na0c001", "do 1 seconds1")
+        out = p.communicate(timeout=30)[0].decode()
+        check(p.returncode == 0 and "Fake Claude says hi" in out and "started" in out, "what it says comes through as before", (p.returncode, out))
+        p = start("na0c002", "do 2 seconds4")
+        time.sleep(1.5)
+        p.kill()
+        p.wait()
+        check(state("na0c002") == "running", "it still works when what started it is gone", state("na0c002"))
+        check(wait(lambda: state("na0c002") == "done", 15), "and ends by itself with its report", state("na0c002"))
+        p = start("na0c003", "do 3 seconds60")
+        time.sleep(1.5)
+        p.kill()
+        p.wait()
+        subprocess.run([nominal_path(), "agent", "stop", "na0c003"], env=e, capture_output=True)
+        check(wait(lambda: state("na0c003") == "stopped", 10), "a stop ends it", state("na0c003"))
+    finally:
         box.remove()
 
 

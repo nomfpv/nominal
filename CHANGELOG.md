@@ -10,6 +10,8 @@
 - The ✕ of a command in the background stops it again, one of /bg as well as one of Claude's, and the live panel has
   "kill" for them too
 - The logos of the model makers show in Konsole too, not only in Windows Terminal
+- A worker goes on when what started it ends, such as the chat or the shell of Claude: before, it died with it. Esc Esc
+  stops the answer but not its workers; their reports come as a message once they are done. Its ✕ or interrupt stop it
 - A Gemini worker no longer gives up when it needs a yes nobody can give, such as for reading .git; in plan mode it still
   changes nothing
 

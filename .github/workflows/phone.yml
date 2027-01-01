@@ -1,4 +1,4 @@
-# The phone app and its service. Leaves an unsigned IPA, an APK and the service as artifacts. packages.yml runs it for a
+# The phone app. Leaves an unsigned IPA and an APK as artifacts. packages.yml runs it for a
 # release and adds the app to it. Releases and manual runs sign the APK with the key in the secrets ANDROID_KEYSTORE (the
 # .jks in base64) and ANDROID_KEY_PROPERTIES (key.properties); pull requests never see it and use a debug key.
 # Flutter, the Dart packages and Gradle's downloads stay in ./cache, kept like the build cache of the packages: the
@@ -14,7 +14,7 @@ on:
       ANDROID_KEY_PROPERTIES:
         required: true
   pull_request:
-    paths: ["phone/**", "crates/remote/**", ".github/workflows/phone.yml"]
+    paths: ["phone/**", ".github/workflows/phone.yml"]
 
 concurrency:
   group: phone-${{ github.ref }}
@@ -34,29 +34,6 @@ env:
   CERTIFICATE: 5abb22ce82759c1319327087ca8e781c89170fa0fd93c8688b9e72a4e18eebfd
 
 jobs:
-  # A release has it in its packages, and tests it on Windows there
-  service:
-    if: github.ref_type != 'tag'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cargo test -p nominal-remote --locked
-      - run: cargo build --release -p nominal-remote --locked
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nominal-remote-${{ runner.os }}
-          path: |
-            target/release/nominal-remote
-            target/release/nominal-remote.exe
-          if-no-files-found: error
-
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -1,0 +1,43 @@
+# The service the phone app talks to, on Linux and Windows. Leaves it as artifacts. A release does not need this: it has
+# the service in its packages, and tests it on Windows there.
+name: Remote
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["crates/remote/**", ".github/workflows/remote.yml"]
+
+concurrency:
+  group: remote-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # without it git warns about the name of the first branch in the checkout
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
+jobs:
+  service:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test -p nominal-remote --locked
+      - run: cargo build --release -p nominal-remote --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nominal-remote-${{ runner.os }}
+          path: |
+            target/release/nominal-remote
+            target/release/nominal-remote.exe
+          if-no-files-found: error

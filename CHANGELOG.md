@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 2.4.2
 
 - A file the model writes is underlined in the head of its step like any other path, also with Claude; and a path of a
   file that isn't there yet gets its underline once the file is there

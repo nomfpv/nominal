@@ -1,7 +1,7 @@
 # Builds every package with the same code as on a developer's machine (cargo xtask package):
 # .deb, .rpm and Arch in containers, the Windows installer, the macOS .pkg.  Pushing a tag
-# vX.Y.Z publishes a release once Linux is built; Windows and macOS take longer and are added to
-# that release, each when it is done, and at last the phone app.  A manual run only leaves the packages as artifacts.
+# vX.Y.Z publishes a release once Linux is built; Windows, macOS and the phone app take longer and
+# are added to that release, each when it is done.  A manual run only leaves the packages as artifacts.
 name: Packages
 # a tag's run is named after it, not after the commit message
 run-name: ${{ github.ref_type == 'tag' && format('nominal {0}', github.ref_name) || 'Packages' }}
@@ -83,9 +83,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nominal-${{ matrix.kind }}
+          # nominal-VER.tar.gz is only what the packages are built from
           path: |
             dist/${{ matrix.file }}
-            dist/*.tar.gz
+            dist/nominal-linux-*.tar.gz
           if-no-files-found: error
 
   windows:
@@ -193,61 +194,53 @@ jobs:
             gh release create "$TAG" * --title "nominal ${TAG#v}" --notes-file ../notes.md --verify-tag --repo "$GITHUB_REPOSITORY"
           fi
 
-  # Windows and macOS join the release that is out already, each when it is done. One after the other
-  # (concurrency), because both add to sha256sums.txt
+  # Windows, macOS and the phone app join the release that is out already, each when it is done.
+  # They all add to sha256sums.txt: add-to-release.sh takes a lock around it.
   release-windows:
     if: github.ref_type == 'tag'
     needs: [windows, release]
     runs-on: ubuntu-latest
-    concurrency:
-      group: release-files-${{ github.ref }}
-      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nominal-windows
           path: packages
       - name: Add the installer, the zip and their checksums to the release
+        working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           FOLLOWS: "Windows: the installer follows"
-        run: |
-          cd packages
-          gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
-          for f in *.exe *.zip; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
-          gh release upload "$TAG" *.exe *.zip sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
-          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v "^$FOLLOWS" > notes.md
-          gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+        run: ../.github/scripts/add-to-release.sh
 
   release-macos:
     if: github.ref_type == 'tag'
     needs: [macos, release]
     runs-on: ubuntu-latest
-    concurrency:
-      group: release-files-${{ github.ref }}
-      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nominal-macos
           path: packages
       - name: Add the .pkg, the tar.gz and their checksums to the release
+        working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           FOLLOWS: "macOS: the .pkg follows"
-        run: |
-          cd packages
-          gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
-          for f in *.pkg *.tar.gz; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
-          gh release upload "$TAG" *.pkg *.tar.gz sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
-          gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY" | grep -v "^$FOLLOWS" > notes.md
-          gh release edit "$TAG" --notes-file notes.md --repo "$GITHUB_REPOSITORY"
+        run: ../.github/scripts/add-to-release.sh
 
   # The app for Android and iOS
   phone:
@@ -257,36 +250,36 @@ jobs:
       ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
       ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
 
-  # Last, whether Windows and macOS worked or not: nothing else writes sha256sums.txt then. (In their
-  # concurrency group a third one would be thrown out: only one may wait there.)
   release-phone:
-    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.phone.result == 'success' && needs.release.result == 'success' }}
-    needs: [phone, release, release-windows, release-macos]
+    if: github.ref_type == 'tag'
+    needs: [phone, release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: packages
           pattern: "{android,ios}"
           merge-multiple: true
       - name: Add the app and its checksums to the release
+        working-directory: packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cd packages
           mv app-arm64-v8a-release.apk nominal-remote-android-arm64.apk
           mv nominal-remote-unsigned.ipa nominal-remote-ios-unsigned.ipa
-          gh release download "$TAG" -p sha256sums.txt --repo "$GITHUB_REPOSITORY"
-          for f in *.apk *.ipa; do grep -v " $f\$" sha256sums.txt > rest || true; sha256sum "$f" >> rest; mv rest sha256sums.txt; done
-          gh release upload "$TAG" *.apk *.ipa sha256sums.txt --clobber --repo "$GITHUB_REPOSITORY"
+          ../.github/scripts/add-to-release.sh
 
   # Only the newest build cache and build image of each kind are ever used again.
   tidy:
     if: ${{ !cancelled() }}
-    needs: [check, linux, windows, macos]
+    needs: [check, linux, windows, macos, phone]
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -303,7 +296,7 @@ jobs:
             while read -r key; do gh cache delete "$key" --repo "$GITHUB_REPOSITORY"; done
       - name: Drop older build caches
         run: |
-          for kind in debian fedora arch windows macos; do
+          for kind in debian fedora arch windows macos android ios; do
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=build-cache-$kind&per_page=100" \
                 --jq '.artifacts[] | select(.expired | not) | "\(.created_at) \(.id)"' | sort -r | tail -n +2 |
               while read -r made id; do

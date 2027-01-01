@@ -11,6 +11,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# a tag pushed again stops the run of its last push
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   actions: read   # the build cache of the last release is an artifact of its run

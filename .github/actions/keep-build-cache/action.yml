@@ -1,5 +1,6 @@
 # Keeps ./cache: in the Actions cache for a second attempt of this run (also after a failure,
 # the next attempt continues where this one stopped), and as an artifact for the next release.
+# Not after a cancel: the job is stopped in the middle of it, and the cache would be half packed.
 name: Keep the build cache
 description: Keeps the build cache for a second attempt of this run and for the next release
 inputs:

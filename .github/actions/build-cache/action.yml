@@ -21,8 +21,9 @@ runs:
         GH_TOKEN: ${{ github.token }}
         NAME: build-cache-${{ inputs.kind }}
       run: |
-        run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=1" \
-              --jq '.artifacts[] | select(.expired | not) | .workflow_run.id')
+        # of a release only: a manual run of main may have left one behind too
+        run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=30" \
+              --jq '[.artifacts[] | select((.expired | not) and (.workflow_run.head_branch | test("^v[0-9]")))][0].workflow_run.id // empty')
         if [ -n "$run" ]; then
           gh run download "$run" -n "$NAME" -D . --repo "$GITHUB_REPOSITORY"
           mkdir -p cache && tar --zstd -xf cache.tar.zst -C cache && rm cache.tar.zst

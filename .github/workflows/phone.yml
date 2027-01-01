@@ -97,7 +97,7 @@ jobs:
           if-no-files-found: error
       # The cache after the app: without it the next run only takes longer
       - name: Gradle leaves out what is of this run only
-        if: always() && github.event_name != 'pull_request'
+        if: "!cancelled() && github.event_name != 'pull_request'"
         continue-on-error: true
         run: |
           (cd android && ./gradlew --quiet --stop) || true
@@ -105,7 +105,7 @@ jobs:
           find "$GRADLE_USER_HOME/daemon" -name '*.log' -delete 2>/dev/null || true
           find "$GRADLE_USER_HOME/caches" -name '*.lock' -delete 2>/dev/null || true
       - uses: ./.github/actions/keep-build-cache
-        if: always() && github.event_name != 'pull_request'
+        if: "!cancelled() && github.event_name != 'pull_request'"
         continue-on-error: true
         with:
           kind: android
@@ -140,7 +140,7 @@ jobs:
           path: ${{ runner.temp }}/ipa/nominal-remote-unsigned.ipa
           if-no-files-found: error
       - uses: ./.github/actions/keep-build-cache
-        if: always() && github.event_name != 'pull_request'
+        if: "!cancelled() && github.event_name != 'pull_request'"
         continue-on-error: true
         with:
           kind: ios

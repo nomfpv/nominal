@@ -1859,6 +1859,12 @@ def resume_claude(check):
     check(r.get("cwd") == str(box.work) and "finish phase two" in r.get("task", ""), "where it worked, with the new task", r)
 
 
+def without_claude(box):
+    """PATH without a `claude` of the computer the tests run on"""
+    dirs = box.env()["PATH"].split(os.pathsep)
+    return {"PATH": os.pathsep.join(d for d in dirs if not any((Path(d) / n).exists() for n in ("claude", "claude.exe", "claude.cmd")))}
+
+
 @test
 def resume_claude_once(check):
     """A chat of Claude Code opened again is the same chat of nominal, and one left without a word of the user's is gone"""
@@ -1868,7 +1874,8 @@ def resume_claude_once(check):
     target.mkdir(parents=True)
     (target / "abc.jsonl").write_text(chat)
     stored = lambda: sorted(p.stem for p in (box.home / ".local" / "state" / "maki" / "sessions").glob("*.jsonl"))
-    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True)
+    # On the model of the tab: without Claude at hand a chat of Claude Code can't go on in Claude Code's
+    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True, env=without_claude(box))
     try:
         m.ready()
         before = stored()
@@ -1948,6 +1955,56 @@ def resume_claude_direct(check):
 
 
 @test
+def resume_claude_migrate(check):
+    """A chat of Claude Code that goes on in Claude Code's is not on nominal's list. Another model than Claude asks first;
+    yes makes it a chat of nominal, and Claude Code's chat is named so"""
+    box = Box({})
+    box.program("claude", FAKE_CLI)
+    folder, chat, _ = claude_code_chat(box.work)
+    target = box.home / ".claude" / "projects" / folder
+    target.mkdir(parents=True)
+    (target / "abc.jsonl").write_text(chat)
+    m = check.maki(answering({"on vibe": reply("Vibe here.")}), box=box, launcher=True)
+    try:
+        m.ready()
+        m.send("/resume-claude abc")
+        check(m.wait("MARK-CC", 20), "it opens", m.screen())
+        m.send("please go on")
+        check(m.wait("Claude answers", 20), "Claude goes on in it", m.screen())
+        m.send("/resume")
+        listed = lambda: [l for l in m.screen().split("\n") if "Calc question" in l and "\u2500\u2500" not in l]
+        check(m.wait("Sessions", 5) and not listed(), "it is not on nominal's list", m.screen())
+        m.key(ESC, 0.5)
+        m.send("/model")
+        m.wait("Models")
+        m.type("mistral-5-flash")
+        m.wait(lambda: "mistral-5-flash" in m.screen())
+        m.key(ENTER, 0.8)
+        check(m.wait("can't go on in Claude Code's chat", 5) and "Stay on Claude" in m.screen(), "another model asks first", m.screen())
+        m.key(ENTER, 0.8)
+        check(m.wait(lambda: "Opus" in m.screen().split("\n")[-1] or "Opus" in m.screen()[-400:], 5), "staying keeps Claude", m.screen()[-400:])
+        text = (target / "abc.jsonl").read_text()
+        check("Nominal migrated" not in text, "and Claude Code's chat as it was", text[-300:])
+        m.send("/model")
+        m.wait("Models")
+        m.type("mistral-5-flash")
+        m.wait(lambda: "mistral-5-flash" in m.screen())
+        m.key(ENTER, 0.8)
+        check(m.wait("Stay on Claude", 5), "it asks again", m.screen())
+        m.key(DOWN, 0.3)
+        m.key(ENTER, 0.8)
+        check(m.wait(lambda: "Calc question » Nominal migrated" in (target / "abc.jsonl").read_text(), 5), "yes: Claude Code's chat is named so",
+              (target / "abc.jsonl").read_text()[-300:])
+        m.send("on vibe")
+        check(m.wait("Vibe here.", 20), "the other model goes on", m.screen())
+        m.send("/resume")
+        check(m.wait(listed, 5), "it is a chat of nominal now", m.screen())
+    finally:
+        m.close()
+        box.remove()
+
+
+@test
 def resume_after_leaving(check):
     """On leaving, nominal shows `nominal --resume <id>`, and that brings back the chat, one of Claude Code too"""
     box = Box({})
@@ -1958,7 +2015,7 @@ def resume_after_leaving(check):
     for name, text in agent.items():
         (target / name).parent.mkdir(parents=True, exist_ok=True)
         (target / name).write_text(text)
-    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True)
+    m = check.maki(answering({"go on": reply("Going on.")}), box=box, launcher=True, env=without_claude(box))
     m.ready()
     m.send("/resume-claude")
     check(m.wait("Calc question"), "it lists the chats of this folder", m.screen())

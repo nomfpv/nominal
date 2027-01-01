@@ -1,0 +1,30 @@
+diff --git a/plugins/sessions/init.lua b/plugins/sessions/init.lua
+--- a/plugins/sessions/init.lua
++++ b/plugins/sessions/init.lua
+@@ -210,6 +210,11 @@
+ -- sessions are shown. `live()` suspends this coroutine, and the picker may
+ -- close or another refresh may finish meanwhile, so bail out unless this
+ -- board is still current.
++-- nominal: another plugin may keep a session out of the list, e.g. one that stands for a chat kept elsewhere
++local shown = maki.api.declare_slot("sessions.shown", function()
++  return true
++end, { capability = {} })
++
+ local function refresh()
+   local this_board = board
+   local live, live_err = maki.session.live()
+@@ -225,10 +230,12 @@
+   for _, s in ipairs(live) do
+     seen[s.id] = true
+     s.live = true
+-    all[#all + 1] = s
++    if shown(s) then
++      all[#all + 1] = s
++    end
+   end
+   for _, s in ipairs(board.stored or {}) do
+-    if not seen[s.id] then
++    if not seen[s.id] and shown(s) then
+       s.status = "idle"
+       s.focused = false
+       all[#all + 1] = s

@@ -3,8 +3,10 @@
 -- that very chat of Claude Code, so Claude Code has all that is said in nominal, and the other way round.
 local util = require("nominal.util")
 local ListPicker = require("maki.list_picker")
+local info = require("nominal.info")
 
 local M = {}
+local on = {} -- session -> its model, as last seen: another chat coming to the front changes the model too
 -- Which chat of nominal each chat of Claude Code became: { [path] = { session, size, touched, direct } }. size: how big the
 -- file was when nominal last had it; direct: Claude goes on in it, so the file has all of nominal's chat
 local IMPORTS = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "claude-chats.json")
@@ -50,17 +52,28 @@ end
 local function title_of(path, size)
   local bytes = maki.fs.read_bytes(path, { offset = size > TAIL and -TAIL or 0 })
   local text = bytes and buffer.tostring(bytes) or ""
-  local title, prompt
+  local custom, title, prompt
   for line in text:gmatch("[^\n]+") do
     if line:find('"custom-title"', 1, true) or line:find('"ai-title"', 1, true) or line:find('"last-prompt"', 1, true) then
       local e = decode(line)
       if e then
-        title = e.customTitle or e.aiTitle or title
+        custom, title = e.customTitle or custom, e.aiTitle or title
         prompt = e.lastPrompt or prompt
       end
     end
   end
-  return util.short(title or prompt or "", 70)
+  -- Like Claude Code: a name the chat was given goes before the one it made up
+  return util.short(custom or title or prompt or "", 70)
+end
+
+-- The Claude the chat was on last, as nominal names it
+local function claude_of(path, size)
+  local bytes = maki.fs.read_bytes(path, { offset = size > TAIL and -TAIL or 0 })
+  local model
+  for id in (bytes and buffer.tostring(bytes) or ""):gmatch('"model":"(claude%-[%w%-]+)"') do
+    model = id
+  end
+  return model and "claude-sub/" .. model or nil
 end
 
 -- How the chat was started: "cli" in Claude Code itself, "sdk-cli" with `claude -p`, as nominal starts it for its own
@@ -430,7 +443,21 @@ function M.resume(arg)
     return maki.ui.flash(err)
   end
   local title = title_of(pick.path, pick.size)
-  local id, nerr = maki.session.new({ messages = messages, title = title ~= "" and title or nil, focus = true })
+  -- It goes on in Claude Code's chat, so on Claude: the one in use, else the one it was on. Without Claude it becomes a
+  -- chat of nominal with the first answer
+  local model = util.model()
+  if not (model or ""):match("^claude%-sub/") then
+    local was, first = claude_of(pick.path, pick.size), nil
+    for _, spec in ipairs(maki.model.available() or {}) do
+      if spec == was then
+        first = spec
+        break
+      end
+      first = first or spec:match("^claude%-sub/") and spec or nil
+    end
+    model = first or model
+  end
+  local id, nerr = maki.session.new({ messages = messages, title = title ~= "" and title or nil, model = model, focus = true })
   if not id then
     return maki.ui.flash("Could not open it: " .. tostring(nerr))
   end
@@ -438,6 +465,7 @@ function M.resume(arg)
     forget(before)
   end
   util.write_json(hint(id), { session = pick.id })
+  on[id] = model
   all = imports()
   all[pick.path] = { session = id, size = pick.size, direct = true }
   util.write_json(IMPORTS, all)
@@ -476,6 +504,36 @@ local function sweep(left)
     util.write_json(IMPORTS, all)
   end
 end
+-- A chat that goes on in Claude Code's is no chat of nominal: it stays out of /resume until it is migrated
+local function adopted(session)
+  for path, known in pairs(imports()) do
+    if known.session == session and not known.migrated then
+      return path, known
+    end
+  end
+end
+maki.api.set_slot("sessions.shown", function(prev, s)
+  return not adopted(s.id) and prev(s)
+end)
+
+-- Another model than Claude in such a chat: what it says is nominal's only, so the chat becomes one of nominal. Asked
+-- first; Claude Code's chat is named so that it says where it went on.
+local MIGRATED = " » Nominal migrated"
+local function migrate(session)
+  local all = imports()
+  for path, known in pairs(all) do
+    if known.session == session then
+      local name = title_of(path, (maki.fs.metadata(path) or {}).size or 0)
+      name = (name:gsub(MIGRATED:gsub("%p", "%%%0") .. "$", ""))
+      local id = path:match("([^/\\]+)%.jsonl$")
+      maki.fs.append(path, maki.json.encode({ type = "custom-title", customTitle = name .. MIGRATED, sessionId = id }) .. "\n")
+      known.migrated, known.direct, known.touched = true, false, true
+      known.size = (maki.fs.metadata(path) or {}).size or known.size
+      maki.fs.rm(hint(session))
+    end
+  end
+  util.write_json(IMPORTS, all)
+end
 -- What Claude said in nominal is in the file now: it is no news of Claude Code's
 local began = {} -- session -> how big its file of Claude Code was when the turn began
 local function file_of(session)
@@ -503,10 +561,12 @@ maki.api.create_autocmd("TurnEnd", {
       for path, known in pairs(all) do
         local meta = known.session == session and known.direct and maki.fs.metadata(path)
         if meta then
-          -- Another model answered: that is in nominal only, so the chat isn't read again from the file
-          known.direct = meta.size > (start or known.size)
+          -- Another model answered: that is in nominal only, so it is a chat of nominal now
           known.size = math.max(meta.size, known.size or 0)
           util.write_json(IMPORTS, all)
+          if meta.size <= (start or known.size) and not known.migrated then
+            migrate(session)
+          end
         end
       end
     end)
@@ -528,6 +588,44 @@ maki.async.spawn(function()
   maki.async.sleep(2000) -- those left at the last end
   sweep()
 end)
+
+local asking = false
+maki.api.create_autocmd("SessionFocusChanged", {
+  callback = function(ev)
+    local session = ev.data.session_id
+    if session then
+      on[session] = util.model(session)
+    end
+  end,
+})
+maki.api.create_autocmd("ModelChanged", {
+  callback = function(ev)
+    local session, spec = ev.data.session_id, ev.data.model and ev.data.model.spec
+    if not session or not spec then
+      return
+    end
+    local before = on[session]
+    on[session] = spec
+    if asking or not before or not before:match("^claude%-sub/") or spec:match("^claude%-sub/") or not adopted(session) then
+      return
+    end
+    asking = true
+    maki.async.run(function()
+      local r = ListPicker.open({
+        { label = "Stay on Claude", detail = "the chat goes on in Claude Code's", stay = true },
+        { label = "Switch and make it a chat of nominal", detail = "Claude Code's chat stays as it is now" },
+      }, { title = " " .. info.name(spec) .. " can't go on in Claude Code's chat " })
+      asking = false
+      if r and r.item and not r.item.stay then
+        migrate(session)
+        return maki.ui.flash("A chat of nominal now; in Claude Code it is named …" .. MIGRATED)
+      end
+      if maki.session.current() == session then
+        maki.model.set({ spec = before, thinking = require("nominal.think").with(before) })
+      end
+    end)
+  end,
+})
 
 maki.api.register_command({
   name = "/resume-claude",

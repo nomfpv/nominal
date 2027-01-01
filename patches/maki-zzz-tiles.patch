@@ -1,0 +1,194 @@
+diff --git a/maki-lua/src/api/util/command.rs b/maki-lua/src/api/util/command.rs
+--- a/maki-lua/src/api/util/command.rs
++++ b/maki-lua/src/api/util/command.rs
+@@ -413,6 +413,10 @@
+     /// nominal: words in a clickable row that are buttons of their own, they
+     /// light up alone under the mouse. A ✕ always is one.
+     pub buttons: Vec<String>,
++    /// nominal: per 1-based row, the columns (0-based) where a clickable row
++    /// holds a new part that answers the mouse on its own, as a grid of tiles
++    /// does.
++    pub tiles: std::collections::HashMap<usize, Vec<usize>>,
+     /// nominal: a picture file the window shows instead of its lines.
+     pub image: Option<String>,
+ }
+@@ -442,6 +446,7 @@
+             closable: false,
+             clickable: Vec::new(),
+             buttons: Vec::new(),
++            tiles: std::collections::HashMap::new(),
+             image: None,
+         }
+     }
+@@ -477,7 +482,8 @@
+             needs_input,
+             closable,
+             clickable,
+-            buttons
++            buttons,
++            tiles
+         );
+     }
+ }
+@@ -504,6 +510,7 @@
+     pub closable: Option<bool>,
+     pub clickable: Option<Vec<usize>>,
+     pub buttons: Option<Vec<String>>,
++    pub tiles: Option<std::collections::HashMap<usize, Vec<usize>>>,
+ }
+ 
+ pub enum WinEvent {
+diff --git a/maki-lua/src/api/ui/win.rs b/maki-lua/src/api/ui/win.rs
+--- a/maki-lua/src/api/ui/win.rs
++++ b/maki-lua/src/api/ui/win.rs
+@@ -239,6 +239,7 @@
+ ///   - closable (boolean): a ✕ in the top border closes the window with a click.
+ ///   - buttons (string[]): words in a clickable row that light up on their own under the mouse.
+ ///   - clickable (integer[]): the 1-based rows of the buffer a click does something on.
++///   - tiles (table): per 1-based row, the 0-based columns where a clickable row holds a new part that answers the mouse on its own.
+ /// @return
+ /// @example
+ /// win:set_config({ title = "Updated!", width = "80%" })
+@@ -282,6 +283,7 @@
+     patch.closable = opts.opt_bool("closable");
+     patch.clickable = opts.get::<Option<Vec<usize>>>("clickable")?;
+     patch.buttons = opts.get::<Option<Vec<String>>>("buttons")?;
++    patch.tiles = opts.get::<Option<std::collections::HashMap<usize, Vec<usize>>>>("tiles")?;
+     patch.width = try_parse_dimension(&opts, "width");
+     patch.height = try_parse_dimension(&opts, "height");
+     // A missing key leaves the window where it is. Lua has no way to say
+diff --git a/maki-lua/src/api/ui/mod.rs b/maki-lua/src/api/ui/mod.rs
+--- a/maki-lua/src/api/ui/mod.rs
++++ b/maki-lua/src/api/ui/mod.rs
+@@ -1363,6 +1363,7 @@
+ ///   - needs_input (boolean): whether the window means the session needs user input. Default false.
+ ///   - closable (boolean): a ✕ in the top border closes the window with a click. Default false.
+ ///   - clickable (integer[]): the 1-based rows of the buffer a click does something on. The row under the mouse lights up. Default none.
++///   - tiles (table): per 1-based row, the 0-based columns where a clickable row holds a new part that lights up and answers the mouse on its own, as a grid of tiles does. Default none.
+ ///   - buttons (string[]): words in a clickable row that are buttons of their own and light up alone under the mouse. A ✕ always is one. Default none.
+ ///   - image (string): a picture file the window shows instead of its lines, as sharp as the terminal can draw it. Default none.
+ ///   - stack (boolean): offset the window past the other stacked windows sharing its anchor, in open order, with a one row gap. Closing one moves the rest up. Floating windows only. Default false.
+@@ -1413,6 +1414,7 @@
+     let clickable: Vec<usize> = opts.get::<Option<Vec<usize>>>("clickable")?.unwrap_or_default();
+     let image: Option<String> = opts.get("image")?;
+     let buttons: Vec<String> = opts.get::<Option<Vec<String>>>("buttons")?.unwrap_or_default();
++    let tiles = opts.get::<Option<std::collections::HashMap<usize, Vec<usize>>>>("tiles")?.unwrap_or_default();
+ 
+     let config = FloatConfig {
+         width,
+@@ -1437,6 +1439,7 @@
+         closable,
+         clickable,
+         buttons,
++        tiles,
+         image,
+     };
+ 
+diff --git a/maki-ui/src/components/lua_float.rs b/maki-ui/src/components/lua_float.rs
+--- a/maki-ui/src/components/lua_float.rs
++++ b/maki-ui/src/components/lua_float.rs
+@@ -726,7 +726,8 @@
+                     // A button lights alone, bold in its own colour; the text of the row
+                     // without them and without what stands past its first wide gap.
+                     let col = hover_at.map_or(0, |at| at.x.saturating_sub(scroll_area.x) as usize);
+-                    let reach = Reach::of(&line, &win.config.buttons);
++                    let tiles = win.config.tiles.get(&row).map_or(&[][..], Vec::as_slice);
++                    let reach = Reach::at(&line, &win.config.buttons, tiles, col);
+                     let bold = ratatui::style::Modifier::BOLD;
+                     if let Some(group) = reach.button_at(col) {
+                         let groups = Reach::groups(&line, &win.config.buttons);
+@@ -741,7 +742,8 @@
+                         for span in &mut line.spans {
+                             let at = x;
+                             x += span.width();
+-                            if at >= reach.text_end
++                            if at < reach.from
++                                || at >= reach.text_end
+                                 || span.content.trim().is_empty()
+                                 || Reach::is_button(&span.content, &win.config.buttons)
+                             {
+@@ -1184,20 +1186,24 @@
+         return false;
+     };
+     let line = snapshot_to_line(sline);
+-    let reach = Reach::of(&line, &win.config.buttons);
++    let tiles = win.config.tiles.get(&row).map_or(&[][..], Vec::as_slice);
++    let reach = Reach::at(&line, &win.config.buttons, tiles, col);
+     if reach.button_at(col).is_some() {
+         return true;
+     }
+     let blank = |c: usize| reach.cells.get(c).is_none_or(|&(b, _)| b);
+-    col < reach.text_end && (!blank(col) || (col > 0 && !blank(col - 1) && !blank(col + 1)))
++    col >= reach.from && col < reach.text_end && (!blank(col) || (col > 0 && !blank(col - 1) && !blank(col + 1)))
+ }
+ 
+ /// nominal: what of a clickable row answers the mouse. Its text runs up to
+ /// the first wide gap (what stands further right, a time say, is no part of
+ /// it); a ✕ or a word of `buttons` is a button of its own wherever it stands.
++/// A row of tiles has that for each tile: the one under the mouse.
+ struct Reach {
+     /// Per cell: blank, and the index of the button span it belongs to.
+     cells: Vec<(bool, Option<usize>)>,
++    /// Where the text begins: the start of the tile under the mouse.
++    from: usize,
+     text_end: usize,
+ }
+ 
+@@ -1235,7 +1241,13 @@
+         out
+     }
+ 
++    #[cfg(test)]
+     fn of(line: &Line<'_>, buttons: &[String]) -> Self {
++        Self::at(line, buttons, &[], 0)
++    }
++
++    /// For column {col}: in a row of {tiles}, the text of the tile there.
++    fn at(line: &Line<'_>, buttons: &[String], tiles: &[usize], col: usize) -> Self {
+         let mut cells = Vec::new();
+         let groups = Self::groups(line, buttons);
+         for (i, span) in line.spans.iter().enumerate() {
+@@ -1258,10 +1270,12 @@
+                 }
+             }
+         }
+-        let mut text_end = cells.len();
++        let from = tiles.iter().copied().filter(|&t| t <= col).max().unwrap_or(0);
++        let to = tiles.iter().copied().filter(|&t| t > col).min().unwrap_or(cells.len());
++        let mut text_end = to.min(cells.len());
+         let mut seen = false;
+         let mut run = 0;
+-        for (c, &(blank, button)) in cells.iter().enumerate() {
++        for (c, &(blank, button)) in cells.iter().enumerate().take(text_end).skip(from) {
+             if button.is_some() {
+                 text_end = text_end.min(c);
+                 break;
+@@ -1277,7 +1291,7 @@
+                 run = 0;
+             }
+         }
+-        Self { cells, text_end }
++        Self { cells, from, text_end }
+     }
+ 
+     fn button_at(&self, col: usize) -> Option<usize> {
+@@ -1418,6 +1432,19 @@
+         assert_eq!(reach.button_at(23), None, "the blank between Tab and next");
+     }
+ 
++    /// nominal: in a row of tiles the one under the mouse answers, up to its
++    /// own first wide gap, not its neighbour
++    #[test]
++    fn a_tile_answers_alone() {
++        let line = Line::from(vec![Span::raw(" ○ one     9s  "), Span::raw(" ○ two     8s  ")]);
++        let left = Reach::at(&line, &[], &[0, 15], 3);
++        assert_eq!((left.from, left.text_end), (0, 6));
++        let right = Reach::at(&line, &[], &[0, 15], 18);
++        assert_eq!((right.from, right.text_end), (15, 21));
++        let time = Reach::at(&line, &[], &[0, 15], 25);
++        assert!(25 >= time.text_end, "its time is no part of it");
++    }
++
+     const EXPECT_OPEN: &str = "expected manager to have open windows";
+     const EXPECT_CLOSED: &str = "expected manager to have no open windows";
+     const EXPECT_CURSOR: &str = "unexpected cursor position";

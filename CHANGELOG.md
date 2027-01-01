@@ -1,5 +1,11 @@
 # What's new
 
+## Unreleased
+
+- While Claude reads what its workers found, the strip says "Reading", no longer "In the background" as if it were a command
+- Under the mouse a worker on the board lights up to what it does, never its tools, tokens and time
+- With many workers each tile on the board answers the mouse and a click on its own, not only those on the left, and has its ring as a row does
+
 ## 2.4.3
 
 - The /btw window has a ✕ in its corner

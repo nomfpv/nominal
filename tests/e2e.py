@@ -2386,7 +2386,8 @@ note = {"start": time.time(), "env": sorted(os.environ), "task": task, "args": s
 def save():
     with open(name, "w", encoding="utf-8") as f: json.dump(note, f)
 save()
-out({"type": "assistant", "session_id": "s", "message": {"id": "m", "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": "x.txt"}}], "usage": {"input_tokens": 9000, "output_tokens": 100}}})
+for i in range(12 if "longpath" in task else 1):  # ten tools and more: two digits
+    out({"type": "assistant", "session_id": "s", "message": {"id": "m%d" % i, "content": [{"type": "tool_use", "id": "t%d" % i, "name": "Read", "input": {"file_path": "/deep" * 40 + "/x.txt" if "longpath" in task else "x.txt"}}], "usage": {"input_tokens": 9000, "output_tokens": 100}}})
 time.sleep(float((re.findall(r"seconds([\d.]+)", task) or ["0"])[-1]))
 note["end"] = time.time(); save()
 if "breaks" in task: out({"type": "result", "is_error": True, "result": "limit reached"})
@@ -2448,7 +2449,8 @@ def board_rows(check):
     box = worker_box()
     try:
         work = [("workers", {"workers": [{"name": "A long name that fills the column up", "task": "do seconds8", "agent": "claude"},
-                                         {"name": "Short", "task": "do seconds8", "agent": "claude"}], "background": True})]
+                                         {"name": "Short", "task": "do seconds8", "agent": "claude"},
+                                         {"name": "Far", "task": "do seconds8 longpath", "agent": "claude"}], "background": True})]
         m = check.maki(answering({"go": work}), box=box)
         m.ready()
         m.send("go")
@@ -2468,6 +2470,14 @@ def board_rows(check):
         for name in ("A long name", "Short"):
             shown = lit(name)
             check("━━" in shown and "Readx.txt" in shown, name + ": the mouse lights up the row to what it does", (shown, board))
+        # What it does fills its room: the numbers and the time right of it are still no part of the row
+        shown = lit("Far")
+        check("━━" in shown and "/deep" in shown and not re.search(r"\d+[ms]$|tools?", shown), "Far: lit to what it does, not its numbers", (shown, board))
+        y = next(y for y, line in enumerate(m.term.lines()) if "Far" in line)
+        line = m.term.lines()[y]
+        m.key(ESC + "[<35;%d;%dM" % (len(line.rstrip()) - 4, y + 1), 0.6)
+        check(not any(m.term.screen.buffer[y][i].bold for i in range(len(line)) if line[i].strip() and i > line.index("Far") + 3),
+              "the mouse on its time lights nothing up", m.screen())
     finally:
         box.remove()
 
@@ -2969,6 +2979,60 @@ def many_workers(check):
 
 
 @test
+def board_tiles(check):
+    """Too many workers for a line each: tiles side by side, each with its ring, and each answers the mouse on its own: the right
+    one lights up alone and a click opens it"""
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(14, 20)}), box=box)
+        m.ready()
+        m.send("askthem")
+        check(m.wait("14 working", 20), "all on the board", m.screen())
+        time.sleep(1.0)
+        y, line = next((y, l) for y, l in enumerate(m.term.lines()) if "Job 1 " in l and "Job " in l[l.index("Job 1 ") + 8:])
+        right = line.index("Job ", line.index("Job 1 ") + 8)
+        other = line[right:].split()[1]
+        check(line.count("\u25cb") == 2, "each tile with its ring", line)
+        m.key(ESC + "[<35;%d;%dM" % (right + 2, y + 1), 0.6)
+        row = m.term.screen.buffer[y]
+        lit = "".join(row[i].data for i in range(len(line)) if row[i].bold and line[i].strip() and line[i] != "\u25cb")
+        check(("Job" + other) in lit and "Job1" not in lit, "the mouse on the right one lights it alone", (lit, line))
+        m.click("Job " + other, dx=1, start=right)
+        check(m.wait("\u2039 Main chat", 3) and "do %s seconds" % other in m.screen(), "a click opens the right one", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def claude_reads_results(check):
+    """While Claude reads what its workers found, without a new message, the strip says so: no command in the background, with
+    no ring, no count in the bar and nothing to click"""
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("hello")
+        check(m.wait("Claude answers", 20), "a first answer", m.screen())
+        spent = next((box.home / ".nominal" / "bridge").glob("spent-*.json"))
+        d = json.loads(spent.read_text())
+        spent.write_text(json.dumps({**d, "own": 1}))
+        check(m.wait(lambda: re.search(r"Reading +what the workers and commands found", m.screen()), 8), "it reads", m.screen())
+        check("In the background" not in m.screen() and "\u25cb Reading" not in m.screen(), "as no command in the background", m.screen())
+        m.click("what the workers")
+        check("no live output" not in m.screen(), "a click on it says nothing", m.screen())
+        d = json.loads(spent.read_text())
+        spent.write_text(json.dumps({**d, "own": 0}))
+        check(m.gone("Reading", 8), "and it goes when Claude is done", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
 def claude_background(check):
     """In the background: a command of Claude's, and a click on it shows its output live. Its own agents are only on the board"""
     box = Box()
@@ -3340,7 +3404,7 @@ def late_reports(check):
         m.ready()
         m.send("sendworkers")
         check(m.wait("answers call"), "it answers at once", m.screen())
-        check(m.wait("reads the results", 15), "the user sees that it goes on", m.screen())
+        check(m.wait("Reading  what the workers", 15), "the user sees that it goes on", m.screen())
         check(m.wait("Both workers found nothing.", 50), "its answer comes without a new message", m.screen())
         check(m.gone("reads the results", 5), "and then it rests", m.screen())
     finally:

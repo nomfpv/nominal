@@ -484,10 +484,13 @@ function M.row(w, width, now, row, seen)
   end
   local time = ("%8s "):format(M.time(w, now))
   local facts = table.concat(right, " ")
-  local room = math.max(width - used - #facts - #time - 1, 1)
+  -- Three blanks at least before the numbers: under the mouse the row lights up only to the first wide gap, and they are
+  -- no part of it, also when what it does fills its room and the count of tools has three digits
+  local gap = (" "):rep(math.max(3 - #facts:match("^ *"), 1))
+  local room = math.max(width - used - #facts - #time - #gap, 1)
   out[#out + 1] = w.facts and { M.fit(M.model(w) .. "  ·  " .. M.effort(w), room), { fg = C.bright } }
     or { M.fit(M.says(w), room), { fg = w.state == "failed" and C.red or w.ended and C.dim or C.text } }
-  out[#out + 1] = { " " .. facts, "dim" }
+  out[#out + 1] = { gap .. facts, "dim" }
   out[#out + 1] = { time, { fg = w.state == "running" and C.text or state[2] } }
   out[#out + 1] = M.stoppable(w) and { "  ✕", "tool_error" } or { "   " }
   return out
@@ -510,11 +513,12 @@ function M.line(w, width, now)
 end
 
 -- Many workers: a small tile for each
-function M.tile(w, cells, now)
+function M.tile(w, cells, now, seen)
   local state = M.STATES[w.state]
   local time = M.time(w, now)
+  -- As in a row of its own: filled when it is shown, a ring while it works, else how it ended
   return {
-    { " " .. M.mark(w, now) .. " ", { fg = state[2], bold = true } },
+    { " " .. (seen and "●" or state[3] == "spin" and "○" or state[3]) .. " ", { fg = seen and C.bright or state[2], bold = true } },
     M.icon(w),
     { M.fit(w.facts and M.short(w) or w.name, math.max(cells - 9 - #time, 4)) .. " ", { fg = w.ended and C.dim or rgb(shader.light(w.family), 0.9) } },
     { time .. "  ", { fg = w.ended and C.line or C.dim } },
@@ -523,9 +527,10 @@ end
 
 -- The board: how far all of them are, then each one. rows: how many lines it may have.
 -- {left}: where it begins, like the chat. {open}: the one that is in the main window. Also returns who is on which line: a
--- function of the column, that also tells whether its icon is there.
+-- function of the column, that also tells whether its icon is there; and per line of tiles the columns where each begins,
+-- so that each answers the mouse on its own.
 function M.board(list, width, now, rows, left, open, session)
-  local at = {}
+  local at, tiles = {}, {}
   local pad = { (" "):rep(math.max((left or 0) - 1, 0)) }
   width -= #pad[1] + (left and left > 0 and left or 0)
   local n, out = M.count(list), {}
@@ -573,7 +578,7 @@ function M.board(list, width, now, rows, left, open, session)
         return w.id, M.on_icon(col - #pad[1]) and "icon" or nil
       end
     end
-    return out, at
+    return out, at, tiles
   end
   -- Too many for a line each: those that work come first, then what went wrong, then the rest
   local order, rank = table.clone(list), { running = 1, failed = 2, waiting = 3, stopped = 4, done = 5 }
@@ -597,10 +602,12 @@ function M.board(list, width, now, rows, left, open, session)
       local w = x * lines + y <= shown and order[x * lines + y]
       return w and w.id, M.on_icon(col - #pad[1] - x * cells) and "icon" or nil
     end
+    tiles[#out + 1] = {}
     for x = 0, columns - 1 do
       local w = order[x * lines + y]
       if w and x * lines + y <= shown then
-        join(line, M.tile(w, cells, now))
+        tiles[#out + 1][x + 1] = #pad[1] + x * cells
+        join(line, M.tile(w, cells, now, M.in_sight(session, w, open)))
       end
     end
     out[#out + 1] = line
@@ -608,7 +615,7 @@ function M.board(list, width, now, rows, left, open, session)
   if shown < #list then
     out[#out + 1] = { { util.keys("   and %d more, Alt+W shows all of them"):format(#list - shown), "dim" } }
   end
-  return out, at
+  return out, at, tiles
 end
 
 return M

@@ -27,6 +27,7 @@ local STATES = {
   stopping = { "Stopping", C.red, sweep = true },
   shortening = { "Summarizing", C.teal, sweep = true },
   background = { "In the background", BLUE },
+  reading = { "Reading", C.teal, sweep = true },
   waiting = { "Waiting", YELLOW },
   queued = { "Queued", YELLOW },
   tasks = { "Now", BLUE },
@@ -136,7 +137,11 @@ local function collect(session, s, now)
   end
   for _, b in ipairs(meter.behind(session)) do
     local shown = b.worker or BOARD[b.tool or ""] or BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
-    _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside or b.task ~= nil })
+    if b.id == "own" then -- no command: Claude reads what its workers or commands found, without a new message
+      add({ key = "own", rank = 3, state = "reading", text = "what the workers and commands found", at = b.at })
+    else
+      _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside or b.task ~= nil })
+    end
   end
   -- Each message handed to claude while it works, with its text, until claude has taken it into its answer
   local mine = m.steered or {}
@@ -457,10 +462,10 @@ local function wake()
         local side = require("nominal.live").width(session) or meter.column(session) or 0
         local group = workers.wave(session)
         local n = workers.count(group)
-        local board, who = {}, {}
+        local board, who, tiles = {}, {}, {}
         local open = require("nominal.inside").shown(session)
         if n.works > 0 or n.all > 0 and (open or now - n.to < LINGER) then
-          board, who = workers.board(group, size.cols - side, now, math.clamp((size.rows - 12) // 2, 3, 14), margins(size.cols - side), open, session)
+          board, who, tiles = workers.board(group, size.cols - side, now, math.clamp((size.rows - 12) // 2, 3, 14), margins(size.cols - side), open, session)
         end
         if #lines == 0 and #board == 0 then
           return close()
@@ -468,18 +473,22 @@ local function wake()
         place(session, math.min(#lines, MAX) + 2 + #board, now)
         clicks = who
         buf:set_lines(draw(lines, size.cols - side, now, board, session))
-        local rows = {}
+        local rows, parts = {}, {}
         for row in pairs(who) do
           rows[#rows + 1] = row + 1
+          parts[row + 1] = tiles[row]
         end
         for row in pairs(behind_rows) do
           rows[#rows + 1] = row
         end
         table.sort(rows)
         local key = table.concat(rows, ",")
+        for _, row in ipairs(rows) do
+          key ..= parts[row] and ";" .. row .. ":" .. table.concat(parts[row], ",") or ""
+        end
         if key ~= clickable_key then
           clickable_key = key
-          win:set_config({ clickable = rows })
+          win:set_config({ clickable = rows, tiles = parts })
         end
         local fast = shrink_at ~= nil or n.works > 0 and not shader.gpu()
         for _, l in ipairs(lines) do

@@ -231,7 +231,11 @@ local GROUPS = {
       end)
     end, rank = 65, live = true },
     { "background", "Background commands", "commands running behind the chat", function(x)
-      return number("background", #require("nominal.meter").behind(x.session), function(n)
+      local n = 0
+      for _, b in ipairs(require("nominal.meter").behind(x.session)) do
+        n += b.id == "own" and 0 or 1 -- Claude reading what was found is no command
+      end
+      return number("background", n, function(n)
         return ("%2d"):format(math.floor(n + 0.5))
       end, "bg")
     end, rank = 62, live = true },

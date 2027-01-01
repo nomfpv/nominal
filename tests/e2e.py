@@ -964,6 +964,7 @@ def side_question_claude(check):
     check(side["resume"] == (first["resume"] or "cla-%d" % first["pid"]) and side["prompt"].endswith("what did I say") and "part5" not in side["prompt"],
           "the copy has the chat, only the question is sent", (side["resume"], side["prompt"][-300:]))
     check(m.wait("part30", 20) and "Q: what did I say" in m.screen(), "the chat's answer goes on meanwhile", m.screen())
+    check("✕" in m.screen() and m.click("✕", dx=0) and m.wait(lambda: "Q: what did I say" not in m.screen(), 3), "its ✕ closes it", m.screen())
     m.key(ESC, 0.5)
     check(m.wait(lambda: "Esc Esc stop" not in " ".join(m.screen().split()), 30), "then it is done", m.screen())
     n = len(cli_calls(box))

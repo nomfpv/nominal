@@ -1,0 +1,130 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mouse.rs maki/maki-ui/src/app/mouse.rs
+--- maki-src/maki-ui/src/app/mouse.rs	2027-01-01 18:43:05.368205891 +0100
++++ maki/maki-ui/src/app/mouse.rs	2027-01-01 18:43:49.660254329 +0100
+@@ -48,6 +48,13 @@
+             MouseEventKind::Down(MouseButton::Left) => {
+                 self.click_ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+                 if self
++                    .btw_modal
++                    .close_hit(Position::new(event.column, event.row))
++                {
++                    self.btw_modal.close();
++                    return;
++                }
++                if self
+                     .float_mgr
+                     .close_at(Position::new(event.column, event.row))
+                 {
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/tests.rs maki/maki-ui/src/app/tests.rs
+--- maki-src/maki-ui/src/app/tests.rs	2027-01-01 18:43:05.377072082 +0100
++++ maki/maki-ui/src/app/tests.rs	2027-01-01 18:43:49.708255041 +0100
+@@ -14266,6 +14266,27 @@
+     assert_eq!(app.input_box.buffer.value(), "older");
+ }
+ 
++/// nominal: the ✕ at the top right of /btw closes it, a click beside it does not
++#[test]
++fn btw_closes_on_its_cross() {
++    let mut app = test_app();
++    let (_tx, rx) = channel::<BtwEvent>(1);
++    app.btw_modal.open("q", rx);
++    let buf = rendered_buffer(&mut app);
++    let (x, y) = (0..buf.area.height)
++        .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
++        .find(|&(x, y)| buf[(x, y)].symbol() == "✕")
++        .expect("a ✕ is drawn");
++    app.update(mouse_event(
++        MouseEventKind::Down(MouseButton::Left),
++        x - 3,
++        y,
++    ));
++    assert!(app.btw_modal.is_open());
++    app.update(mouse_event(MouseEventKind::Down(MouseButton::Left), x, y));
++    assert!(!app.btw_modal.is_open());
++}
++
+ /// nominal: a copy leaves the selection where it was
+ #[test]
+ fn ctrl_c_keeps_the_selection() {
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/view.rs maki/maki-ui/src/app/view.rs
+--- maki-src/maki-ui/src/app/view.rs	2027-01-01 18:43:05.373447027 +0100
++++ maki/maki-ui/src/app/view.rs	2027-01-01 18:43:49.638254003 +0100
+@@ -298,7 +298,7 @@
+         let Some(at) = self.mouse_at else {
+             return false;
+         };
+-        if self.float_mgr.points_at_target() {
++        if self.float_mgr.points_at_target() || self.btw_modal.close_hit(at) {
+             return true;
+         }
+         let in_messages = self
+@@ -554,7 +554,7 @@
+         caret: Option<Position>,
+     ) -> Rect {
+         let full = frame.area();
+-        let r = self.btw_modal.view(frame, full);
++        let r = self.btw_modal.view(frame, full, self.mouse_at);
+         if r.width > 0 {
+             overlay_rect = r;
+         }
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/btw_modal.rs maki/maki-ui/src/components/btw_modal.rs
+--- maki-src/maki-ui/src/components/btw_modal.rs	2027-01-01 18:43:05.342244129 +0100
++++ maki/maki-ui/src/components/btw_modal.rs	2027-01-01 18:43:49.638162969 +0100
+@@ -11,7 +11,7 @@
+ 
+ use crossterm::event::{KeyCode, KeyEvent};
+ use ratatui::Frame;
+-use ratatui::layout::Rect;
++use ratatui::layout::{Position, Rect};
+ use ratatui::text::{Line, Span};
+ use ratatui::widgets::{Paragraph, Wrap};
+ use tokio::sync::mpsc::Receiver;
+@@ -47,6 +47,8 @@
+     theme_generation: u64,
+     scroll: ModalScroll,
+     rx: Option<Receiver<BtwEvent>>,
++    /// nominal: where its ✕ was drawn on the last frame.
++    close_cell: Option<Rect>,
+ }
+ 
+ impl BtwModal {
+@@ -67,6 +69,7 @@
+             theme_generation: theme::generation(),
+             scroll: ModalScroll::new(),
+             rx: None,
++            close_cell: None,
+         }
+     }
+ 
+@@ -145,7 +148,13 @@
+         }
+     }
+ 
+-    pub fn view(&mut self, frame: &mut Frame, area: Rect) -> Rect {
++    /// nominal: whether {pos} is on its ✕.
++    pub fn close_hit(&self, pos: Position) -> bool {
++        self.open && self.close_cell.is_some_and(|c| c.contains(pos))
++    }
++
++    pub fn view(&mut self, frame: &mut Frame, area: Rect, hover: Option<Position>) -> Rect {
++        self.close_cell = None;
+         if !self.open {
+             return Rect::default();
+         }
+@@ -177,6 +186,16 @@
+             render_vertical_scrollbar(frame, inner, u32::from(total), u32::from(scroll));
+         }
+ 
++        // nominal: a ✕ at the top right closes it, as in the windows of the plugin
++        if popup.width >= 8 {
++            let t = theme::current();
++            let cell = Rect::new(popup.right() - 4, popup.y, 3, 1);
++            let lit = hover.is_some_and(|at| cell.contains(at));
++            let style = if lit { t.accent } else { t.panel_title };
++            frame.render_widget(Span::styled(" ✕ ", style), cell);
++            self.close_cell = Some(cell);
++        }
++
+         popup
+     }
+ 

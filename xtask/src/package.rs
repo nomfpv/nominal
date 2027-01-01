@@ -129,7 +129,7 @@ const SMOKE: &str = r#"
             nominal-remote --version
             export HOME="$(mktemp -d)"
             nominal mcp >/dev/null
-            test "$(cat "$HOME/.nominal/set-up")" = "$VER"
+            test "$(cut -d' ' -f1 "$HOME/.nominal/set-up")" = "$VER"
             test -f "$HOME/.config/maki/init.lua""#;
 
 /// The fields of debian/changelog that dpkg needs; the notes are in CHANGELOG.md.

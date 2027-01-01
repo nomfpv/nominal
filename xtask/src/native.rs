@@ -118,7 +118,7 @@ pub fn macos(root: &Path, dist: &Path, ver: &str) -> Result {
     fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     sh(Command::new(lib.join("nominal")).arg("mcp").env("HOME", &home).env("NOMINAL_NO_DESKTOP", "1"))?;
     let set_up = fs::read_to_string(home.join(".nominal/set-up")).unwrap_or_default();
-    if set_up.trim() != ver {
+    if set_up.split_whitespace().next() != Some(ver) {
         return Err(format!("the first start did not set up nominal {ver}"));
     }
 

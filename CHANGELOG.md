@@ -16,6 +16,7 @@
   stops the answer but not its workers; their reports come as a message once they are done. Its ✕ or interrupt stop it
 - A Gemini worker no longer gives up when it needs a yes nobody can give, such as for reading .git; in plan mode it still
   changes nothing
+- A package of the same version built again sets nominal up anew at its first start, so its plugins are the new ones
 
 ## 2.4.2
 

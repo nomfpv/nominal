@@ -245,7 +245,7 @@ pub fn run(args: &[String]) -> Result<u8> {
     }
     if packaged.is_some() {
         retire_own_copy()?;
-        write(&set_up()?, env!("CARGO_PKG_VERSION").as_bytes())?;
+        write(&set_up()?, this_build().as_bytes())?;
     }
     // The phone app's service, for those who have it on, goes on with the new version
     remote(&exe("nominal-remote"), "restart");
@@ -435,10 +435,17 @@ fn set_up() -> Result<PathBuf> {
     Ok(sys::nominal_dir()?.join("set-up"))
 }
 
+/// The version, and when the package made this program: a package of the same version built again sets up anew too
+fn this_build() -> String {
+    let made = std::env::current_exe().and_then(fs::metadata).and_then(|m| m.modified()).ok();
+    let secs = made.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    format!("{} {secs}", env!("CARGO_PKG_VERSION"))
+}
+
 /// Installed by a package: the first start of a new version sets up this user's part, as `nominal install` does.
 /// The desktop part only where there is a desktop.
 pub fn first_start() -> Result<()> {
-    if sys::packaged().is_none() || fs::read_to_string(set_up()?).is_ok_and(|v| v.trim() == env!("CARGO_PKG_VERSION")) {
+    if sys::packaged().is_none() || fs::read_to_string(set_up()?).is_ok_and(|v| v.trim() == this_build()) {
         return Ok(());
     }
     let remote = ["SSH_CONNECTION", "SSH_TTY", "NOMINAL_NO_DESKTOP"].iter().any(|v| std::env::var_os(v).is_some());

@@ -1,31 +1,38 @@
 #!/usr/bin/env bash
-# Adds the files in the current folder to the release of $TAG, and their checksums to its sha256sums.txt. Windows, macOS
-# and the phone app each do this when they are done, maybe at the same time: the branch release-lock-$TAG is the lock
-# around sha256sums.txt, since only one of them can create it. FOLLOWS: the line of the notes that said they would follow.
+# Adds the files in the current folder to the release of $TAG, with their checksums in its sha256sums.txt. Windows, macOS
+# and the phone app each do this when they are done, maybe at the same time. So sha256sums.txt is made anew from the
+# checksums GitHub keeps of every file of the release, again and again until it is what the release holds: a job that
+# wrote it from a list without the files of another one sees that and writes it once more. The line of the notes that
+# said these files would follow (FOLLOWS) goes the same way.
 set -euo pipefail
 repo=$GITHUB_REPOSITORY
-lock="release-lock-$TAG"
-waited=0
-until gh api -X POST "repos/$repo/git/refs" -f ref="refs/heads/$lock" -f sha="$GITHUB_SHA" > /dev/null 2>&1; do
-  # one that died holding it gave it up long ago
-  if [ "$waited" -ge 900 ]; then
-    echo "the lock is held for 15 minutes: taken over"
-    gh api -X DELETE "repos/$repo/git/refs/heads/$lock" || true
-    waited=0
-  fi
-  sleep 5
-  waited=$((waited + 5))
-done
-trap 'gh api -X DELETE "repos/$repo/git/refs/heads/$lock" > /dev/null' EXIT
-gh release download "$TAG" -p sha256sums.txt --repo "$repo"
-for f in *; do
-  [ "$f" = sha256sums.txt ] && continue
-  grep -v " $f\$" sha256sums.txt > rest || true
-  sha256sum "$f" >> rest
-  mv rest sha256sums.txt
-done
 gh release upload "$TAG" * --clobber --repo "$repo"
-if [ -n "${FOLLOWS:-}" ]; then
-  gh release view "$TAG" --json body --jq .body --repo "$repo" | grep -v "^$FOLLOWS" > ../notes.md
-  gh release edit "$TAG" --notes-file ../notes.md --repo "$repo"
-fi
+work=$(mktemp -d)
+same=0
+for _ in $(seq 60); do
+  gh api "repos/$repo/releases/tags/$TAG" > "$work/release.json"
+  jq -r '.assets[] | select(.name != "sha256sums.txt") | "\(.digest | ltrimstr("sha256:"))  \(.name)"' "$work/release.json" |
+    sort -k2 > "$work/sha256sums.txt"
+  # every file has its checksum: GitHub gives it once the upload is done
+  if grep -q '^null ' "$work/sha256sums.txt"; then
+    sleep 5
+    continue
+  fi
+  body=$(jq -r .body "$work/release.json")
+  notes=$body
+  if [ -n "${FOLLOWS:-}" ]; then
+    notes=$(grep -v "^$FOLLOWS" <<< "$body" || true)
+  fi
+  now=$(gh release download "$TAG" -p sha256sums.txt -O - --repo "$repo" 2> /dev/null || true)
+  if [ "$now" = "$(cat "$work/sha256sums.txt")" ] && [ "$notes" = "$body" ]; then
+    same=$((same + 1))
+    [ "$same" -ge 2 ] && exit 0
+  else
+    same=0
+    [ "$now" = "$(cat "$work/sha256sums.txt")" ] || gh release upload "$TAG" "$work/sha256sums.txt" --clobber --repo "$repo"
+    [ "$notes" = "$body" ] || gh release edit "$TAG" --notes "$notes" --repo "$repo"
+  fi
+  sleep 10
+done
+echo "sha256sums.txt and the notes did not come to rest" >&2
+exit 1

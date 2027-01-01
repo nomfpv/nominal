@@ -156,20 +156,21 @@ diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/tests.rs 
 diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input.rs maki/maki-ui/src/components/input.rs
 --- maki-src/maki-ui/src/components/input.rs	2026-12-26 18:25:15.293861021 +0100
 +++ maki/maki-ui/src/components/input.rs	2027-01-01 15:45:29.101201433 +0100
-@@ -260,6 +260,12 @@
+@@ -260,6 +260,13 @@
  
-     /// The selected source text, never what a conceal draws over it, and
-     /// the selection goes with it.
 +    /// nominal: the selected text, the selection stays
 +    pub fn selected_buffer_text(&self) -> Option<String> {
 +        let selected = self.buffer.selection()?;
 +        Some(self.buffer.value()[selected].to_owned())
 +    }
 +
+     /// The selected source text, never what a conceal draws over it, and
+     /// the selection goes with it.
++    #[cfg(test)]
      pub fn take_selected_text(&mut self) -> Option<String> {
          let selected = self.buffer.selection()?;
          self.buffer.deselect();
-@@ -681,7 +687,8 @@
+@@ -681,7 +688,8 @@
          // input, like the name of the chat above it
          if let Ok(version) = std::env::var("NOMINAL_VERSION")
              && !version.is_empty()

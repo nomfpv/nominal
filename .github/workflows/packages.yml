@@ -17,6 +17,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # checkout runs git init: without a name for its first branch git prints a long hint
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
 
 jobs:
   # Format, lints and tests: the release waits for them
@@ -51,8 +55,6 @@ jobs:
           - { kind: fedora, file: "*.rpm" }
           - { kind: arch, file: "*.pkg.tar.zst" }
     steps:
-      # checkout runs git init: without a default branch name git prints a long hint
-      - run: git config --global init.defaultBranch main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -68,9 +70,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for rt in docker podman; do
-            if command -v $rt; then echo "$GH_TOKEN" | $rt login ghcr.io -u "$GITHUB_ACTOR" --password-stdin; fi
-          done
+          # What docker login writes, without its warning that it is not encrypted: the runner is gone after the job
+          if command -v docker > /dev/null; then
+            umask 077 && mkdir -p ~/.docker && touch ~/.docker/config.json
+            auth=$(printf '%s:%s' "$GITHUB_ACTOR" "$GH_TOKEN" | base64 -w0)
+            jq --arg a "$auth" '.auths["ghcr.io"].auth = $a' <(cat ~/.docker/config.json; [ -s ~/.docker/config.json ] || echo '{}') > ~/.docker/config.new
+            mv ~/.docker/config.new ~/.docker/config.json
+          fi
+          if command -v podman > /dev/null; then
+            echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          fi
       # compilers and libraries stay the same until `cargo xtask update-images`
       - run: cargo xtask package ${{ matrix.kind }}
         env:
@@ -96,7 +105,6 @@ jobs:
       run:
         shell: bash
     steps:
-      - run: git config --global init.defaultBranch main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -169,7 +177,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - run: git config --global init.defaultBranch main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

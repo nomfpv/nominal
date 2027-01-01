@@ -44,6 +44,12 @@ fn cross_to_windows() {
 pub fn windows(root: &Path, dist: &Path) -> Result {
     cache_target()?;
     cross_to_windows();
+    if cfg!(windows) {
+        // maki links wasmtime in statically. Without these its headers declare every function an import from a DLL, and
+        // the linker warns about each one tree-sitter calls (LNK4217); wasmtime.h asks for them
+        // SAFETY: before any thread is started
+        unsafe { std::env::set_var("CFLAGS_x86_64_pc_windows_msvc", "-DWASM_API_EXTERN= -DWASI_API_EXTERN=") };
+    }
     println!("== windows");
     let built = install::nominal(root)?;
     let raw = maki::build(&install::maki_tree(root)?, "release")?;

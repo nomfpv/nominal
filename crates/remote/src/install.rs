@@ -7,6 +7,7 @@ fn quiet(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
+#[cfg(not(windows))] // the service files of Linux and macOS; Windows keeps it in the registry
 fn write(path: &Path, text: &str) -> Result<(), String> {
     let dir = path.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).and_then(|()| std::fs::write(path, text)).map_err(|e| format!("{}: {e}", path.display()))

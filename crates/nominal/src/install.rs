@@ -641,6 +641,7 @@ fn desktop(bin: &Path, dir: &Path) -> Result<()> {
     } else {
         put("Nominal.colorscheme", include_str!("../../../desktop/Nominal.colorscheme"))?;
         put("Nominal.profile", &include_str!("../../../desktop/Nominal.profile").replace("{{BIN}}", &bin.to_string_lossy()))?;
+        write(&dir.join("nominal-icons.ttf"), include_bytes!("../../../desktop/nominal-icons.ttf"))?;
         put("linux.sh", include_str!("../../../desktop/linux.sh"))?;
         cmd = Command::new("bash");
         cmd.arg(dir.join("linux.sh"));

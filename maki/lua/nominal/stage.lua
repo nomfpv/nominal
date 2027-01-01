@@ -136,7 +136,7 @@ local function collect(session, s, now)
   end
   for _, b in ipairs(meter.behind(session)) do
     local shown = b.worker or BOARD[b.tool or ""] or BOARD[b.name:match("^%S+") or ""] or b.name:find("agent run", 1, true)
-    _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside })
+    _ = not shown and add({ key = b.id, rank = 3, state = "background", text = b.name, at = b.at, stop = not b.inside or b.task ~= nil })
   end
   -- Each message handed to claude while it works, with its text, until claude has taken it into its answer
   local mine = m.steered or {}
@@ -303,7 +303,7 @@ local function margins(cols)
   return 0, 0
 end
 
-local function draw(lines, cols, now, board)
+local function draw(lines, cols, now, board, session)
   behind_rows, stop_cols = {}, {}
   local out = { "" }
   table.move(board, 1, #board, 2, out)
@@ -340,13 +340,18 @@ local function draw(lines, cols, now, board)
         ends[#ends + 1] = { " " .. h[2], "dim" }
       end
     end
-    local used = maki.ui.display_width(state[1]) + 2
+    local used = maki.ui.display_width(state[1]) + 2 + (line.state == "background" and 2 or 0)
     for _, r in ipairs(ends) do
       used += maki.ui.display_width(r[1])
     end
     local room = math.max(width - used, 0)
     local text = room > 3 and util.short(line.text, room) or ""
     local spans = { { pad } }
+    if line.state == "background" then
+      -- As on the board: filled when the live panel shows its output
+      local seen = require("nominal.live").showing(session, line.key)
+      spans[2] = { seen and "● " or "○ ", { fg = seen and C.bright or C.faint } }
+    end
     for _, w in ipairs(word(state, now)) do
       spans[#spans + 1] = w
     end
@@ -390,7 +395,7 @@ local function place(session, rows, now)
         if not ev or ev.type == "close" then
           return
         end
-        local id, icon
+        local id, part
         if ev.type == "click" and behind_rows[ev.row] and stop_cols[ev.row] and ev.col >= stop_cols[ev.row] - 2 then
           -- Right here, not in a task of its own: only a click of the user may stop it
           require("nominal.live").stop(session, behind_rows[ev.row])
@@ -400,10 +405,18 @@ local function place(session, rows, now)
             require("nominal.live").show(session, key)
           end)
         elseif ev.type == "click" and clicks[ev.row - 1] then
-          id, icon = clicks[ev.row - 1](ev.col)
+          id, part = clicks[ev.row - 1](ev.col)
         end
-        if id and icon then
+        if id and part == "icon" then
           workers.flip(session, id)
+        elseif id and part == "stop" then
+          -- Right here, not in a task of its own: only a click of the user may stop it
+          for _, w in ipairs(workers.list(session)) do
+            if w.id == id then
+              local _, why = workers.stop(session, w)
+              _ = why and maki.ui.flash(tostring(why))
+            end
+          end
         elseif id then
           maki.async.spawn(function()
             require("nominal.inside").open(session, id)
@@ -447,14 +460,14 @@ local function wake()
         local board, who = {}, {}
         local open = require("nominal.inside").shown(session)
         if n.works > 0 or n.all > 0 and (open or now - n.to < LINGER) then
-          board, who = workers.board(group, size.cols - side, now, math.clamp((size.rows - 12) // 2, 3, 14), margins(size.cols - side), open)
+          board, who = workers.board(group, size.cols - side, now, math.clamp((size.rows - 12) // 2, 3, 14), margins(size.cols - side), open, session)
         end
         if #lines == 0 and #board == 0 then
           return close()
         end
         place(session, math.min(#lines, MAX) + 2 + #board, now)
         clicks = who
-        buf:set_lines(draw(lines, size.cols - side, now, board))
+        buf:set_lines(draw(lines, size.cols - side, now, board, session))
         local rows = {}
         for row in pairs(who) do
           rows[#rows + 1] = row + 1

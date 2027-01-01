@@ -73,14 +73,55 @@ function M.family(spec)
   return spec:find("deepseek") and "deepseek"
     or spec:find("glm") and "glm"
     or spec:find("claude") and "claude"
-    or (spec:find("gemini") or spec:find("antigravity")) and "google"
+    or (spec:find("gemini") or spec:find("antigravity") or spec:find("google")) and "google"
     or spec:find("stral") and "mistral"
     or "default"
 end
--- The logo of whose model it is. In the Nominal profile of Windows Terminal it is the real one, from a small font that the installer
--- puts there (desktop/icons.py, the file tells that it did). Elsewhere a sign in its color that every font has.
+-- The logo of whose model it is. In the Nominal profile of Windows Terminal and in Konsole it is the real one, from a small font
+-- that the installer puts there (desktop/icons.py, the file tells that it did). Konsole finds it by itself, for the characters
+-- its own font doesn't have. Elsewhere a sign in its color that every font has.
 local LOGOS = { claude = 0, google = 1, deepseek = 2, mistral = 3, glm = 4 }
-local logos = here and maki.fs.metadata(maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "icons")) ~= nil
+local mark = maki.fs.joinpath(maki.uv.os_homedir(), ".nominal", "icons")
+local font = maki.fs.joinpath(util.env("XDG_DATA_HOME") or maki.fs.joinpath(maki.uv.os_homedir(), ".local", "share"), "fonts", "nominal-icons.ttf")
+-- Konsole takes in the fonts when it starts: one that ran before the font came draws a box instead. Can't it be told, it knows.
+local function konsole_knows()
+  local stat = util.env("KONSOLE_VERSION") and maki.fs.metadata(font)
+  local boot = stat and tonumber((maki.fs.read("/proc/stat") or ""):match("btime (%d+)"))
+  local pid = "self"
+  for _ = 1, 30 do
+    local text = boot and maki.fs.read("/proc/" .. pid .. "/stat")
+    local name, rest = (text or ""):match("^%d+ %((.*)%) (.*)$")
+    if not rest then
+      return true
+    end
+    local fields = {}
+    for f in rest:gmatch("%S+") do
+      fields[#fields + 1] = f
+    end
+    if name == "konsole" then -- when it started: field 22, in ticks of 1/100 s since the boot
+      return boot + (tonumber(fields[20]) or 0) / 100 >= stat.mtime
+    end
+    pid = fields[2]
+    if not pid or pid == "0" or pid == "1" then
+      return true
+    end
+  end
+  return true
+end
+local terminal = here or util.env("KONSOLE_VERSION") ~= nil
+local logos = false
+-- The first start after an update sets the font up while the chat may be starting already: looked at again for a while
+if terminal then
+  maki.async.spawn(function()
+    for _ = 1, 30 do
+      if maki.fs.metadata(mark) then
+        logos = konsole_knows()
+        return
+      end
+      maki.async.sleep(2000)
+    end
+  end)
+end
 local ICONS = {
   default = { "◇", "#a4bcff" },
   claude = { "✶", "#e0805f" },

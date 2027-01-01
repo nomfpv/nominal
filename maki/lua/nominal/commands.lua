@@ -446,6 +446,20 @@ end
 maki.keymap.set({ "n", "i" }, "<C-b>", M.to_background, { desc = "Move the running command to the background" })
 
 -- /bg <command>: your own command in the background, with its output in the live panel
+local jobs = {} -- its log -> the job of maki that runs it, for a stop by click
+-- Whether a command of /bg writes this log and still runs
+function M.runs_bg(log)
+  return jobs[log] ~= nil
+end
+-- Stops a command of /bg, named by its log. Whether it was one.
+function M.stop_bg(log)
+  local job = jobs[log]
+  if not job then
+    return false
+  end
+  maki.fn.jobstop(job)
+  return true
+end
 maki.api.register_command({
   name = "/bg",
   description = "/bg <command> runs it in the background, /bg lists what runs there",
@@ -467,6 +481,7 @@ maki.api.register_command({
       scope = { session = session },
       shared = true,
       on_exit = function(_, code)
+        jobs[log] = nil
         local result = code == 0 and "done" or ("exit code " .. code)
         maki.ui.chat_item({
           id = log,
@@ -488,6 +503,7 @@ maki.api.register_command({
     if not id then
       return maki.ui.flash("Could not start it: " .. tostring(err))
     end
+    jobs[log] = id
     maki.ui.chat_item({ id = log, session = session, label = "bg", title = title, status = "running" })
     require("nominal.live").add(log, title, session)
     meter.job(session, log, title)

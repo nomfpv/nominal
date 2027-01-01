@@ -2178,6 +2178,7 @@ def mac_keys(check):
     check(not m.problems(), "no warnings", m.problems())
 
 
+
 @test
 def live_panel(check):
     command = ("/bg for i in 1 2 3; do echo \"line $i\"; printf '\\033[31mred %s\\033[0m\\n' $i; "
@@ -2193,14 +2194,20 @@ def live_panel(check):
         col = next((l.index("\u256d Live output") for l in lines if "\u256d Live output" in l), 0)
         return "\n".join(l[col:] for l in lines)
     check("red 2" in screen and "[31m" not in panel(screen), "colour codes are removed", screen)
+    check(" kill " in panel(screen), "a command of /bg can be killed in the panel", screen)
     check("p done 2" in screen and "p 90%\u2502" not in screen, "progress bars show their last state", screen)
     check(m.wait("caf\ufffd"), "a log that isn't UTF-8 is shown", m.screen())
     m.key(alt("l"), 0.8)
     check("\u25c2 1" in m.screen(), "Alt+L folds", m.screen())
     m.key(alt("l"), 0.8)
     check("line 3" in m.screen(), "and unfolds", m.screen())
+    row = lambda: next((l.split("\u2502")[0].strip() for l in reversed(m.term.lines()) if "for i in 1 2 3" in l), "")
+    check(m.wait(lambda: row().startswith("\u25cf") and row().endswith("\u2715"), 3), "its row: filled while the panel shows it, with a \u2715", m.screen())
     m.send("/logs off")
     check(m.gone("Live output"), "/logs off closes", m.screen())
+    check(m.wait(lambda: row().startswith("\u25cb"), 3), "a ring when the panel is gone", m.screen())
+    m.click("\u2715", dx=0)
+    check(m.gone("In the background", 5) and "1 job running" not in m.screen(), "its \u2715 stops it, as kill does", m.screen())
     m.send("livelog")
     check(m.wait("Waiting for"), "live_log opens the panel before the file exists", m.screen())
     log = m.box.work / "tool.log"
@@ -2476,6 +2483,45 @@ def worker_view(check):
         check(m.wait("‹ Main chat"), "it opens later too", m.screen())
         m.click("‹ Main chat")
         check(m.gone("‹ Main chat", 3), "a click goes back", m.screen())
+        check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
+    finally:
+        COLS = old
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def worker_buttons(check):
+    """In the view of a worker: its top line has buttons, a second click keeps it open, and the board marks what is shown
+    and stops a worker with its ✕"""
+    global COLS
+    old, COLS = COLS, 178
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(2, 30)}), box=box)
+        m.ready()
+        m.send("askthem")
+        m.wait("Read x.txt")
+        board = lambda name: next((l.split("│")[0] for l in reversed(m.term.lines()) if name in l and "seconds" not in l), "")
+        check(board("Job 1").lstrip().startswith("○") and board("Job 2").lstrip().startswith("○"), "before: no one is shown", m.screen())
+        m.click("Job 2")
+        check(m.wait("‹ Main chat") and "do 2 seconds30" in m.screen(), "a click opens it", m.screen())
+        check(m.wait(lambda: board("Job 2").lstrip().startswith("●") and board("Job 1").lstrip().startswith("○"), 2), "the board marks the one shown", m.screen())
+        check(board("Job 1").rstrip().endswith("✕") and "interrupt" in m.screen(), "a ✕ for each that works, interrupt on top", m.screen())
+        m.click("Job 2")
+        time.sleep(0.8)
+        check("‹ Main chat" in m.screen() and "do 2 seconds30" in m.screen(), "a second click keeps it open", m.screen())
+        m.click("next", dx=0)
+        check(m.wait("do 1 seconds30", 2), "a click on next goes on to the next", m.screen())
+        m.click("interrupt", dx=0)
+        check(m.wait("1 stopped", 5), "interrupt stops it", m.screen())
+        check(m.wait(lambda: "interrupt" not in m.screen(), 3), "and is gone then", m.screen())
+        m.click("back", dx=0)
+        check(m.gone("‹ Main chat", 3), "a click on back goes back", m.screen())
+        check(board("Job 2").rstrip().endswith("✕") and not board("Job 1").rstrip().endswith("✕"), "only the one that works has a ✕", m.screen())
+        m.click("✕", dx=0)
+        check(m.wait("2 stopped", 5), "its ✕ stops it", m.screen())
         check(not m.problems(), "no warnings", "\n".join(m.problems())[:900])
     finally:
         COLS = old
@@ -2786,6 +2832,24 @@ def stopped_workers(check):
 
 
 @test
+def logos_after_setup(check):
+    """The logos show once the first start after an update has set their font up, though the chat started before"""
+    box = worker_box()
+    try:
+        m = check.maki(answering({"askthem": crew(1, 8)}), box=box, env={"KONSOLE_VERSION": "250000"})
+        m.ready()
+        m.send("askthem")
+        check(m.wait("1 working") and "\u2736" in m.screen(), "without the font: a sign every font has", m.screen())
+        (box.home / ".nominal").mkdir(exist_ok=True)
+        (box.home / ".nominal" / "icons").write_text("on\n")
+        check(m.wait(lambda: chr(0x10E000) in m.screen(), 6), "its logo, once the font is there", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
 def ctrl_c(check):
     """Ctrl+C is what people press to copy: with patches/maki-ctrl-c.patch it stops nothing"""
     if b"Selected text is copied already" not in Path(maki_path()).read_bytes():
@@ -2843,8 +2907,14 @@ def claude_background(check):
         check(re.search(r"In the background +Untracked one", m.screen()), "one the bridge can't place is there by its name", m.screen())
         time.sleep(2)
         check(re.search(r"In the background +long job", m.screen()) and not m.problems(), "and the lines stay, without errors", (m.screen(), m.problems()))
+        check(re.search(r"In the background +long job.*\u2715", m.screen()), "with a \u2715 to stop it", m.screen())
         m.click("long job")
         check(m.wait("LIVE-LINE-1", 5), "a click shows its output live", m.screen())
+        check(" kill " in m.screen(), "and kill in the panel", m.screen())
+        m.click(" kill ", dx=1)
+        stopped = box.bin / "stopped.jsonl"
+        check(m.wait(lambda: stopped.exists() and '"tb1"' in stopped.read_text(), 6), "kill asks Claude to stop it", m.screen())
+        check(m.wait(lambda: not re.search(r"In the background +long job", m.screen()), 6), "and it is gone", m.screen())
     finally:
         for maki in check.makis:
             maki.term.kill()
@@ -3093,6 +3163,11 @@ if stays:
             out({"type": "system", "subtype": "init", "session_id": session})
             out({"type": "assistant", "session_id": session, "message": {"content": [{"type": "text", "text": "Long sleep is over."}]}})
             out({"type": "result", "session_id": session, "is_error": False, "result": "Long sleep is over."})
+        if m["type"] == "control_request" and m["request"].get("subtype") == "stop_task":  # the user stopped a command of its
+            with open(os.path.join(here, "stopped.jsonl"), "a", encoding="utf-8") as f: f.write(json.dumps(m["request"]) + "\n")
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"]}})
+            out({"type": "system", "subtype": "task_notification", "task_id": m["request"]["task_id"], "tool_use_id": "b1", "status": "stopped"})
+            out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
         if m["type"] == "user": answer(m["message"]["content"])
 else:
     answer(next((a[8:] for a in args if a.startswith("--print=")), "") if agy else sys.stdin.read())
@@ -4768,3 +4843,4 @@ def voice_first_use(check):
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).parent))
     main()
+

@@ -241,6 +241,9 @@ pub fn command(kind: Kind, job: &Job) -> Result<(Command, String)> {
         } else {
             cmd.args(["--mode", "auto", "--disable-slash-commands"]);
         }
+        // Without it, what would need a yes (reading .git say) is turned down, as nobody can answer, and it gives up. Plan mode
+        // still changes nothing with it
+        cmd.arg("--dangerously-skip-permissions");
         if let Some(r) = job.resume {
             cmd.args(["--conversation", r]);
         }

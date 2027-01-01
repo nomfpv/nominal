@@ -93,6 +93,19 @@ if ! fc-list 2>/dev/null | grep -i 'JetBrainsMono.*Nerd' >/dev/null; then
   fi
 fi
 
+# --- The logos of the model makers, a small font: Konsole takes it for the characters the normal font doesn't have
+mark="$HOME/.nominal/icons"
+if have fc-cache; then
+  mkdir -p "$data/fonts" "$(dirname "$mark")"
+  if ! cmp -s "$dir/nominal-icons.ttf" "$data/fonts/nominal-icons.ttf"; then
+    cp "$dir/nominal-icons.ttf" "$data/fonts/nominal-icons.ttf"
+    fc-cache -f "$data/fonts" >/dev/null 2>&1 || true
+  fi
+  echo on >"$mark"
+else
+  rm -f "$mark"
+fi
+
 # --- Extras for those who have the tools
 if have npm && ! have rea; then
   echo '  installing REA (reverse engineering)'

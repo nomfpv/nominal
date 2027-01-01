@@ -17,6 +17,7 @@ local FORGET = 60 -- a file found by itself goes when its command is done and it
 
 -- session -> { logs, folded, win, buf, polling }
 local panels = {}
+local commands = {} -- call id -> { path, title }, for a click on a command in the side column
 local targets -- the files a command writes to, below
 local over = {} -- path -> how a command ended: its exit code, or "stopped"
 local task_of = {} -- path a command writes to -> that command's call id, for its kill button
@@ -156,7 +157,9 @@ local function draw(p)
     p.heads[#out + 1] = log
     -- Two buttons at the end: close takes only the view away, kill stops the command
     -- kill only for a command in the background: one in the foreground stops with the answer (Esc Esc)
-    local kill = log.task and not log.code and not over[log.path] and require("nominal.meter").chat(p.session).moved[log.task] ~= nil
+    local c = require("nominal.meter").chat(p.session)
+    local kill = not log.code and not over[log.path]
+      and (log.task and (c.moved[log.task] ~= nil or (c.inside[log.task] or {}).task ~= nil) or require("nominal.commands").runs_bg(log.path))
     local buttons = (kill and 6 or 0) + 7
     local title = util.short(log.title, math.max(inner - 6 - maki.ui.display_width(info) - buttons, 8))
     local used = 2 + maki.ui.display_width(title) + 2 + maki.ui.display_width(info)
@@ -232,7 +235,7 @@ local function watch(session, p)
       if button and ev.col >= button.close then
         remove(session, head.path) -- only the view: the command goes on
       elseif button and button.kill and ev.col >= button.kill then
-        M.stop(session, head.task) -- right here: only a click of the user may stop it
+        M.stop(session, head.task or head.path) -- right here: only a click of the user may stop it
       elseif head == "unfold" then
         p.folded = false
         draw(p)
@@ -369,6 +372,24 @@ function M.open(session)
   return panels[session] ~= nil
 end
 
+-- Whether the panel shows the output of the command {id} now
+function M.showing(session, id)
+  local p = panels[session]
+  if not p or p.folded or not M.width(session) then
+    return false
+  end
+  local paths = {}
+  for _, c in ipairs(commands[id] or {}) do
+    paths[c.path] = true
+  end
+  for _, log in ipairs(p.logs) do
+    if log.task == id or log.path == id or paths[log.path] then
+      return true
+    end
+  end
+  return false
+end
+
 function M.width(session)
   local p = panels[session]
   return p and (maki.ui.terminal_size() or { cols = 0 }).cols >= MIN_COLUMNS and p.width or nil
@@ -423,7 +444,6 @@ end
 
 -- The commands of the model, from maki's bash (plugins.bash.live_log). One that is still running after a moment goes
 -- into the panel; the ones in a batch have no call of their own and belong to the batch that runs.
-local commands = {} -- call id -> { path, title }, for a click on a command in the side column
 local batches = {} -- session -> id of the batch that runs
 maki.api.create_autocmd("ToolStart", {
   callback = function(ev)
@@ -466,6 +486,18 @@ maki.api.create_autocmd("BashLive", {
 -- The user stops a command in the background, and the model hears of it (it gets no word by itself).
 -- Call it right in the handler of the click: only a click of the user may stop a task.
 function M.stop(session, id)
+  -- One of Claude's own: the bridge asks Claude to stop it, and Claude hears of it
+  local meter = require("nominal.meter")
+  local task = (meter.chat(session).inside[id] or {}).task
+  if task then
+    local dir = meter.bridge_file(session, "stop")
+    maki.fs.mkdir(dir, { parents = true })
+    maki.fs.write(maki.fs.joinpath(dir, (task:gsub("[^%w%-_]", ""))), "")
+    return
+  end
+  if require("nominal.commands").stop_bg(id) then
+    return -- one of the user's own, from /bg: its end tells the model
+  end
   local _, why = maki.task.stop(id, { session = session })
   if why then
     return maki.ui.flash(tostring(why))

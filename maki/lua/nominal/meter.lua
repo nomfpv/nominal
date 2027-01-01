@@ -69,7 +69,7 @@ local function inside(c, b)
     -- An agent of Claude's own is on the board of workers already
     local worker = (b.workers or {})[id] ~= nil
     c.inside[id] = { id = id, name = str(t.what) or str(t.name) or "command", at = tonumber(t.at) or motion.clock(), inside = true, worker = worker,
-      output = str(t.output) }
+      output = str(t.output), task = str(t.task) }
   end
   -- Workers are done and claude reads what they found, without a new message
   if b.own == 1 then

@@ -686,7 +686,7 @@ impl Spent {
         let one = |t: &Value| {
             let id = t["task_id"].as_str().and_then(|t| self.tasks.get(t));
             json!({"name": t["description"], "at": t["start_time"], "id": id, "what": id.and_then(|i| self.commands.get(i)),
-                "output": id.and_then(|i| self.outputs.get(i))})
+                "output": id.and_then(|i| self.outputs.get(i)), "task": t["task_id"]})
         };
         self.set("background", self.behind.iter().map(one).collect());
     }
@@ -1154,6 +1154,18 @@ impl Program {
         self.stdin.as_mut().is_some_and(|s| s.write_all(line.as_bytes()).is_ok())
     }
 
+    /// The user stopped commands of its in the background: the plugin leaves a file named after the task of each
+    fn stop_asked(&mut self) {
+        let asked = dir().join(format!("stop-{}", self.spent.chat));
+        for f in std::fs::read_dir(&asked).into_iter().flatten().flatten() {
+            let task = f.file_name().to_string_lossy().into_owned();
+            if std::fs::remove_file(f.path()).is_ok() && task.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                let stop = json!({"type": "control_request", "request_id": format!("stop-{task}"), "request": {"subtype": "stop_task", "task_id": task}});
+                self.write(&format!("{stop}\n"));
+            }
+        }
+    }
+
     /// Ends the answer but not the program. False if it doesn't listen.
     fn interrupt(&mut self) -> bool {
         let stop = json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}});
@@ -1303,6 +1315,7 @@ fn listen() {
     for seat in seats {
         let Ok(mut held) = seat.try_lock() else { continue };
         let Some(p) = held.as_mut() else { continue };
+        p.stop_asked();
         let ended = loop {
             match p.lines.try_recv() {
                 Ok(e) => {
@@ -1669,6 +1682,7 @@ fn follow(out: &mut Out, kind: Kind, p: &mut Program, state: &mut Value, save: &
                     p.spent.set("steer", p.steering.len().into());
                 }
             }
+            p.stop_asked();
             if std::fs::remove_file(&move_it).is_ok() {
                 let ask = json!({"type": "control_request", "request_id": "background", "request": {"subtype": "background_tasks"}});
                 p.write(&format!("{ask}\n"));

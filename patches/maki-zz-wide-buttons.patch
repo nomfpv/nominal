@@ -1,0 +1,158 @@
+diff -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/lua_float.rs maki/maki-ui/src/components/lua_float.rs
+--- maki-src/maki-ui/src/components/lua_float.rs	2027-01-01 19:45:41.989137157 +0100
++++ maki/maki-ui/src/components/lua_float.rs	2027-01-01 19:45:21.590137219 +0100
+@@ -728,9 +728,13 @@
+                     let col = hover_at.map_or(0, |at| at.x.saturating_sub(scroll_area.x) as usize);
+                     let reach = Reach::of(&line, &win.config.buttons);
+                     let bold = ratatui::style::Modifier::BOLD;
+-                    if let Some(i) = reach.button_at(col) {
+-                        let span = &mut line.spans[i];
+-                        span.style = span.style.add_modifier(bold);
++                    if let Some(group) = reach.button_at(col) {
++                        let groups = Reach::groups(&line, &win.config.buttons);
++                        for (span, g) in line.spans.iter_mut().zip(groups) {
++                            if g == Some(group) {
++                                span.style = span.style.add_modifier(bold);
++                            }
++                        }
+                     } else {
+                         let lit = t.accent.add_modifier(bold);
+                         let mut x = 0;
+@@ -827,23 +831,25 @@
+     /// its ✕, else a clickable row.
+     /// The target under the mouse when it lies in the window at {idx}.
+     fn hover_target_in(&self, idx: usize) -> Option<(u32, usize)> {
+-        self.hover_target().filter(|(id, _)| *id == self.windows[idx].id)
++        self.hover_target()
++            .filter(|(id, _)| *id == self.windows[idx].id)
+     }
+ 
+     fn hover_target(&self) -> Option<(u32, usize)> {
+         let at = self.hover?;
+-        let win = self
+-            .windows
+-            .iter()
+-            .rev()
+-            .filter(|w| w.visible)
+-            .find(|w| w.close_cell.is_some_and(|c| c.contains(at)) || w.last_content.contains(at))?;
++        let win = self.windows.iter().rev().filter(|w| w.visible).find(|w| {
++            w.close_cell.is_some_and(|c| c.contains(at)) || w.last_content.contains(at)
++        })?;
+         if win.close_cell.is_some_and(|c| c.contains(at)) {
+             return Some((win.id, 0));
+         }
+         let rel = usize::from(at.y - win.last_content.y);
+         let layout = win.layout();
+-        let row = if rel < layout.reserved_top { rel } else { rel + win.scroll_offset } + 1;
++        let row = if rel < layout.reserved_top {
++            rel
++        } else {
++            rel + win.scroll_offset
++        } + 1;
+         let col = usize::from(at.x - win.last_content.x);
+         (win.config.clickable.contains(&row) && on_text(win, row, col)).then_some((win.id, row))
+     }
+@@ -985,10 +991,7 @@
+                 );
+             }
+         }
+-        other => frame.render_widget(
+-            SlicedImage::new(other, SignedPosition::from((0, 0))),
+-            at,
+-        ),
++        other => frame.render_widget(SlicedImage::new(other, SignedPosition::from((0, 0))), at),
+     }
+ }
+ 
+@@ -1206,14 +1209,52 @@
+         !text.is_empty() && (text == "✕" || buttons.iter().any(|b| b == text))
+     }
+ 
++    /// Buttons one blank apart are one button: "Tab" and "next" in two
++    /// colours light up and answer together. Each span's button is the
++    /// index of the first span of its group.
++    fn groups(line: &Line<'_>, buttons: &[String]) -> Vec<Option<usize>> {
++        let mut out = Vec::with_capacity(line.spans.len());
++        let mut last: Option<usize> = None;
++        let mut gap = 0;
++        for (i, span) in line.spans.iter().enumerate() {
++            if Self::is_button(&span.content, buttons) {
++                let lead = span.content.len() - span.content.trim_start().len();
++                let group = last.filter(|_| gap + lead <= 1).unwrap_or(i);
++                out.push(Some(group));
++                last = Some(group);
++                gap = span.content.len() - span.content.trim_end().len();
++            } else {
++                out.push(None);
++                if span.content.trim().is_empty() {
++                    gap += span.content.chars().count();
++                } else {
++                    last = None;
++                }
++            }
++        }
++        out
++    }
++
+     fn of(line: &Line<'_>, buttons: &[String]) -> Self {
+         let mut cells = Vec::new();
++        let groups = Self::groups(line, buttons);
+         for (i, span) in line.spans.iter().enumerate() {
+-            let button = Self::is_button(&span.content, buttons).then_some(i);
+-            for ch in span.content.chars() {
++            let button = groups[i];
++            // a blank inside a button is part of it, one around it is not
++            let lead = span
++                .content
++                .chars()
++                .take_while(|c| c.is_whitespace())
++                .count();
++            let end = span.content.trim_end().chars().count();
++            for (n, ch) in span.content.chars().enumerate() {
+                 let blank = ch.is_whitespace();
+-                for _ in 0..unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0).max(1) {
+-                    cells.push((blank, if blank { None } else { button }));
++                let inside = n >= lead && n < end;
++                for _ in 0..unicode_width::UnicodeWidthChar::width(ch)
++                    .unwrap_or(0)
++                    .max(1)
++                {
++                    cells.push((blank, if inside { button } else { None }));
+                 }
+             }
+         }
+@@ -1349,6 +1390,34 @@
+     use tokio::sync::mpsc::UnboundedSender;
+     use tokio::sync::mpsc::unbounded_channel;
+ 
++    /// nominal: "Tab" and "next" one blank apart are one button, "Esc back"
++    /// three blanks further another
++    #[test]
++    fn buttons_one_blank_apart_are_one() {
++        let line = Line::from(vec![
++            Span::raw("  "),
++            Span::raw("‹ Main chat"),
++            Span::raw("   name"),
++            Span::raw("Tab"),
++            Span::raw(" next   "),
++            Span::raw("Esc"),
++            Span::raw(" back"),
++        ]);
++        let buttons: Vec<String> = ["‹ Main chat", "Tab", "next", "Esc", "back"]
++            .map(String::from)
++            .into();
++        assert_eq!(
++            Reach::groups(&line, &buttons),
++            [None, Some(1), None, Some(3), Some(3), Some(5), Some(5)]
++        );
++        let reach = Reach::of(&line, &buttons);
++        assert_eq!(reach.text_end, 2, "nothing but buttons answers");
++        assert_eq!(reach.button_at(2), Some(1));
++        assert_eq!(reach.button_at(24), Some(3), "the n of next");
++        assert_eq!(reach.button_at(3), Some(1), "the blank after ‹");
++        assert_eq!(reach.button_at(23), None, "the blank between Tab and next");
++    }
++
+     const EXPECT_OPEN: &str = "expected manager to have open windows";
+     const EXPECT_CLOSED: &str = "expected manager to have no open windows";
+     const EXPECT_CURSOR: &str = "unexpected cursor position";

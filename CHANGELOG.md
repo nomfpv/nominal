@@ -3,6 +3,15 @@
 ## Unreleased
 
 - The /btw window has a ✕ in its corner
+- In the view of a worker, "‹ Main chat", "Tab next" and "Esc back" on top can be clicked and light up under the mouse, and
+  a red "interrupt" stops it. A second click on the worker keeps it open
+- The board of workers marks the one that is shown with a filled circle, as the right side does, and each one that works
+  has a ✕ that stops it. A command in the background has the circle too, filled while the live panel shows it
+- The ✕ of a command in the background stops it again, one of /bg as well as one of Claude's, and the live panel has
+  "kill" for them too
+- The logos of the model makers show in Konsole too, not only in Windows Terminal
+- A Gemini worker no longer gives up when it needs a yes nobody can give, such as for reading .git; in plan mode it still
+  changes nothing
 
 ## 2.4.2
 

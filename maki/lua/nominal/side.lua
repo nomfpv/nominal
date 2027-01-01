@@ -233,9 +233,10 @@ local function calm(c, now)
     for i = from, #list do
       local w = list[i]
       local state, time = workers.STATES[w.state], workers.time(w, now)
-      local mark = w.id == open and "●" or state[3] == "spin" and "○" or state[3]
+      local seen = workers.in_sight(owner, w, open)
+      local mark = seen and "●" or state[3] == "spin" and "○" or state[3]
       local name = util.short(w.name, room - 7 - #time)
-      add({ mark .. "  ", { fg = w.id == open and C.bright or state[2] } }, workers.icon(w), { name, { fg = w.id == open and C.bright or w.ended and C.dim or C.text, bold = w.id == open } },
+      add({ mark .. "  ", { fg = seen and C.bright or state[2] } }, workers.icon(w), { name, { fg = w.id == open and C.bright or w.ended and C.dim or C.text, bold = w.id == open } },
         { (" "):rep(math.max(room - 6 - maki.ui.display_width(name) - #time, 1)) .. time, { fg = w.ended and C.faint or C.teal } })
       clicks[#lines] = function(col)
         if col >= 6 and col <= 9 then -- "│  ✓  ◆  "

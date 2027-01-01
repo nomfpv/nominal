@@ -1,6 +1,7 @@
 -- A worker in the main window: a click on it (in the board above the input, on the right side or in the chat), or Enter in the
 -- overview. Its work looks like the chat does: the task, what it says, its steps, and its report. The input stays where it is.
--- Esc or a click on "Main chat" goes back, Tab goes on to the next worker. A subagent of maki itself has a chat of its own,
+-- Esc or a click on "Main chat" or "Esc back" goes back, Tab or a click on "Tab next" goes on to the next worker, a click on
+-- "interrupt" stops it. A subagent of maki itself has a chat of its own,
 -- so that one is opened.
 local util = require("nominal.util")
 local motion = require("nominal.motion")
@@ -51,7 +52,14 @@ local function wrap(text, width)
   return out
 end
 
--- Its name, how it does and what it needs, always on top
+-- What may be stopped from here: a worker of nominal or a task of maki. One of Claude's stops with its answer
+local function stoppable(w)
+  return not w.ended and (w.source == "agent" or w.source == "task")
+end
+-- The words of the top line a click answers to; maki lights them up under the mouse
+local BUTTONS = { "‹ Main chat", "interrupt", "Tab", "next", "Esc", "back" }
+
+-- Its name, how it does and what it needs, always on top. Also returns where its buttons are: name -> { from, to } in columns
 local function head(w, cols, now)
   local left, right = margins(cols)
   local state = workers.STATES[w.state]
@@ -64,6 +72,10 @@ local function head(w, cols, now)
   end
   local ends = cols > 84 and { { "Tab", "keybind_key" }, { " next   ", "dim" }, { "Esc", "keybind_key" }, { " back", "dim" } }
     or { { "Esc", "keybind_key" }, { " back", "dim" } }
+  if stoppable(w) then
+    table.insert(ends, 1, { "interrupt", { fg = C.red, bold = true } })
+    table.insert(ends, 2, { "   " })
+  end
   local used = left + right + 14
   for _, e in ipairs(ends) do
     used += #e[1]
@@ -79,7 +91,18 @@ local function head(w, cols, now)
     { (" "):rep(math.max(cols - used - maki.ui.display_width(more), 1)) },
   }
   table.move(ends, 1, #ends, #line + 1, line)
-  return { line, { { (" "):rep(left) .. ("─"):rep(cols - left - right), { fg = C.line } } } }
+  local at, x = {}, 0
+  for _, span in ipairs(line) do
+    local width, word = maki.ui.display_width(span[1]), util.trim(span[1])
+    local name = word == "‹ Main chat" and "main" or word == "interrupt" and "interrupt" or (word == "Tab" or word == "next") and "tab"
+      or (word == "Esc" or word == "back") and "back"
+    if name then
+      local from = x + 1 + (#span[1] - #span[1]:gsub("^%s+", ""))
+      at[name] = { math.min((at[name] or {})[1] or from, from), x + width }
+    end
+    x += width
+  end
+  return { line, { { (" "):rep(left) .. ("─"):rep(cols - left - right), { fg = C.line } } } }, at
 end
 
 local reports = {} -- the last report as lines, drawn once
@@ -211,7 +234,7 @@ function M.open(session, id)
     return not ok and maki.ui.flash(tostring(why))
   elseif here and here.session == session then
     if here.id == id then
-      return M.back() -- a second click closes it
+      return -- it is open already
     end
     here.id, here.top, here.follow = id, 0, true
     here.wake()
@@ -222,11 +245,11 @@ function M.open(session, id)
   local wide, high = place(session)
   local win = maki.ui.open_win(buf, {
     border = "none", focus = false, row = 0, col = 0, width = wide, height = high, zindex = 5, session = session,
-    keys = { "<Esc>", "<Tab>", "<S-Tab>", "<PageUp>", "<PageDown>" },
+    keys = { "<Esc>", "<Tab>", "<S-Tab>", "<PageUp>", "<PageDown>" }, buttons = BUTTONS,
   })
   local h = { session = session, id = id, win = win, top = 0, follow = true, long = {} }
   here = h
-  local total, page = 0, 10
+  local total, page, clickable = 0, 10, nil
   local function draw()
     local worker = find(session, h.id)
     if not worker then
@@ -239,7 +262,9 @@ function M.open(session, id)
       win:set_config({ width = wide, height = high })
     end
     worker.long = h.long[worker.id]
-    local lines, all = head(worker, wide, now), body(worker, wide, now)
+    local lines, at = head(worker, wide, now)
+    local all = body(worker, wide, now)
+    h.at = at
     page = math.max(high - 3, 1)
     total = math.max(#all - (high - 2), 0)
     h.top = h.follow and (worker.ended and 0 or total) or math.clamp(h.top, 0, total)
@@ -249,9 +274,30 @@ function M.open(session, id)
       lines[#lines + 1] = ""
     end
     buf:set_lines(lines)
+    local rows = h.more and h.more > 2 and h.more <= high and { 1, h.more } or { 1 }
+    local key = table.concat(rows, ",")
+    if key ~= clickable then
+      clickable = key
+      win:set_config({ clickable = rows })
+    end
     return worker
   end
   h.wake = draw
+  local function next_one(step)
+    local list = workers.recent(workers.list(session), motion.clock(), h.id)
+    local i = 1
+    for n, other in ipairs(list) do
+      i = other.id == h.id and n or i
+    end
+    for n = 1, #list do -- those with a chat of their own are not drawn here
+      local other = list[(i - 1 + step * n) % #list + 1]
+      if other.source ~= "task" then
+        h.id, h.top, h.follow = other.id, 0, true
+        break
+      end
+    end
+    require("nominal.stage").wake()
+  end
   local function scroll(n)
     h.top, h.follow = math.clamp(h.top + n, 0, total), false
     local worker = find(session, h.id)
@@ -276,27 +322,26 @@ function M.open(session, id)
       elseif ev and ev.type == "scroll" then
         scroll(-ev.delta)
       elseif ev and ev.type == "click" then
-        if ev.row == 1 and ev.col < 18 then
+        local on = function(name)
+          local r = h.at and h.at[name]
+          return ev.row == 1 and r and ev.col >= r[1] and ev.col <= r[2]
+        end
+        if on("main") or on("back") then
           return
+        elseif on("tab") then
+          next_one(1)
+        elseif on("interrupt") then
+          local _, why = workers.stop(session, worker)
+          if why then
+            maki.ui.flash(tostring(why))
+          end
         elseif h.more and ev.row == h.more then
           h.long[h.id] = true
         end
       elseif ev and ev.key == "<Esc>" then
         return
       elseif ev and (ev.key == "<Tab>" or ev.key == "<S-Tab>") then
-        local list = workers.recent(workers.list(session), motion.clock(), h.id)
-        local i = 1
-        for n, other in ipairs(list) do
-          i = other.id == h.id and n or i
-        end
-        for n = 1, #list do -- those with a chat of their own are not drawn here
-          local other = list[(i - 1 + (ev.key == "<Tab>" and n or -n)) % #list + 1]
-          if other.source ~= "task" then
-            h.id, h.top, h.follow = other.id, 0, true
-            break
-          end
-        end
-        require("nominal.stage").wake()
+        next_one(ev.key == "<Tab>" and 1 or -1)
       elseif ev and ev.key then
         scroll(ev.key == "<PageUp>" and -page or page)
       end

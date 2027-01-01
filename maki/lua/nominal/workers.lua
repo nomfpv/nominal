@@ -26,6 +26,17 @@ M.STATES = {
   stopped = { "stopped", C.dim, "■", light = "rest" },
 }
 local SPIN = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+-- What may be stopped by a click: a worker of nominal or a task of maki. One of Claude's stops with its answer
+function M.stoppable(w)
+  return not w.ended and (w.source == "agent" or w.source == "task")
+end
+-- Whether it is on the screen: a worker open in the main window, a command with its output in the live panel
+function M.in_sight(session, w, open)
+  if w.who == "command" then
+    return require("nominal.live").showing(session, w.id)
+  end
+  return w.id == open
+end
 function M.mark(w, now)
   local mark = M.STATES[w.state][3]
   return mark ~= "spin" and mark or shader.on() and SPIN[math.floor(now / 90) % #SPIN + 1] or "▸"
@@ -283,6 +294,8 @@ end
 function M.stop(session, w)
   if w.ended then
     return nil, "It has already ended"
+  elseif w.who == "command" then -- as kill in the live panel: the model hears that the user stopped it
+    return require("nominal.live").stop(session, w.id)
   elseif w.source == "agent" then
     return maki.fs.write(maki.fs.joinpath(M.DIR, w.id .. ".stop"), "")
   elseif w.source == "task" then
@@ -440,9 +453,12 @@ end
 -- One worker in one line of that many cells
 local BLANK = "\u{2800}" -- empty, but no whitespace
 
-function M.row(w, width, now, row)
+function M.row(w, width, now, row, seen)
   local state = M.STATES[w.state]
-  local out = { { " " }, { M.mark(w, now) .. " ", { fg = state[2], bold = true } } }
+  width -= 3 -- room for its ✕
+  -- As on the right side: filled when it is shown, a ring while it works, else how it ended
+  local mark = seen and "●" or state[3] == "spin" and "○" or state[3]
+  local out = { { " " }, { mark .. " ", { fg = seen and C.bright or state[2], bold = true } } }
   local name = math.clamp(width // 5, 12, 26)
   out[#out + 1] = M.icon(w)
   -- Filled up with a blank that is no space: under the mouse the row lights up to its end as with a long name, not only
@@ -472,6 +488,7 @@ function M.row(w, width, now, row)
     or { M.fit(M.says(w), room), { fg = w.state == "failed" and C.red or w.ended and C.dim or C.text } }
   out[#out + 1] = { " " .. facts, "dim" }
   out[#out + 1] = { time, { fg = w.state == "running" and C.text or state[2] } }
+  out[#out + 1] = M.stoppable(w) and { "  ✕", "tool_error" } or { "   " }
   return out
 end
 
@@ -506,7 +523,7 @@ end
 -- The board: how far all of them are, then each one. rows: how many lines it may have.
 -- {left}: where it begins, like the chat. {open}: the one that is in the main window. Also returns who is on which line: a
 -- function of the column, that also tells whether its icon is there.
-function M.board(list, width, now, rows, left, open)
+function M.board(list, width, now, rows, left, open, session)
   local at = {}
   local pad = { (" "):rep(math.max((left or 0) - 1, 0)) }
   width -= #pad[1] + (left and left > 0 and left or 0)
@@ -541,14 +558,18 @@ function M.board(list, width, now, rows, left, open)
   rows -= 1
   if #list <= rows then
     for i, w in ipairs(list) do
-      local line = M.row(w, width, now, i)
-      if w.id == open then
-        line[1] = { "▸", { fg = C.accent, bold = true } }
-      end
+      local line = M.row(w, width, now, i, M.in_sight(session, w, open))
       table.insert(line, 1, pad)
       out[#out + 1] = line
+      local cells = 0
+      for _, span in ipairs(line) do
+        cells += maki.ui.display_width(span[1])
+      end
       at[#out] = function(col)
-        return w.id, M.on_icon(col - #pad[1])
+        if M.stoppable(w) and col >= cells - 1 then
+          return w.id, "stop"
+        end
+        return w.id, M.on_icon(col - #pad[1]) and "icon" or nil
       end
     end
     return out, at
@@ -573,7 +594,7 @@ function M.board(list, width, now, rows, left, open)
     at[#out + 1] = function(col)
       local x = math.clamp((col - 1 - #pad[1]) // cells, 0, columns - 1)
       local w = x * lines + y <= shown and order[x * lines + y]
-      return w and w.id, M.on_icon(col - #pad[1] - x * cells)
+      return w and w.id, M.on_icon(col - #pad[1] - x * cells) and "icon" or nil
     end
     for x = 0, columns - 1 do
       local w = order[x * lines + y]

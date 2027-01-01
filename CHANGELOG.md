@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 2.4.3
 
 - The /btw window has a ✕ in its corner
 - In the view of a worker, "‹ Main chat", "Tab next" and "Esc back" on top can be clicked and light up under the mouse, and

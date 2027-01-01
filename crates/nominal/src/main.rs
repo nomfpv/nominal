@@ -95,6 +95,7 @@ fn meant(typed: &str) -> Option<&'static str> {
 }
 
 fn main() -> ExitCode {
+    quiet_on_closed_pipe();
     let mut args: Vec<OsString> = std::env::args_os().collect();
     let name = sys::stem(&args.remove(0));
     // nominal-fast, nominal-usage, ... are the same program under another name
@@ -108,6 +109,19 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// `nominal agent list | head`: once head has read enough, printing fails. Rust panics then, and with panic = "abort" the
+/// desktop reports a crash. It ends quietly instead, as other programs do
+fn quiet_on_closed_pipe() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let text = info.payload().downcast_ref::<String>().map(String::as_str).or_else(|| info.payload().downcast_ref::<&str>().copied());
+        if text.is_some_and(|t| t.starts_with("failed printing to std") && t.contains("Broken pipe")) {
+            std::process::exit(141); // as the shell reports one ended by SIGPIPE
+        }
+        before(info);
+    }));
 }
 
 fn run(mut args: Vec<OsString>) -> Result<u8> {

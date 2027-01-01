@@ -17,6 +17,8 @@
 - A Gemini worker no longer gives up when it needs a yes nobody can give, such as for reading .git; in plan mode it still
   changes nothing
 - A package of the same version built again sets nominal up anew at its first start, so its plugins are the new ones
+- The board and the strip stay while an agent without --agent works; its file made them vanish until the answer ended
+- `nominal agent list | head` and the like end quietly, no longer with a crash report from the desktop
 
 ## 2.4.2
 

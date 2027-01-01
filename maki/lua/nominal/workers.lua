@@ -60,6 +60,7 @@ end
 local WHO = { claude = "Claude", gemini = "Gemini" }
 -- Who works: the model by its name, or whose agent it is
 local function who(agent, model)
+  agent = type(agent) == "string" and agent or nil -- what the file doesn't know is JSON null, and that is no nil
   if type(model) == "string" and model ~= "" then
     return info.name(model), shader.family((agent == "gemini" and "gemini " or agent == "claude" and "claude " or "") .. model)
   end

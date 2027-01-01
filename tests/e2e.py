@@ -2911,6 +2911,20 @@ def logos_after_setup(check):
 
 
 @test
+def closed_pipe(check):
+    """`nominal agent models | head -1`: once nobody reads any more it ends quietly, without a crash for the desktop to report"""
+    box = Box({})
+    try:
+        p = subprocess.Popen([nominal_path(), "agent", "models"], env=box.env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdout.close()
+        err = p.stderr.read().decode()
+        p.wait(timeout=20)
+        check(p.returncode in (0, 141) and "panicked" not in err, "it ends quietly", (p.returncode, err[-500:]))
+    finally:
+        box.remove()
+
+
+@test
 def ctrl_c(check):
     """Ctrl+C is what people press to copy: with patches/maki-ctrl-c.patch it stops nothing"""
     if b"Selected text is copied already" not in Path(maki_path()).read_bytes():
@@ -2976,6 +2990,40 @@ def claude_background(check):
         stopped = box.bin / "stopped.jsonl"
         check(m.wait(lambda: stopped.exists() and '"tb1"' in stopped.read_text(), 6), "kill asks Claude to stop it", m.screen())
         check(m.wait(lambda: not re.search(r"In the background +long job", m.screen()), 6), "and it is gone", m.screen())
+    finally:
+        for maki in check.makis:
+            maki.term.kill()
+        box.remove()
+
+
+@test
+def shell_agent_on_board_at_once(check):
+    """An agent Claude starts in the shell is on the board at once, while Claude still works. One without --agent too, whose
+    file says "agent": null"""
+    box = Box()
+    box.program("claude", FAKE_CLI)
+    try:
+        m = check.maki(box=box, keys=(), launcher=True)
+        m.ready()
+        m.send("hello")
+        check(m.wait("Claude answers", 20), "a first answer", m.screen())
+        chat = next(p.name[6:-5] for p in (box.home / ".nominal" / "bridge").glob("spent-*.json"))
+        e = {**box.env(), "NOMINAL_CHAT": chat}
+        m.send("now slowly")
+        check(m.wait("part3", 15), "Claude works", m.screen())
+        # As one without --agent writes it: "agent" is null
+        agents = box.home / ".nominal" / "agents"
+        (agents / ("chat-" + chat)).mkdir(parents=True, exist_ok=True)
+        now = int(time.time() * 1000)
+        (agents / "na0c0bb.json").write_text(json.dumps({"id": "na0c0bb", "name": "Started outside", "agent": None, "model": None, "status": "running",
+                                                          "started": now, "seen": now, "task": "count", "tools": 0}))
+        (agents / ("chat-" + chat) / "na0c0bb").write_text("")
+        (agents / "na0c0cc.json").write_text(json.dumps({"id": "na0c0cc", "name": "Gemini outside", "agent": "gemini", "status": "running",
+                                                          "started": now, "seen": now, "task": "count", "tools": 0, "runs_on": {"model": "gemini-4-neon"}}))
+        (agents / ("chat-" + chat) / "na0c0cc").write_text("")
+        check(m.wait("Started outside", 8), "it is on the board while Claude works", m.screen())
+        check(m.wait("\u25c6  Gemini outside", 3), "one of Gemini with Google's sign", m.screen())
+        check(not [x for x in m.problems() if "attempt to index" in x], "without an error", "\n".join(m.problems())[:1500])
     finally:
         for maki in check.makis:
             maki.term.kill()

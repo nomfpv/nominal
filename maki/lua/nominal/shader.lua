@@ -69,7 +69,7 @@ local LIGHTS = {
   glm = { 52, 224, 178, 60, 160, 255, 132, 92, 255 },
 }
 function M.family(spec)
-  spec = (spec or ""):lower()
+  spec = type(spec) == "string" and spec:lower() or ""
   return spec:find("deepseek") and "deepseek"
     or spec:find("glm") and "glm"
     or spec:find("claude") and "claude"

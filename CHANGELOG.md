@@ -15,6 +15,20 @@
 - Paths in an answer open with a click while the model is still writing it, not only once it is done
 - /btw with Claude: a copy of the chat's session answers at once, also while Claude works, without tools; the chat
   itself doesn't get the question. It used to wait for the answer to end and then land in the chat's session
+- macOS keys that exist there: `Space` `b` scroll a page in the log, worker and diff views (a Mac has no `PgUp` `PgDn`), and the footers show them
+- `⌃J` is the newline in a question in every terminal; `Shift+Enter` only arrives with the kitty keyboard protocol
+- `⌃N` scrolls to the end of the chat on a Mac (`Ctrl+Alt+G` arrives as `Ctrl+G`, scroll to the start, there)
+- On a Mac: `≤` `≥` step the thinking effort, `Ctrl+↑` `Ctrl+↓` go to your message before/after, `Ctrl+X Ctrl+S` sends now (`⌥,`/`.`, `⌥↑` `⌥↓`, `⌥S` type characters)
+- Help, footers and docs show `fn F1`, `fn ↑` `fn ↓`, `fn ←` `fn →`, `fn ⌫` on a Mac instead of keys a Mac keyboard does not have
+- The Mistral Vibe weekly limit next to the monthly budget, and the week counts first: the bottom bar (a new
+  "Vibe week" item of `/bar`), `/usage`, the side and the start screen show both, and `/handoff` warns at 90% and
+  offers on the week like on the others
+- `/model` says for every model what it can do: `tools, images` or `no tools, no images` between tier and price
+- A command of Claude's in the background is known by its command again, and a click on it shows its output live: Claude
+  Code lists it before it says which call started it. Its own agents are only on the board then too
+- Workers no longer break on a model that doesn't take the thinking level they were started with: `reasoning_effort "none"`
+  (from `--fast` or `/effort off`) is dropped for models that only take `low`/`high`/`max`, like `mistral-5-flash`, and
+  `--effort` is checked where it comes in instead of going to the model unchecked
 
 ## 2.4.1
 

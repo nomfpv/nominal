@@ -105,6 +105,22 @@ def other_providers(check):
 
 
 @test
+def effort_per_model(check):
+    a = Agent(one_call())
+    code, out = a.run("run", "--fast", "--model", "mistral-5-flash", "hi")
+    body = a.mock.chats()[-1]["body"]
+    check(code == 0 and body["model"] == "mistral-5-flash" and "reasoning_effort" not in body,
+          "fast drops off for a model that refuses it", (code, out, body.get("reasoning_effort")))
+    code, out = a.run("run", "--fast", "--model", "deepseek-v4-1-flash-1017", "hi")
+    body = a.mock.chats()[-1]["body"]
+    check(code == 0 and body.get("reasoning_effort") == "none", "fast keeps off for DeepSeek", (code, out, body))
+    code, out = a.run("run", "--model", "mistral-large-4", "--effort", "max", "hi")
+    body = a.mock.chats()[-1]["body"]
+    check(code == 0 and "reasoning_effort" not in body, "drops an effort the model doesn't support", (code, out, body))
+    a.close()
+
+
+@test
 def stop_and_kill(check):
     slow = lambda *_: reply(chunks=["word "] * 400, chunk_delay=0.1)
     a = Agent(slow)

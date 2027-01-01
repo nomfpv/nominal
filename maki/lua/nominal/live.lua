@@ -277,9 +277,9 @@ local function read(session, log)
     height = "90%",
     closable = true,
     footer = {
-      { "↑↓ PgUp PgDn", "scroll" },
-      { "End", "newest" },
-      several and { "Tab", "next log" } or { "Home", "start" },
+      { "↑↓ Space b", "scroll" },
+      { "G", "newest" },
+      several and { "Tab", "next log" } or { "g", "start" },
       { "f", log.folded and "unfold in the panel" or "fold in the panel" },
       { "x", "take out" },
       { "o", "open on desktop" },
@@ -326,7 +326,7 @@ local function read(session, log)
       break
     end
     local key = ev.key
-    local step = key and ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page })[key]
+    local step = key and ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page, b = -page })[key]
     if key == "<Esc>" or key == "q" or key == "<CR>" then
       break
     elseif key == "<Tab>" and several then

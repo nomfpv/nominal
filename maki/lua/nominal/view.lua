@@ -31,7 +31,7 @@ local function window(path, note, fill, picture)
     height = "90%",
     closable = true,
     image = picture and path or nil, -- maki draws it as sharp as the terminal can
-    footer = { { "↑↓", "scroll" }, { "o", "open in its app" }, { "Backspace", "folder" }, { "Esc", "close" } },
+    footer = { { "↑↓ Space b", "scroll" }, { "o", "open in its app" }, { "Backspace", "folder" }, { "Esc", "close" } },
   })
   local total = fill(buf, win) or buf:len()
   local top, page = 1, math.max(win.height - 2, 1)
@@ -52,7 +52,7 @@ local function window(path, note, fill, picture)
     elseif ev.type == "resize" then
       total = fill(buf, win) or buf:len()
     elseif key then
-      local step = ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page })[key]
+      local step = ({ ["<Down>"] = 1, j = 1, ["<Up>"] = -1, k = -1, ["<PageDown>"] = page, ["<Space>"] = page, ["<PageUp>"] = -page, b = -page })[key]
       if key == "<Home>" or key == "g" then
         top = 1
       elseif key == "<End>" or key == "G" then

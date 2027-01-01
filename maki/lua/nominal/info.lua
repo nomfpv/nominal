@@ -116,7 +116,22 @@ function M.limits(model)
   elseif model:find("^mistral%-") then
     local b = require("nominal.budget").of(model:match("^([^/]+)/") or "")
     if b then
-      out[1] = { "Budget", math.clamp(b.percent / 100, 0, 1), note = ("%.2f of %.0f %s"):format(b.used, b.total, b.currency) }
+      -- The windows inside the month first, the Vibe week among them: it runs out before the budget does
+      for _, w in ipairs(b.windows or {}) do
+        local label = w.name == "week" and "Week" or w.name:gsub("^%l", string.upper)
+        local at = util.utc_time(w.reset)
+        local left = at and at - os.time() or nil
+        local over = left and left <= 0
+        out[#out + 1] = {
+          label,
+          over and 0 or math.clamp(w.percent / 100, 0, 1),
+          left = not over and left or nil,
+          short = w.name,
+          at = at,
+          note = w.used and w.amount and ("%.2f of %.0f %s"):format(w.used, w.amount, b.currency) or nil,
+        }
+      end
+      out[#out + 1] = { "Budget", math.clamp(b.percent / 100, 0, 1), note = ("%.2f of %.0f %s"):format(b.used, b.total, b.currency) }
     end
   end
   return out

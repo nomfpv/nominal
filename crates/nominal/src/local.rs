@@ -194,6 +194,10 @@ fn models(path: &str, body: &Value) -> Option<Vec<Value>> {
         let can = &m["capabilities"];
         let tools = can["trained_for_tool_use"] == true || can.as_array().is_some_and(|c| c.iter().any(|x| x == "tool_use"));
         let mut model = json!({"id": id});
+        // a server that says nothing about tools is not one without them
+        if !can.is_null() {
+            model["tools"] = tools.into();
+        }
         if let Some(n) = context {
             model["context"] = n.into();
         }
@@ -375,8 +379,8 @@ mod tests {
         assert_eq!(
             m,
             [
-                json!({"id": "openai/gpt-oss", "context": 4096, "loaded": true, "vision": false, "thinks": true, "efforts": ["low", "medium", "high"]}),
-                json!({"id": "google/gemma", "context": 32768, "loaded": false, "vision": true, "thinks": true, "efforts": []}),
+                json!({"id": "openai/gpt-oss", "context": 4096, "loaded": true, "vision": false, "tools": true, "thinks": true, "efforts": ["low", "medium", "high"]}),
+                json!({"id": "google/gemma", "context": 32768, "loaded": false, "vision": true, "tools": true, "thinks": true, "efforts": []}),
                 json!({"id": "plain", "loaded": false}),
             ]
         );
@@ -392,6 +396,8 @@ mod tests {
         let m = models(V0, &body).unwrap();
         assert_eq!(ids(&m), ["sees", "tools", "small"]);
         assert_eq!(m[0], json!({"id": "sees", "context": 16000, "loaded": true, "vision": true}));
+        assert_eq!(m[1]["tools"], json!(true), "the one that says tool_use");
+        assert!(m[2]["tools"].is_null(), "and none where the server says nothing");
         assert_eq!((&m[1]["context"], &m[2]["context"]), (&json!(32768), &json!(8192)));
     }
 

@@ -249,7 +249,11 @@ pub fn run(args: &[String]) -> Result<u8> {
     }
     // The phone app's service, for those who have it on, goes on with the new version
     remote(&exe("nominal-remote"), "restart");
-    println!("\nDone. Open a new terminal and type: nominal\nInside, press F1 for the menu. All commands: nominal help");
+    if cfg!(target_os = "macos") {
+        println!("\nDone. Open a new terminal and type: nominal\nInside, press fn F1 for the menu (or type /menu). All commands: nominal help");
+    } else {
+        println!("\nDone. Open a new terminal and type: nominal\nInside, press F1 for the menu. All commands: nominal help");
+    }
     Ok(0)
 }
 

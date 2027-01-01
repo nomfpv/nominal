@@ -85,7 +85,7 @@ local function doing(session, turn, now)
     local shell = meter.SHELLS[r.name]
     local text = shell and (r.what or "") or util.trim(r.name .. " " .. (r.what or ""))
     return "running", text .. (#running > 1 and ("  and %d more"):format(#running - 1) or ""),
-      shell and turn.subscription ~= "antigravity" and { "Ctrl+B", "background" } or nil
+      shell and turn.subscription ~= "antigravity" and { util.keys("Ctrl+B"), "background" } or nil
   end
   local phase = meter.phase(session)
   if not PHASES[phase] then
@@ -148,7 +148,7 @@ local function collect(session, s, now)
       state = "queued",
       text = "❯ " .. mine[i],
       info = "goes along with the next step",
-      hint = turn and next(turn.running) and { "Alt+S", "now" } or nil,
+      hint = turn and next(turn.running) and { util.keys("Alt+S"), "now" } or nil,
     })
   end
   -- Messages in maki's queue stand right above the input, with their text ("Queued › ...")

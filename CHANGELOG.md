@@ -1,5 +1,13 @@
 # What's new
 
+## 2.4.5
+
+- A pasted picture stands in the input as `[Image 1]`, right where the cursor is, no longer as "1 image" below the text. A
+  click on it shows the picture before it is sent, Ctrl+click opens it on the desktop. `Backspace` takes the name whole, and
+  the picture with it; undo brings both back. A message taken back from the queue, with Esc Esc or with `Up` has its pictures again
+- The chat no longer draws the pictures you sent: the `[Image 1]` in your message opens them with a click. A photo from the phone
+  gets such a name too
+
 ## 2.4.4
 
 - While Claude reads what its workers found, the strip says "Reading", no longer "In the background" as if it were a command

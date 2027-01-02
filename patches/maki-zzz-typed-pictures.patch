@@ -1,0 +1,1397 @@
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-storage/src/input_history.rs maki/maki-storage/src/input_history.rs
+--- maki-src/maki-storage/src/input_history.rs	2026-12-27 13:49:02.000783315 +0100
++++ maki/maki-storage/src/input_history.rs	2027-01-02 00:43:22.179342278 +0100
+@@ -74,12 +74,25 @@
+         if self.entries.back().is_some_and(|last| *last == entry) {
+             return;
+         }
++        self.push_anyway(entry);
++    }
++
++    /// nominal: also right after the same text, for one with other pictures.
++    pub fn push_anyway(&mut self, entry: String) {
+         if self.entries.len() == self.max_entries {
+             self.entries.pop_front();
+         }
+         self.entries.push_back(entry);
+     }
+ 
++    /// nominal: puts every entry through {change}, and drops the ones it
++    /// leaves empty.
++    pub fn rewrite(&mut self, change: impl Fn(&str) -> String) {
++        for entry in std::mem::take(&mut self.entries) {
++            self.push(change(&entry));
++        }
++    }
++
+     pub fn len(&self) -> usize {
+         self.entries.len()
+     }
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/image_paste.rs maki/maki-ui/src/app/image_paste.rs
+--- maki-src/maki-ui/src/app/image_paste.rs	2027-01-02 00:46:34.526945573 +0100
++++ maki/maki-ui/src/app/image_paste.rs	2027-01-02 00:20:20.228301921 +0100
+@@ -9,7 +9,7 @@
+ 
+ use crate::repaint::Dirty;
+ 
+-use super::{App, Msg};
++use super::{App, InputWriter, Msg};
+ 
+ const IMAGE_NOT_SUPPORTED_MSG: &str = "Model does not support image input";
+ pub(super) const READING_CLIPBOARD_MSG: &str = "Reading clipboard...";
+@@ -110,7 +110,8 @@
+                         self.status_bar.flash(IMAGE_NOT_SUPPORTED_MSG.into());
+                     } else {
+                         self.input_box.attach_image(source);
+-                        self.status_bar.flash("Image attached".into());
++                        self.status_bar.clear_flash();
++                        self.input_changed(InputWriter::Anyone);
+                     }
+                 }
+                 Err(e) => self.status_bar.flash(format!("Paste failed: {e}")),
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mod.rs maki/maki-ui/src/app/mod.rs
+--- maki-src/maki-ui/src/app/mod.rs	2027-01-02 00:46:34.526918293 +0100
++++ maki/maki-ui/src/app/mod.rs	2027-01-02 00:43:22.235386081 +0100
+@@ -609,6 +609,8 @@
+     pub(super) bar_row: Option<u16>,
+     /// nominal: Ctrl was held on the last click.
+     pub(super) click_ctrl: bool,
++    /// nominal: the picture of the chat opened last, which keeps its file.
++    pub(super) shown_image: Option<crate::components::input::images::Attached>,
+     /// nominal: the pointer is a hand, over what a click does something with.
+     pub(super) pointer: bool,
+     pub(super) clipboard: ClipboardState,
+@@ -775,6 +777,7 @@
+             mouse_at: None,
+             bar_row: None,
+             click_ctrl: false,
++            shown_image: None,
+             pointer: false,
+             clipboard: ClipboardState::new(),
+             last_esc: None,
+@@ -963,7 +966,7 @@
+             (self.input_box.draft_text(), self.input_box.draft_writers())
+         } else {
+             let draft = &self.chats[MAIN_CHAT].draft;
+-            (draft.text.clone(), draft.writers())
++            (draft.text_alone(), draft.writers())
+         }
+     }
+ 
+@@ -2090,7 +2093,10 @@
+     /// above, so the popup takes the first `Esc` and the next one, with the
+     /// popup gone, arms the cancel.
+     fn reserved_by_host(&self, key: KeyEvent) -> bool {
+-        is_reserved(key) || (self.status == Status::Streaming && key.code == KeyCode::Esc && !maki_lua::voice_active())
++        is_reserved(key)
++            || (self.status == Status::Streaming
++                && key.code == KeyCode::Esc
++                && !maki_lua::voice_active())
+     }
+ 
+     /// Whether a plugin binding in {buffer}'s scope, or a global one when it is
+@@ -2330,6 +2336,7 @@
+             && self.input_box.is_at_first_line()
+             && let Some((text, images)) = self.queue.take_last_message()
+         {
++            let text = self.input_box.take_back_images(&text, images);
+             let typed = self.input_box.buffer.value().to_string();
+             let joined = if typed.trim().is_empty() {
+                 text
+@@ -2337,9 +2344,6 @@
+                 format!("{text}\n\n{typed}")
+             };
+             self.input_box.set_input(&joined);
+-            for image in images {
+-                self.input_box.attach_image(image);
+-            }
+             self.input_box.buffer.move_to_end();
+             self.input_changed(InputWriter::Anyone);
+             return vec![];
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/mouse.rs maki/maki-ui/src/app/mouse.rs
+--- maki-src/maki-ui/src/app/mouse.rs	2027-01-02 00:46:34.526901653 +0100
++++ maki/maki-ui/src/app/mouse.rs	2027-01-02 00:43:22.259192876 +0100
+@@ -1,3 +1,4 @@
++use std::path::PathBuf;
+ use std::time::{Duration, Instant};
+ 
+ use crate::clipboard::{self, CopyResult};
+@@ -13,6 +14,7 @@
+ use ratatui::layout::{Position, Rect};
+ 
+ use crate::components::input::InputAction;
++use crate::components::input::images::Attached;
+ use crate::image;
+ use crate::repaint::Dirty;
+ 
+@@ -92,7 +94,10 @@
+                 self.handle_drag(event.row, event.column);
+             }
+             MouseEventKind::Up(MouseButton::Left) => {
+-                if self.input_drag.take().is_some() {
++                if let Some((_, inner)) = self.input_drag.take() {
++                    if self.input_box.buffer.selection().is_none() {
++                        self.open_input_image(inner, event.row, event.column);
++                    }
+                     return;
+                 }
+                 if let Some(SelectionState::Dragging { sel, .. }) = self.selection_state {
+@@ -118,6 +123,28 @@
+         }
+     }
+ 
++    /// nominal: a click on `[Image 1]` in the input shows the picture, as one
++    /// on a picture in the chat does
++    fn open_input_image(&mut self, inner: Rect, row: u16, col: u16) {
++        let Some(number) = self.input_box.image_at(inner, row, col) else {
++            return;
++        };
++        if let Some(file) = self.input_box.image_file(number) {
++            self.open_image_file(file);
++        }
++    }
++
++    fn open_image_file(&mut self, file: Result<PathBuf, String>) {
++        match file {
++            Ok(path) => self.fire_session_event(HostEvent::PathClicked {
++                path: &path.to_string_lossy(),
++                line: 0,
++                ctrl: self.click_ctrl,
++            }),
++            Err(e) => self.flash(format!("Cannot show the picture: {e}")),
++        }
++    }
++
+     /// nominal: /bar, if the plugin has it
+     fn open_bar_picker(&mut self) {
+         if self.command_palette.find_lua_command("/bar").is_some() {
+@@ -164,6 +191,13 @@
+                     ctrl: self.click_ctrl,
+                 });
+             }
++            ClickOutcome::OpenImage(number, source) => {
++                let file = self
++                    .shown_image
++                    .insert(Attached::new(number, source))
++                    .file();
++                self.open_image_file(file);
++            }
+             ClickOutcome::Item(id) => {
+                 self.fire_session_event(HostEvent::ChatItemClicked { id: &id });
+             }
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/session.rs maki/maki-ui/src/app/session.rs
+--- maki-src/maki-ui/src/app/session.rs	2027-01-02 00:46:34.526881103 +0100
++++ maki/maki-ui/src/app/session.rs	2027-01-02 00:20:20.190799683 +0100
+@@ -5,8 +5,9 @@
+ use std::time::{Duration, Instant};
+ 
+ use crate::app::tasks::{BackgroundMoves, TaskClock, TaskOutcome, TaskParent, tab_ending};
+-use crate::chat::{Chat, DONE_TEXT, history_to_display};
++use crate::chat::{Chat, DONE_TEXT, history_to_display, user_images};
+ use crate::components::command::PROMPT_NEEDS;
++use crate::components::input::images::without_names;
+ use crate::components::input::{COMMAND_PREFIX, sent_text};
+ use crate::components::rewind_picker::{RewindEntry, drops_receipt};
+ use crate::components::{Action, BackgroundBadge, BackgroundOutcome};
+@@ -677,12 +678,18 @@
+             let mut pending = mem::take(&mut forked.meta.pending_background);
+             pending.retain(|id| !drops_receipt(forked.messages(), entry.turn_index, id));
+             forked.meta.pending_background = pending;
++            // nominal: a draft on disk holds no pictures, so it names none
++            let pictures = forked
++                .messages()
++                .get(entry.turn_index)
++                .is_some_and(|m| !user_images(m).is_empty());
++            let text = without_names(&entry.prompt_text, |_| pictures);
+             // The agent restores its gauge from this, and the full size on a
+             // short copy would auto compact it on its first prompt.
+             let context_size = forked.meta.context_size;
+             forked.meta.context_size = truncate_to_turn(forked, entry.turn_index, context_size);
+-            forked.meta.input_draft_writers = turn_writers(&entry.prompt_text);
+-            forked.meta.input_draft = Some(entry.prompt_text);
++            forked.meta.input_draft_writers = turn_writers(&text);
++            forked.meta.input_draft = Some(text);
+         })
+     }
+ 
+@@ -767,6 +774,12 @@
+         self.sync_subagents();
+         let measured = self.state.context_size;
+         let session = self.state.session_mut();
++        // nominal: the pictures of the message come back with its text
++        let images = session
++            .messages()
++            .get(entry.turn_index)
++            .map(user_images)
++            .unwrap_or_default();
+         let context_size = truncate_to_turn(session, entry.turn_index, measured);
+         session.update_title_if_default(None);
+         self.state.context_size = context_size;
+@@ -785,7 +798,8 @@
+             self.chats[MAIN_CHAT].set_tool_background(&id, badge);
+         }
+ 
+-        self.restore_input(&entry.prompt_text, turn_writers(&entry.prompt_text));
++        let text = self.input_box.take_back_images(&entry.prompt_text, images);
++        self.restore_input(&text, turn_writers(&text));
+ 
+         actions.push(Action::RestartAgent(self.install_local_history()));
+         actions
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/app/view.rs maki/maki-ui/src/app/view.rs
+--- maki-src/maki-ui/src/app/view.rs	2027-01-02 00:46:34.526794924 +0100
++++ maki/maki-ui/src/app/view.rs	2027-01-02 00:20:20.218568409 +0100
+@@ -301,11 +301,20 @@
+         if self.float_mgr.points_at_target() || self.btw_modal.close_hit(at) {
+             return true;
+         }
+-        let in_messages = self
+-            .zone_at(at.y, at.x)
+-            .is_some_and(|zone| zone.zone == SelectionZone::Messages)
+-            && !self.has_modal_overlay();
+-        if !in_messages || !self.chats[render_chat].has_link_at(at.y, at.x, self.msg_area()) {
++        let on_link = !self.has_modal_overlay()
++            && self
++                .zone_at(at.y, at.x)
++                .is_some_and(|zone| match zone.zone {
++                    SelectionZone::Messages => {
++                        self.chats[render_chat].has_link_at(at.y, at.x, self.msg_area())
++                    }
++                    SelectionZone::Input => self
++                        .input_box
++                        .image_at(crate::selection::inset_rows(zone.area), at.y, at.x)
++                        .is_some(),
++                    SelectionZone::Overlay => false,
++                });
++        if !on_link {
+             return false;
+         }
+         let buf = frame.buffer_mut();
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/chat.rs maki/maki-ui/src/chat.rs
+--- maki-src/maki-ui/src/chat.rs	2027-01-02 00:46:34.526794924 +0100
++++ maki/maki-ui/src/chat.rs	2027-01-02 00:43:22.187362618 +0100
+@@ -1044,7 +1044,7 @@
+ 
+ /// Images the user attached. A tool result also rides in a user message, and
+ /// its images already render under the tool itself, so those stay out.
+-fn user_images(msg: &Message) -> Vec<ImageSource> {
++pub(crate) fn user_images(msg: &Message) -> Vec<ImageSource> {
+     if msg
+         .content
+         .iter()
+@@ -1108,8 +1108,8 @@
+         ImageSource::new(ImageMediaType::Png, Arc::from(IMAGE_DATA))
+     }
+ 
+-    #[test_case(USER_TEXT, USER_TEXT ; "captioned")]
+-    #[test_case("", IMAGE_PLACEHOLDER ; "image_only")]
++    #[test_case(USER_TEXT, &format!("{USER_TEXT} [Image 1]") ; "captioned")]
++    #[test_case("", "[Image 1]" ; "image_only")]
+     fn history_delivers_images_without_synthetic_or_tool_attachments(text: &str, expected: &str) {
+         let mut hidden = Message::synthetic(USER_TEXT.into());
+         hidden.content.push(ContentBlock::Image { source: image() });
+@@ -1158,7 +1158,7 @@
+         chat.show_user_message(String::new(), vec![image()]);
+         let message = chat.message_at(0).unwrap();
+         assert_eq!(message.role, DisplayRole::User);
+-        assert_eq!(message.text, IMAGE_PLACEHOLDER);
++        assert_eq!(message.text, "[Image 1]");
+         assert_eq!(message.images.len(), 1);
+         assert_eq!(&*message.images[0].data, IMAGE_DATA);
+     }
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input/images.rs maki/maki-ui/src/components/input/images.rs
+--- maki-src/maki-ui/src/components/input/images.rs	1970-01-01 01:00:00.000000000 +0100
++++ maki/maki-ui/src/components/input/images.rs	2027-01-02 00:43:22.179613586 +0100
+@@ -0,0 +1,200 @@
++//! nominal: pictures in the input. A pasted one stands in the text as
++//! `[Image 1]`, where the cursor was. The text decides what is sent: a
++//! picture whose name was deleted stays behind, and an undo that brings the
++//! name back brings the picture back.
++
++use std::collections::BTreeSet;
++use std::fs;
++use std::ops::Range;
++use std::path::PathBuf;
++use std::sync::Arc;
++
++use base64::Engine;
++use base64::engine::general_purpose::STANDARD;
++use maki_agent::SpanStyle;
++use maki_agent::types::InlineStyle;
++use maki_lua::{Decoration, Mark};
++use maki_providers::{ImageMediaType, ImageSource};
++use tempfile::TempDir;
++
++const OPEN: &str = "[Image ";
++const CLOSE: char = ']';
++
++/// A picture of the prompt being written.
++pub struct Attached {
++    pub number: u32,
++    pub source: ImageSource,
++    /// The file the viewer shows, written at the first click. It goes with
++    /// the picture.
++    file: Option<(TempDir, PathBuf)>,
++}
++
++impl Attached {
++    pub fn new(number: u32, source: ImageSource) -> Self {
++        Self {
++            number,
++            source,
++            file: None,
++        }
++    }
++
++    pub fn file(&mut self) -> Result<PathBuf, String> {
++        if let Some((_, path)) = self.file.as_ref().filter(|(_, path)| path.exists()) {
++            return Ok(path.clone());
++        }
++        let bytes = STANDARD
++            .decode(self.source.data.as_bytes())
++            .map_err(|e| e.to_string())?;
++        let ext = match self.source.media_type {
++            ImageMediaType::Png => "png",
++            ImageMediaType::Jpeg => "jpg",
++            ImageMediaType::Gif => "gif",
++            ImageMediaType::Webp => "webp",
++        };
++        let dir = tempfile::Builder::new()
++            .prefix("nominal-")
++            .tempdir()
++            .map_err(|e| e.to_string())?;
++        let path = dir.path().join(format!("image-{}.{ext}", self.number));
++        fs::write(&path, bytes).map_err(|e| e.to_string())?;
++        self.file = Some((dir, path.clone()));
++        Ok(path)
++    }
++}
++
++pub fn name(number: u32) -> String {
++    format!("{OPEN}{number}{CLOSE}")
++}
++
++/// Every `[Image n]` in {text}, with its number.
++pub fn names(text: &str) -> impl Iterator<Item = (Range<usize>, u32)> + '_ {
++    text.match_indices(OPEN).filter_map(|(start, _)| {
++        let digits = start + OPEN.len();
++        let end = digits + text[digits..].find(CLOSE)?;
++        let number: u32 = text[digits..end].parse().ok()?;
++        (name(number).len() == end + 1 - start).then_some((start..end + 1, number))
++    })
++}
++
++pub fn numbers(text: &str) -> BTreeSet<u32> {
++    names(text).map(|(_, number)| number).collect()
++}
++
++/// {text} with a name for each of its {count} pictures: as it is when it names
++/// them, else with their names at its end.
++pub fn all_named(text: &str, count: usize) -> String {
++    let named = numbers(text);
++    let mut out = text.trim_end().to_owned();
++    if named.len() == count {
++        return text.to_owned();
++    }
++    let first = named.last().map_or(1, |last| last.saturating_add(1));
++    for number in (first..).take(count) {
++        if !out.is_empty() {
++            out.push(' ');
++        }
++        out.push_str(&name(number));
++    }
++    out
++}
++
++/// Which of the {count} pictures of a text from [`all_named`] has {number}.
++pub fn place(text: &str, count: usize, number: u32) -> Option<usize> {
++    let named = numbers(text);
++    let other = named.len().checked_sub(count)?;
++    named.into_iter().skip(other).position(|n| n == number)
++}
++
++/// {text} without the names {gone} picks, each with the space after it, for
++/// where only text is kept: a name there would stand for nothing.
++pub fn without_names(text: &str, gone: impl Fn(u32) -> bool) -> String {
++    let mut out = String::with_capacity(text.len());
++    let mut at = 0;
++    for (range, _) in names(text).filter(|(_, number)| gone(*number)) {
++        out.push_str(&text[at..range.start]);
++        at = range.end + usize::from(text[range.end..].starts_with(' '));
++    }
++    out.push_str(&text[at..]);
++    out
++}
++
++/// {text} with each name's number put through {new}.
++pub fn renumbered(text: &str, new: impl Fn(u32) -> u32) -> String {
++    let mut out = String::with_capacity(text.len());
++    let mut at = 0;
++    for (range, number) in names(text) {
++        out.push_str(&text[at..range.start]);
++        out.push_str(&name(new(number)));
++        at = range.end;
++    }
++    out.push_str(&text[at..]);
++    out
++}
++
++/// A name looks like something to click, and the keys take it whole.
++pub fn marks(range: Range<usize>) -> [Mark; 2] {
++    let mark = |hl, atomic| Mark {
++        start: range.start,
++        stop: Some(range.end),
++        decoration: Arc::new(Decoration {
++            hl: Some(hl),
++            atomic,
++            ..Decoration::default()
++        }),
++    };
++    let line = InlineStyle {
++        underline: true,
++        ..InlineStyle::default()
++    };
++    [
++        mark(SpanStyle::Named("accent".into()), true),
++        mark(SpanStyle::Inline(line), false),
++    ]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use test_case::test_case;
++
++    #[test_case("[Image 1] a [Image 12]", &[1, 12] ; "numbers")]
++    #[test_case("[Image] [Image x] [Image 01] [Image 1", &[] ; "nothing_else")]
++    #[test_case("[Image [Image 2]", &[2] ; "after_half_a_name")]
++    fn finds_names(text: &str, expected: &[u32]) {
++        let found: Vec<u32> = names(text).map(|(_, number)| number).collect();
++        assert_eq!(found, expected);
++    }
++
++    #[test]
++    fn text_alone_keeps_no_names() {
++        let text = "ä [Image 1] and [Image 2], [Image 3]";
++        assert_eq!(without_names(text, |n| n != 2), "ä and [Image 2], ");
++        assert_eq!(
++            renumbered("[Image 1]x[Image 2]", |n| n + 9),
++            "[Image 10]x[Image 11]"
++        );
++    }
++
++    #[test_case("a [Image 3] [Image 1]", 2 => "a [Image 3] [Image 1]".to_owned() ; "as_it_is")]
++    #[test_case("", 1 => "[Image 1]".to_owned() ; "no_text")]
++    #[test_case("from the phone", 2 => "from the phone [Image 1] [Image 2]".to_owned() ; "at_the_end")]
++    #[test_case("typed [Image 4]", 2 => "typed [Image 4] [Image 5] [Image 6]".to_owned() ; "after_one_without_a_picture")]
++    fn names_every_picture(text: &str, count: usize) -> String {
++        let text = all_named(text, count);
++        let last = numbers(&text).last().copied().unwrap();
++        assert_eq!(place(&text, count, last), Some(count - 1));
++        text
++    }
++
++    #[test]
++    fn the_file_goes_with_the_picture() {
++        let source = ImageSource::new(ImageMediaType::Png, Arc::from("dGVzdA=="));
++        let mut image = Attached::new(3, source);
++        let path = image.file().unwrap();
++        assert!(path.ends_with("image-3.png"));
++        assert_eq!(fs::read(&path).unwrap(), b"test");
++        assert_eq!(image.file().unwrap(), path);
++        drop(image);
++        assert!(!path.exists());
++    }
++}
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/input.rs maki/maki-ui/src/components/input.rs
+--- maki-src/maki-ui/src/components/input.rs	2027-01-02 00:46:34.526794924 +0100
++++ maki/maki-ui/src/components/input.rs	2027-01-02 00:43:22.374055603 +0100
+@@ -1,10 +1,13 @@
+ mod decor;
++pub(crate) mod images;
+ mod layout;
+ 
+ use std::borrow::Cow;
+ use std::cell::{RefCell, RefMut};
++use std::collections::VecDeque;
+ 
+ use self::decor::{LangCache, LineDecor};
++use self::images::Attached;
+ use self::layout::{Layout, Piece, Row};
+ use crate::text_buffer::{EditResult, Mark, Marks, Prompt, TextBuffer, Writers, is_newline_key};
+ use crate::theme;
+@@ -13,6 +16,7 @@
+ use maki_lua::{InputMarks, InputMode, TextEdit};
+ use maki_storage::input_history::InputHistory;
+ use std::mem;
++use std::path::PathBuf;
+ 
+ use maki_providers::ImageSource;
+ use ratatui::Frame;
+@@ -80,7 +84,7 @@
+ #[derive(Default)]
+ pub struct Draft {
+     pub text: String,
+-    pub images: Vec<ImageSource>,
++    images: Vec<Attached>,
+     marks: Marks,
+     writers: Writers,
+ }
+@@ -93,8 +97,27 @@
+     pub fn writers(&self) -> &Writers {
+         &self.writers
+     }
++
++    /// nominal: the text without the names of its pictures, for where the
++    /// pictures themselves are not kept.
++    pub fn text_alone(&self) -> String {
++        text_alone(&self.text, &self.images)
++    }
++}
++
++fn text_alone(text: &str, images: &[Attached]) -> String {
++    images::without_names(text, |n| images.iter().any(|image| image.number == n))
++}
++
++/// nominal: a history from its file has no pictures, so it names none.
++fn without_image_names(mut history: InputHistory) -> InputHistory {
++    history.rewrite(|entry| images::without_names(entry, |_| true));
++    history
+ }
+ 
++/// nominal: whose marks the names of pictures are.
++const IMAGE_MARKS: &str = "nominal-images";
++
+ pub struct InputBox {
+     pub(crate) buffer: TextBuffer,
+     history: InputHistory,
+@@ -104,7 +127,15 @@
+     draft: Prompt,
+     scroll_y: u16,
+     follow_cursor: bool,
+-    pending_images: Vec<ImageSource>,
++    /// nominal: the pictures the text can name. The ones it no longer names
++    /// stay for an undo and are not sent.
++    pending_images: Vec<Attached>,
++    /// nominal: the pictures of the draft a history recall covers.
++    covered_images: Vec<Attached>,
++    /// nominal: the pictures of the newest history entries, one list for each
++    /// of them, with their numbers. The file of the history has text only, so
++    /// entries from before this run have none.
++    sent_images: VecDeque<Vec<(u32, ImageSource)>>,
+     max_input_lines: u16,
+     last_total_lines: u16,
+     last_content_height: u16,
+@@ -125,6 +156,7 @@
+     /// only drops it, so it never arms the rewind.
+     pub fn handle_key(&mut self, key: KeyEvent, mode: InputMode) -> InputAction {
+         self.follow_cursor = true;
++        self.mark_images();
+         let insert = mode == InputMode::Insert;
+ 
+         if key.modifiers.contains(KeyModifiers::SHIFT)
+@@ -229,6 +261,7 @@
+     }
+ 
+     pub fn new(history: InputHistory, max_input_lines: u32) -> Self {
++        let history = without_image_names(history);
+         let max_input_lines = max_input_lines.clamp(1, u16::MAX as u32 - 2) as u16;
+         Self {
+             buffer: TextBuffer::new(String::new()),
+@@ -238,6 +271,8 @@
+             scroll_y: 0,
+             follow_cursor: true,
+             pending_images: Vec::new(),
++            covered_images: Vec::new(),
++            sent_images: VecDeque::new(),
+             max_input_lines,
+             last_total_lines: 1,
+             last_content_height: 1,
+@@ -325,7 +360,7 @@
+     }
+ 
+     pub fn height(&self, width: u16) -> u16 {
+-        let rows = self.layout(width).total_rows() + u32::from(!self.pending_images.is_empty());
++        let rows = self.layout(width).total_rows();
+         let capped = rows.min(self.max_input_lines.into()) as u16;
+         capped.saturating_add(BORDER_ROWS)
+     }
+@@ -356,21 +391,68 @@
+     /// text stays out of history.
+     pub fn submit(&mut self) -> Option<Submission> {
+         let text = sent_text(self.buffer.value()).to_string();
+-        let images = mem::take(&mut self.pending_images);
+-        if text.is_empty() && images.is_empty() {
++        if text.is_empty() {
+             return None;
+         }
++        let pending = mem::take(&mut self.pending_images);
++        // In the order of their numbers, so the model can tell which is which
++        let named = images::numbers(&text);
++        let mut sent: Vec<Attached> = pending
++            .into_iter()
++            .filter(|image| named.contains(&image.number))
++            .collect();
++        sent.sort_by_key(|image| image.number);
++        let sent: Vec<(u32, ImageSource)> = sent
++            .into_iter()
++            .map(|image| (image.number, image.source))
++            .collect();
++        let images = sent.iter().map(|(_, source)| source.clone()).collect();
+         if !(text.starts_with(COMMAND_PREFIX) && !self.buffer.writers().is_empty()) {
+-            self.history.push(text.clone());
++            self.remember(&text, sent);
+         }
+         self.discard();
+         Some(Submission { text, images })
+     }
+ 
++    /// nominal: into the history, with its pictures. The same again counts
++    /// once, but `[Image 1]` with another picture is not the same.
++    fn remember(&mut self, text: &str, images: Vec<(u32, ImageSource)>) {
++        let newest = self.history.len().checked_sub(1);
++        if newest.and_then(|i| self.history.get(i)) == Some(text) {
++            let before = self.sent_images.back().map_or(&[][..], Vec::as_slice);
++            let same = before.len() == images.len()
++                && before
++                    .iter()
++                    .zip(&images)
++                    .all(|(a, b)| a.0 == b.0 && a.1.data == b.1.data);
++            if same {
++                return;
++            }
++        }
++        self.history.push_anyway(text.to_owned());
++        self.sent_images.push_back(images);
++        while self.sent_images.len() > self.history.len() {
++            self.sent_images.pop_front();
++        }
++    }
++
++    /// nominal: the pictures of history entry {index}.
++    fn history_images(&self, index: usize) -> Vec<Attached> {
++        let without = self.history.len() - self.sent_images.len();
++        index
++            .checked_sub(without)
++            .and_then(|i| self.sent_images.get(i))
++            .into_iter()
++            .flatten()
++            .map(|(number, source)| Attached::new(*number, source.clone()))
++            .collect()
++    }
++
+     /// The marks go with the text, so ghost text pushed for it never turns
+     /// up in the next prompt.
+     pub fn discard(&mut self) {
+         self.pending_images.clear();
++        self.covered_images.clear();
+         self.history_index = None;
+         self.draft = Prompt::default();
+         self.buffer.clear();
+@@ -378,21 +460,27 @@
+     }
+ 
+     pub fn is_empty(&self) -> bool {
+-        self.buffer.value().trim().is_empty() && !self.has_images()
++        self.buffer.value().trim().is_empty()
+     }
+ 
+     pub fn has_images(&self) -> bool {
+-        !self.pending_images.is_empty()
++        let named = images::numbers(self.buffer.value());
++        self.pending_images
++            .iter()
++            .any(|image| named.contains(&image.number))
+     }
+ 
+     /// The text the user is composing. Under an untouched history recall that
+     /// is the draft it covers, since the recall is still in history. An edited
+     /// recall is new work and wins over the draft, as it does on submit.
++    ///
++    /// nominal: without the names of pictures, which the draft on disk does
++    /// not hold.
+     pub fn draft_text(&self) -> String {
+         if self.is_untouched_recall() {
+-            self.draft.text.clone()
++            text_alone(&self.draft.text, &self.covered_images)
+         } else {
+-            self.buffer.value().to_owned()
++            text_alone(self.buffer.value(), &self.pending_images)
+         }
+     }
+ 
+@@ -415,7 +503,13 @@
+     /// history recall the draft it covers is parked with its own marks.
+     pub fn swap_draft(&mut self, draft: Draft) -> Draft {
+         let parks_the_draft = self.is_untouched_recall();
+-        let images = mem::replace(&mut self.pending_images, draft.images);
++        let shown_images = mem::replace(&mut self.pending_images, draft.images);
++        let covered_images = mem::take(&mut self.covered_images);
++        let images = if parks_the_draft {
++            covered_images
++        } else {
++            shown_images
++        };
+         let shown = self.buffer.swap_prompt(Prompt {
+             text: draft.text,
+             marks: draft.marks,
+@@ -468,8 +562,112 @@
+         self.langs.poll() | syntax.is_some()
+     }
+ 
++    /// nominal: the picture's name goes in where the cursor is.
+     pub fn attach_image(&mut self, source: ImageSource) {
+-        self.pending_images.push(source);
++        let number = self.next_image_number(&[]);
++        self.pending_images.push(Attached::new(number, source));
++        let after = &self.buffer.value()[self.buffer.cursor_byte()..];
++        let gap = if after.starts_with(char::is_whitespace) {
++            ""
++        } else {
++            " "
++        };
++        self.handle_paste_with_spaces(&format!("{}{gap}", images::name(number)));
++        self.mark_images();
++    }
++
++    /// nominal: one above every picture there is and every name in {texts}
++    /// and the input.
++    fn next_image_number(&self, texts: &[&str]) -> u32 {
++        let named = texts
++            .iter()
++            .copied()
++            .chain([self.buffer.value()])
++            .filter_map(|text| images::numbers(text).last().copied());
++        let pending = self.pending_images.iter().map(|image| image.number);
++        named.chain(pending).max().unwrap_or(0).saturating_add(1)
++    }
++
++    /// nominal: takes in the {images} of a message that comes back into the
++    /// input, and returns its {text} with the names they have here. A message
++    /// that names none of them, such as one from the phone, gets their names
++    /// at its end.
++    pub fn take_back_images(&mut self, text: &str, images: Vec<ImageSource>) -> String {
++        if images.is_empty() {
++            return text.to_owned();
++        }
++        let here = images::numbers(self.buffer.value());
++        self.pending_images
++            .retain(|image| here.contains(&image.number));
++        let mut next = self.next_image_number(&[text]);
++        let mut fresh = || {
++            next = next.saturating_add(1);
++            next - 1
++        };
++        let named = images::numbers(text);
++        if named.len() != images.len() {
++            let mut text = text.to_owned();
++            for source in images {
++                let number = fresh();
++                if !text.is_empty() {
++                    text.push(' ');
++                }
++                text.push_str(&images::name(number));
++                self.pending_images.push(Attached::new(number, source));
++            }
++            return text;
++        }
++        let new: Vec<(u32, u32)> = named
++            .into_iter()
++            .map(|old| (old, if here.contains(&old) { fresh() } else { old }))
++            .collect();
++        for (&(_, number), source) in new.iter().zip(images) {
++            self.pending_images.push(Attached::new(number, source));
++        }
++        images::renumbered(text, |old| {
++            new.iter()
++                .find(|(from, _)| *from == old)
++                .map_or(old, |(_, to)| *to)
++        })
++    }
++
++    /// nominal: marks the names of the pictures in the text as it is now. An
++    /// undo or a draft put back brings text without marks.
++    fn mark_images(&mut self) {
++        if self.pending_images.is_empty() {
++            return;
++        }
++        let marks = images::names(self.buffer.value())
++            .filter(|(_, number)| self.pending_images.iter().any(|i| i.number == *number))
++            .flat_map(|(range, _)| images::marks(range))
++            .collect();
++        let version = self.buffer.version();
++        // Only a mark off the text is refused, and these were just read there
++        let _ = self.set_marks(version, IMAGE_MARKS, IMAGE_MARKS, marks);
++    }
++
++    /// nominal: the number of the picture whose name is at this cell.
++    pub fn image_at(&self, area: Rect, row: u16, col: u16) -> Option<u32> {
++        if self.pending_images.is_empty() {
++            return None;
++        }
++        let hit = self.hit(area, row, col)?;
++        let Spot::Piece(piece, _) = &hit.spot else {
++            return None;
++        };
++        let at = hit.row.text.start + piece.bytes.start;
++        images::names(self.buffer.value())
++            .find(|(range, _)| range.contains(&at))
++            .map(|(_, number)| number)
++            .filter(|number| self.pending_images.iter().any(|i| i.number == *number))
++    }
++
++    /// nominal: a file with that picture, for the viewer.
++    pub fn image_file(&mut self, number: u32) -> Option<Result<PathBuf, String>> {
++        self.pending_images
++            .iter_mut()
++            .find(|image| image.number == number)
++            .map(Attached::file)
+     }
+ 
+     /// The way a plugin writes to the input. It carries the box's own state
+@@ -496,6 +694,7 @@
+         if self.buffer.version() != before {
+             self.history_index = None;
+             self.draft = Prompt::default();
++            self.covered_images.clear();
+         }
+         Ok(caret)
+     }
+@@ -529,8 +728,11 @@
+         };
+         let entry = self.history_entry(new_index);
+         let shown = self.buffer.swap_prompt(entry);
++        let images = self.history_images(new_index);
++        let shown_images = mem::replace(&mut self.pending_images, images);
+         if self.history_index.replace(new_index).is_none() {
+             self.draft = shown;
++            self.covered_images = shown_images;
+         }
+         self.buffer.move_to_end();
+         true
+@@ -559,6 +761,10 @@
+             None => mem::take(&mut self.draft),
+         };
+         self.buffer.swap_prompt(next);
++        self.pending_images = match target {
++            Some(index) => self.history_images(index),
++            None => mem::take(&mut self.covered_images),
++        };
+         true
+     }
+ 
+@@ -584,6 +790,7 @@
+         border_style: Style,
+         top_right_hint: Option<Line<'_>>,
+     ) -> Option<Position> {
++        self.mark_images();
+         let content_height = area.height.saturating_sub(BORDER_ROWS);
+         let layout = self.layout.get_mut();
+         layout.sync(&self.buffer, effective_width(area.width.into()));
+@@ -599,15 +806,14 @@
+             }
+         }
+ 
+-        let total_vl = u16::try_from(text_rows + u32::from(!self.pending_images.is_empty()))
+-            .unwrap_or(u16::MAX);
++        let total_vl = u16::try_from(text_rows).unwrap_or(u16::MAX);
+         self.last_total_lines = total_vl;
+         self.last_content_height = content_height.max(1);
+         let max_scroll = self.max_scroll();
+         self.scroll_y = self.scroll_y.min(max_scroll);
+         let is_empty = self.buffer.is_empty();
+         let mut cursor_cell: Option<Position> = None;
+-        let mut styled_lines: Vec<Line> = if is_empty && self.pending_images.is_empty() {
++        let styled_lines: Vec<Line> = if is_empty {
+             let base = theme::current().input_placeholder;
+             let (head, tail): (Cow<str>, _) = match placeholder {
+                 Placeholder::Suggestion => (ASK_PLACEHOLDER.into(), Vec::<Span>::new()),
+@@ -662,20 +868,6 @@
+             lines
+         };
+ 
+-        // Only the visible rows were drawn, so the label, which sits right
+-        // after the text, fits only when the text ends inside the box.
+-        if !self.pending_images.is_empty() && styled_lines.len() < usize::from(content_height) {
+-            let n = self.pending_images.len();
+-            let label = match n {
+-                1 => "1 image".to_string(),
+-                _ => format!("{n} images"),
+-            };
+-            styled_lines.push(Line::from(Span::styled(
+-                label,
+-                theme::current().input_placeholder,
+-            )));
+-        }
+-
+         let text = Text::from(styled_lines);
+         let mut block = Block::new()
+             .borders(Borders::TOP | Borders::BOTTOM)
+@@ -729,7 +921,8 @@
+     }
+ 
+     pub fn set_history(&mut self, history: InputHistory) {
+-        self.history = history;
++        self.history = without_image_names(history);
++        self.sent_images.clear();
+         self.history_index = None;
+     }
+ 
+@@ -1358,18 +1551,151 @@
+ 
+         input.attach_image(test_image());
+         let sub = input.submit().unwrap();
+-        assert!(sub.text.is_empty());
++        assert_eq!(sub.text, "[Image 1]");
+         assert_eq!(sub.images.len(), 1);
+         assert!(input.submit().is_none(), "images cleared after submit");
+ 
+         type_text(&mut input, "describe this");
+         input.attach_image(test_image());
+         let sub = input.submit().unwrap();
+-        assert_eq!(sub.text, "describe this");
++        assert_eq!(sub.text, "describe this [Image 1]");
+         assert_eq!(sub.images.len(), 1);
+     }
+ 
+-    const IMAGE_LABEL: &str = "1 image";
++    #[test]
++    fn history_brings_the_pictures_back() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        for data in ["a", "b", "b"] {
++            input.attach_image(image(data));
++            input.submit();
++        }
++        type_text(&mut input, "draft");
++        input.attach_image(image("c"));
++        input.history_up();
++        assert_eq!(input.buffer.value(), "[Image 1]");
++        assert_eq!(input.draft_text(), "draft ");
++        input.history_up();
++        assert_eq!(sent_data(&input.submit().unwrap()), ["a"]);
++
++        type_text(&mut input, "draft");
++        input.attach_image(image("c"));
++        input.history_up();
++        input.history_up();
++        input.history_down();
++        input.history_down();
++        let sub = input.submit().unwrap();
++        assert_eq!(
++            (sub.text.as_str(), sent_data(&sub)),
++            ("draft [Image 1]", vec!["c"])
++        );
++    }
++
++    #[test]
++    fn a_history_from_its_file_names_no_pictures() {
++        let mut history = InputHistory::default();
++        history.push("see [Image 1] there".into());
++        history.push("[Image 1]".into());
++        let mut input = InputBox::new(history, 20);
++        input.history_up();
++        assert_eq!(input.buffer.value(), "see there");
++    }
++
++    fn image(data: &str) -> ImageSource {
++        ImageSource::new(ImageMediaType::Png, Arc::from(data))
++    }
++
++    fn sent_data(sub: &Submission) -> Vec<&str> {
++        sub.images.iter().map(|image| &*image.data).collect()
++    }
++
++    #[test]
++    fn a_picture_stands_where_it_was_pasted() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        type_text(&mut input, "see this");
++        input.buffer.move_word_left();
++        input.attach_image(image("a"));
++        assert_eq!(input.buffer.value(), "see [Image 1] this");
++        input.attach_image(image("b"));
++        assert_eq!(input.buffer.value(), "see [Image 1] [Image 2] this");
++    }
++
++    #[test]
++    fn keys_take_the_name_whole_and_undo_brings_the_picture_back() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        input.attach_image(image("a"));
++        input.attach_image(image("b"));
++        let press = |input: &mut InputBox, code: KeyCode| {
++            input.handle_key(code.into(), InputMode::Insert);
++        };
++        press(&mut input, KeyCode::Left);
++        press(&mut input, KeyCode::Left);
++        assert_eq!(input.cursor_byte(), "[Image 1] ".len());
++        press(&mut input, KeyCode::Right);
++        press(&mut input, KeyCode::Backspace);
++        assert_eq!(input.buffer.value(), "[Image 1]  ");
++        assert!(input.undo());
++        assert_eq!(input.buffer.value(), "[Image 1] [Image 2] ");
++        input.buffer.set_cursor(0, 0);
++        press(&mut input, KeyCode::Delete);
++        assert_eq!(input.buffer.value(), " [Image 2] ");
++        let sub = input.submit().unwrap();
++        assert_eq!(sub.text, "[Image 2]");
++        assert_eq!(sent_data(&sub), ["b"]);
++    }
++
++    #[test]
++    fn without_its_name_nothing_is_attached() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        input.attach_image(image("a"));
++        assert!(input.has_images());
++        input.buffer.undo();
++        assert!(!input.has_images() && input.is_empty());
++        type_text(&mut input, "x");
++        assert!(input.submit().unwrap().images.is_empty());
++    }
++
++    #[test]
++    fn a_message_taken_back_keeps_its_pictures_apart() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        input.attach_image(image("new"));
++        let text = input.take_back_images("old [Image 1]", vec![image("old")]);
++        assert_eq!(text, "old [Image 2]");
++        let phone = input.take_back_images("phone", vec![image("phone")]);
++        assert_eq!(phone, "phone [Image 2]", "the one before is in no text");
++        input.set_input(&format!("{phone} [Image 1]"));
++        let sub = input.submit().unwrap();
++        assert_eq!(sent_data(&sub), ["new", "phone"]);
++    }
++
++    #[test]
++    fn a_draft_keeps_its_pictures_but_its_text_alone_names_none() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        type_text(&mut input, "look");
++        input.attach_image(image("a"));
++        assert_eq!(input.draft_text(), "look ");
++        let draft = input.swap_draft(Draft::default());
++        assert!(!input.has_images());
++        assert_eq!(draft.text_alone(), "look ");
++        input.swap_draft(draft);
++        assert_eq!(sent_data(&input.submit().unwrap()), ["a"]);
++    }
++
++    #[test]
++    fn a_click_finds_the_picture() {
++        let mut input = InputBox::new(InputHistory::default(), 20);
++        type_text(&mut input, "a");
++        input.attach_image(image("dGVzdA=="));
++        let area = Rect::new(0, 0, 40, 1);
++        let at = |input: &InputBox, col| input.image_at(area, 0, PREFIX_WIDTH + col);
++        assert_eq!(at(&input, 1), None);
++        assert_eq!(at(&input, 2), Some(1));
++        assert_eq!(at(&input, 10), Some(1));
++        assert_eq!(at(&input, 11), None);
++        assert!(input.image_file(1).unwrap().unwrap().exists());
++        assert!(input.image_file(2).is_none());
++    }
++
++    const IMAGE_LABEL: &str = "[Image 1]";
+ 
+     #[test]
+     fn image_label_rendered() {
+@@ -1381,14 +1707,6 @@
+         assert!(found, "image label not found in rendered output");
+     }
+ 
+-    #[test]
+-    fn height_accounts_for_pending_images() {
+-        let mut input = InputBox::new(InputHistory::default(), 20);
+-        let base_height = input.height(TEST_WIDTH);
+-        input.attach_image(test_image());
+-        assert_eq!(input.height(TEST_WIDTH), base_height + 1);
+-    }
+-
+     #[test_case("read", "src/main.rs", " src/main.rs" ; "leading_after_ascii")]
+     #[test_case("打开", "src/main.rs", " src/main.rs" ; "leading_after_unicode")]
+     #[test_case("", "src/main.rs", "src/main.rs" ; "no_leading_at_start")]
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/mod.rs maki/maki-ui/src/components/messages/mod.rs
+--- maki-src/maki-ui/src/components/messages/mod.rs	2027-01-02 00:38:21.655617907 +0100
++++ maki/maki-ui/src/components/messages/mod.rs	2027-01-02 00:44:01.167103523 +0100
+@@ -24,6 +24,7 @@
+     NoticeDetail, PluginItemRole, ToolRole, ToolStatus, code_view::SectionFlags,
+ };
+ use crate::animation::spinner_str;
++use crate::components::input::images;
+ use crate::components::keybindings::key;
+ use crate::link::{self, Link};
+ use crate::markdown::{hr_line, plain_lines, result_spans, text_to_lines, truncate_output};
+@@ -77,7 +78,7 @@
+ const NOTICE_EXPANDED_MARK: &str = " ▾";
+ const NOTICE_DETAIL_DIM: f32 = 0.25;
+ /// What a click in the transcript asks of the app.
+-#[derive(Debug, Clone, PartialEq, Eq)]
++#[derive(Debug, Clone, PartialEq)]
+ pub enum ClickOutcome {
+     None,
+     Handled,
+@@ -87,6 +88,8 @@
+     MoveCall(String),
+     /// The path of a file or picture, as it stands in the text.
+     OpenPath(Link),
++    /// nominal: a picture the user attached, with its number.
++    OpenImage(u32, ImageSource),
+     /// The code of a block, from a click on its first row.
+     Copy(String),
+     /// An item of a plugin, by its id.
+@@ -949,6 +952,10 @@
+         self.code_at(row, area)
+             .map(ClickOutcome::Copy)
+             .or_else(|| self.link_at(row, col, area).map(ClickOutcome::OpenPath))
++            .or_else(|| {
++                let (number, source) = self.image_at(row, col, area)?;
++                Some(ClickOutcome::OpenImage(number, source.clone()))
++            })
+             .or_else(|| self.item_at(row, area).map(ClickOutcome::Item))
+             .or_else(|| self.tool_target_at(row, col, area))
+             .unwrap_or_else(|| self.toggle_click(row, area))
+@@ -1136,7 +1143,21 @@
+ 
+     /// nominal: whether a click at {row} and {col} would open a path.
+     pub fn has_link_at(&self, row: u16, col: u16, area: Rect) -> bool {
+-        self.link_at(row, col, area).is_some()
++        self.link_at(row, col, area).is_some() || self.image_at(row, col, area).is_some()
++    }
++
++    /// nominal: the picture whose `[Image 1]` in a message of the user is at
++    /// this cell.
++    fn image_at(&self, row: u16, col: u16, area: Rect) -> Option<(u32, &ImageSource)> {
++        let (seg, pos) = self.segment_at(row, area)?;
++        let msg = self.messages.get(seg.msg_index?)?;
++        if !matches!(msg.role, DisplayRole::User) || msg.images.is_empty() {
++            return None;
++        }
++        let col = col.checked_sub(area.x + seg.gutter_cols(self.viewport_width))?;
++        let number = seg.image_at(pos.row, col, self.viewport_width)?;
++        let place = images::place(&msg.text, msg.images.len(), number)?;
++        Some((number, msg.images.get(place)?))
+     }
+ 
+     /// nominal: also the part still being written, the way the last frame
+@@ -2291,11 +2312,14 @@
+ ///
+ /// nominal: what a tool read is not drawn. Its header names the file as a link,
+ /// and the model shows a picture to the user with `![what](path)` in its answer.
++/// What the user attached opens with a click on its name in the text.
+ fn message_images(
+     msg: &DisplayMessage,
+ ) -> impl Iterator<Item = (ImageSource, Option<&'static str>)> + '_ {
++    let drawn = !matches!(msg.role, DisplayRole::User);
+     msg.images
+         .iter()
++        .filter(move |_| drawn)
+         // An answer names its picture, what the user attached has no name
+         .map(|source| {
+             let nameless = !matches!(msg.role, DisplayRole::Assistant);
+@@ -2431,6 +2455,13 @@
+     if matches!(msg.role, DisplayRole::Assistant) && !msg.images.is_empty() {
+         lines.push(Line::default());
+     }
++    if matches!(msg.role, DisplayRole::User) && !msg.images.is_empty() {
++        for line in &mut lines {
++            link::mark_images(line, |number| {
++                images::place(&msg.text, msg.images.len(), number).is_some()
++            });
++        }
++    }
+     if matches!(msg.role, DisplayRole::Notice)
+         && let Some(detail) = &msg.detail
+     {
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/segment.rs maki/maki-ui/src/components/messages/segment.rs
+--- maki-src/maki-ui/src/components/messages/segment.rs	2027-01-02 00:38:21.655650217 +0100
++++ maki/maki-ui/src/components/messages/segment.rs	2027-01-02 00:43:22.182940735 +0100
+@@ -345,6 +345,16 @@
+         link::at(line, rel_row - walk.row, col, self.body_width(width))
+     }
+ 
++    /// nominal: the number of the `[Image 1]` drawn there.
++    pub fn image_at(&self, rel_row: u16, col: u16, width: u16) -> Option<u32> {
++        if rel_row >= self.text_height(width) {
++            return None;
++        }
++        let walk = self.rows_from(rel_row, width);
++        let line = &self.lines[walk.line()?];
++        link::image_at(line, rel_row - walk.row, col, self.body_width(width))
++    }
++
+     /// Maps a source line to a 1-based row in the tool's live buffer, or 0
+     /// for lines outside it (header etc.). The Lua click-row contract is
+     /// computed here and nowhere else, from the base recorded when the
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/messages/tests.rs maki/maki-ui/src/components/messages/tests.rs
+--- maki-src/maki-ui/src/components/messages/tests.rs	2027-01-02 00:38:21.633103652 +0100
++++ maki/maki-ui/src/components/messages/tests.rs	2027-01-02 00:43:22.187386428 +0100
+@@ -57,39 +57,38 @@
+     assert!(panel.cache.get(index).unwrap().images.is_empty());
+ }
+ 
+-#[test]
+-fn pasted_image_falls_back_to_text() {
+-    const PROMPT: &str = "what is in this picture";
+-    const FALLBACK_ROW: &str = "nothing else names this image, so it must announce itself";
+-
++/// nominal: what the user attached is not drawn. Its name in the text opens it.
++#[test_case("look at [Image 2] and [Image 1]", 10, Some((2, 1)) ; "named_out_of_order")]
++#[test_case("look at [Image 2] and [Image 1]", 25, Some((1, 0)) ; "the_other_one")]
++#[test_case("look at [Image 2] and [Image 1]", 19, None ; "beside_them")]
++#[test_case("phone", 8, Some((1, 0)) ; "without_a_name_it_gets_one")]
++fn a_picture_of_the_user_is_a_name_to_click(text: &str, col: u16, expected: Option<(u32, usize)>) {
++    let sources: Vec<_> = ["first", "second"]
++        .map(|data| ImageSource::new(ImageMediaType::Png, Arc::from(data)))
++        .into();
+     let mut panel = panel_with_tools(&[]);
+-    panel.image_picker = None;
+     panel.push(DisplayMessage::with_images(
+         DisplayRole::User,
+-        PROMPT.into(),
+-        vec![ImageSource::new(
+-            ImageMediaType::Png,
+-            Arc::from(UNDECODABLE_IMAGE),
+-        )],
++        text.into(),
++        sources.clone(),
+     ));
+-    let terminal = render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
++    render(&mut panel, VIEW_WIDTH, VIEW_HEIGHT);
+     let segment = panel.cache.get(0).unwrap();
+-    assert_eq!(
+-        image_fallback(segment, &terminal),
+-        (1, true),
+-        "{FALLBACK_ROW}"
+-    );
+-}
+-
+-/// Rows the image adds on top of the text, and whether the `[image]` line made
+-/// it to the screen. The same fallback feeds both, so they have to agree. The
+-/// panel lays text out one column short of the terminal, the scrollbar owns it.
+-fn image_fallback(segment: &Segment, terminal: &ratatui::Terminal<TestBackend>) -> (u16, bool) {
+-    let width = terminal.backend().buffer().area.width - 1;
+-    (
+-        segment.height(width) - segment.text_height(width),
+-        buffer_text(terminal).contains(IMAGE_PLACEHOLDER),
+-    )
++    assert!(segment.images.is_empty());
++    let underlined = segment.lines()[0]
++        .spans
++        .iter()
++        .filter(|span| span.style.add_modifier.contains(Modifier::UNDERLINED))
++        .count();
++    assert_eq!(underlined, 2);
++    let area = Rect::new(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
++    let col = col + gutter_cols(VIEW_WIDTH - 1);
++    let clicked = match panel.handle_click(0, col, area) {
++        ClickOutcome::OpenImage(number, source) => Some((number, source.data)),
++        _ => None,
++    };
++    let expected = expected.map(|(number, nth)| (number, sources[nth].data.clone()));
++    assert_eq!(clicked, expected);
+ }
+ 
+ fn snap_line(text: &str) -> SnapshotLine {
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/components/mod.rs maki/maki-ui/src/components/mod.rs
+--- maki-src/maki-ui/src/components/mod.rs	2027-01-02 00:38:21.651836520 +0100
++++ maki/maki-ui/src/components/mod.rs	2027-01-02 00:43:22.339517861 +0100
+@@ -14,6 +14,7 @@
+ pub mod messages;
+ pub(crate) mod modal;
+ pub(crate) mod model_picker;
++pub(crate) mod nominal_bar;
+ pub(crate) mod pack_review;
+ pub(crate) mod permission_prompt;
+ pub(crate) mod permissions_picker;
+@@ -23,7 +24,6 @@
+ pub(crate) mod rewind_picker;
+ pub(crate) mod scrollbar;
+ pub(crate) mod search_modal;
+-pub(crate) mod nominal_bar;
+ pub(crate) mod split_layout;
+ pub mod status_bar;
+ pub(crate) mod streaming_content;
+@@ -510,7 +510,10 @@
+     }
+ 
+     pub fn with_images(role: DisplayRole, text: String, images: Vec<ImageSource>) -> Self {
+-        let text = if text.trim().is_empty() && !images.is_empty() {
++        let text = if matches!(role, DisplayRole::User) && !images.is_empty() {
++            // nominal: what the user attached opens with a click on its name
++            input::images::all_named(&text, images.len())
++        } else if text.trim().is_empty() && !images.is_empty() {
+             IMAGE_PLACEHOLDER.into()
+         } else {
+             text
+diff --color -ruN '--exclude=target' '--exclude=.git' maki-src/maki-ui/src/link.rs maki/maki-ui/src/link.rs
+--- maki-src/maki-ui/src/link.rs	2027-01-02 00:38:21.655650217 +0100
++++ maki/maki-ui/src/link.rs	2027-01-02 00:43:22.182680727 +0100
+@@ -16,6 +16,7 @@
+ use ratatui::widgets::{Paragraph, Widget, Wrap};
+ use unicode_width::UnicodeWidthStr;
+ 
++use crate::components::input::images::names;
+ use crate::image;
+ use crate::theme;
+ use crate::wrap::{self, Break};
+@@ -428,6 +429,51 @@
+     if col >= width || find(&text_of(line), is_file).is_empty() {
+         return None;
+     }
++    let (text, click) = clicked(line, row, col, width)?;
++    find(&text, is_file)
++        .into_iter()
++        .find(|found| found.at.contains(&click))
++        .map(|found| found.link(&text))
++}
++
++/// nominal: the number of the `[Image 1]` drawn there.
++pub(crate) fn image_at(line: &Line<'_>, row: u16, col: u16, width: u16) -> Option<u32> {
++    if col >= width || names(&text_of(line)).next().is_none() {
++        return None;
++    }
++    let (text, click) = clicked(line, row, col, width)?;
++    names(&text)
++        .find(|(at, _)| at.contains(&click))
++        .map(|(_, number)| number)
++}
++
++/// nominal: the `[Image 1]` {is_picture} knows look like something to click.
++pub(crate) fn mark_images(line: &mut Line<'static>, is_picture: impl Fn(u32) -> bool) {
++    for span in std::mem::take(&mut line.spans) {
++        let text = span.content.as_ref();
++        let style = span
++            .style
++            .patch(theme::current().tool_path)
++            .add_modifier(Modifier::UNDERLINED);
++        let mut cut = 0;
++        for (at, _) in names(text).filter(|(_, number)| is_picture(*number)) {
++            if cut < at.start {
++                line.spans
++                    .push(Span::styled(text[cut..at.start].to_owned(), span.style));
++            }
++            cut = at.end;
++            line.spans.push(Span::styled(text[at].to_owned(), style));
++        }
++        if cut < text.len() {
++            line.spans
++                .push(Span::styled(text[cut..].to_owned(), span.style));
++        }
++    }
++}
++
++/// The text of {line} wrapped to {width}, and the byte of it at {row} and
++/// {col}.
++fn clicked(line: &Line<'_>, row: u16, col: u16, width: u16) -> Option<(String, usize)> {
+     let mut joins = vec![""];
+     wrap::breaks(line, width, |kind| {
+         joins.push(if kind == Break::Word { " " } else { "" });
+@@ -456,11 +502,7 @@
+         // The empty rest of a row is no part of what follows on the next
+         click = click.filter(|&at| at < text.len());
+     }
+-    let click = click?;
+-    find(&text, is_file)
+-        .into_iter()
+-        .find(|found| found.at.contains(&click))
+-        .map(|found| found.link(&text))
++    Some((text, click?))
+ }
+ 
+ #[cfg(test)]

@@ -2344,6 +2344,48 @@ def png():
 
 
 @test
+def prompt_pictures(check):
+    """A pasted picture stands in the input as [Image 1], opens with a click before it is sent, and goes along while its name is there"""
+    box = Box({"work/one.png": png(), "work/two.png": red_picture(60, 40)})
+    program = box.program("fake-nominal", FAKE_NOMINAL)
+    calls = lambda: "".join(p.read_text() for p in box.bin.glob("calls.txt"))
+    m = check.maki(answering({"look": reply("Seen.")}), box=box, env={"NOMINAL_BIN": str(program)})
+    m.ready()
+    paste = lambda name: m.key(ESC + "[200~" + str(box.work / name) + ESC + "[201~", 0.5)
+    m.type("look at")
+    paste("one.png")
+    check(m.wait(lambda: m.input_line() == "look at [Image 1]", 5), "the picture stands where the cursor was", m.screen())
+    m.type("and ")
+    paste("two.png")
+    check(m.wait(lambda: m.input_line() == "look at [Image 1] and [Image 2]", 5), "the next one too, and it goes on after them", m.screen())
+    m.click("[Image 2]", 3)
+    red = lambda: any(c.bg == "ff0000" or c.fg == "ff0000" for y in range(ROWS) for c in m.term.screen.buffer[y].values())
+    check(m.wait("image-2.png") and m.wait(red, 5), "a click shows the picture in nominal's viewer", m.screen())
+    m.key(ESC, 0.5)
+    check(m.gone("image-2.png") and m.input_line() == "look at [Image 1] and [Image 2]", "Esc goes back to the prompt", m.screen())
+    m.click("[Image 1]", 3, ctrl=True)
+    check(m.wait(lambda: re.search(r"_open --edit \S*image-1\.png", calls()), 5), "Ctrl+click opens it on the desktop", calls())
+    m.click("and [Image 2]", 0)
+    m.key(BACKSPACE * 2, 0.4)
+    check(m.wait(lambda: m.input_line() == "look at and [Image 2]", 3), "Backspace takes the name whole", m.input_line())
+    m.key(ENTER)
+    check(m.wait("Seen."), "it is sent", m.screen())
+    sent = json.dumps(m.main_chats()[-1]["body"]["messages"][-1])
+    check(sent.count('"type": "image_url"') == 1 and "[Image 2]" in sent, "with the one picture that is still named", sent[:600])
+    check("look at and [Image 2]" in m.screen() and not red(), "the chat names the picture and doesn't draw it", m.screen())
+    m.click("\u276f look at and [Image 2]", 16)  # the message, not the title above the input
+    check(m.wait("image-2.png") and m.wait(red, 5), "a click on the name in the chat shows it", m.screen())
+    m.key(ESC, 0.5)
+    m.key(ESC + "[A", 0.4)
+    check(m.wait(lambda: m.input_line() == "look at and [Image 2]", 3), "Up brings the message back", m.input_line())
+    m.key(ENTER)
+    check(m.wait_chats(2), "and it is sent again", m.screen())
+    again = json.dumps(m.main_chats()[-1]["body"]["messages"][-1])
+    check(again.count('"type": "image_url"') == 1, "with its picture", again[:600])
+    check(not m.problems(), "no warnings", m.problems())
+
+
+@test
 def viewer(check):
     files = {"work/notes.txt": "alpha\nbeta\ngamma\n", "work/pic.png": png(), "work/sub/b.py": "def f():\n    return 1\n",
              "work/bin.dat": b"\0\1\2"}

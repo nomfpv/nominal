@@ -278,6 +278,7 @@ These can be clicked:
 | Click on | What happens |
 |---|---|
 | a picture's name in the chat | it opens in your picture app. A picture an answer names is also shown below it: sharp in Windows Terminal 1.22 or newer, kitty, Ghostty, iTerm2 and others that draw pictures, elsewhere in coarse blocks |
+| `[Image 1]` in the input or in a message of yours, a picture you pasted | it opens in nominal's viewer, with `Ctrl` in your picture app |
 | a file's name, also like `src/shop.py:42` | the file opens at that line |
 | `copy` on a block of code | the code is in the clipboard |
 | the line below an answer (`✓ 19s · 2 files +4 -1`) | all changes |
